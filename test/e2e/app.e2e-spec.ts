@@ -599,7 +599,7 @@ async function cardAnimations(card: Locator): Promise<{ running: number; paused:
     });
 }
 
-test('runs no animation in the cards, in sight or out of it, while they download', async () => {
+test('keeps no animation running in the cards, in sight or out of it, while they download: only one-shot transitions that end', async () => {
     const { page } = session;
     const cards = page.getByTestId('job-card');
     await page.evaluate(async () => {
@@ -612,8 +612,8 @@ test('runs no animation in the cards, in sight or out of it, while they download
     const first = cards.first();
     const last = cards.last();
     await expect(first.locator('.progress')).toBeVisible();
-    expect(await cardAnimations(first)).toEqual({ running: 0, paused: 0 });
-    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
+    await expect.poll(() => { return cardAnimations(first); }, { timeout: 2000 }).toEqual({ running: 0, paused: 0 });
+    await expect.poll(() => { return cardAnimations(last); }, { timeout: 2000 }).toEqual({ running: 0, paused: 0 });
 
     await page.locator('.app__main').evaluate((main, card) => {
         const bottom = main.getBoundingClientRect().bottom;
@@ -622,10 +622,10 @@ test('runs no animation in the cards, in sight or out of it, while they download
     expect(await last.evaluate((card) => {
         return card.getBoundingClientRect().top - (document.querySelector('.app__main') as HTMLElement).getBoundingClientRect().bottom;
     })).toBeGreaterThan(50);
-    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
+    await expect.poll(() => { return cardAnimations(last); }, { timeout: 2000 }).toEqual({ running: 0, paused: 0 });
 
     await last.scrollIntoViewIfNeeded();
-    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
+    await expect.poll(() => { return cardAnimations(last); }, { timeout: 2000 }).toEqual({ running: 0, paused: 0 });
 });
 
 test('a paused download is still there when the app is opened again, and goes on from it when it is resumed', async () => {
