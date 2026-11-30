@@ -518,26 +518,32 @@ test('the arrow keys move the focus along the menu and into the screen, and the 
     })).toBe('https://example.com/abc'.length - 1);
 });
 
-test('the animations run, also when the system asks for less motion (D-130)', async () => {
+interface Stillness {
+    aurora: string;
+    wave: string;
+    primary: string;
+    loops: number;
+}
+
+test('nothing moves by itself, whatever the system says about motion (D-130)', async () => {
     const { page } = session;
+    const stillness = async (): Promise<Stillness> => {
+        return page.evaluate(() => {
+            return {
+                aurora: getComputedStyle(document.body, '::before').animationName,
+                wave: getComputedStyle(document.querySelector('.brand__bar') as Element).animationName,
+                primary: getComputedStyle(document.querySelector('.btn--primary') as Element, '::after').content,
+                loops: document.getAnimations().filter((animation) => {
+                    return animation.effect?.getTiming().iterations === Infinity;
+                }).length
+            };
+        });
+    };
+    const still: Stillness = { aurora: 'none', wave: 'none', primary: 'none', loops: 0 };
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const moving = await page.evaluate(() => {
-        return {
-            aurora: getComputedStyle(document.body, '::before').animationName,
-            wave: getComputedStyle(document.querySelector('.brand__bar') as Element).animationName,
-            primary: getComputedStyle(document.querySelector('.btn--primary') as Element, '::after').animationName
-        };
-    });
-    expect(moving).toEqual({ aurora: 'bp-aurora-drift', wave: 'bp-wave-idle', primary: 'bp-sheen' });
+    expect(await stillness()).toEqual(still);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const still = await page.evaluate(() => {
-        return {
-            aurora: getComputedStyle(document.body, '::before').animationName,
-            wave: getComputedStyle(document.querySelector('.brand__bar') as Element).animationName,
-            primary: getComputedStyle(document.querySelector('.btn--primary') as Element, '::after').animationName
-        };
-    });
-    expect(still).toEqual({ aurora: 'bp-aurora-drift', wave: 'bp-wave-idle', primary: 'bp-sheen' });
+    expect(await stillness()).toEqual(still);
 });
 
 test('every theme keeps its own colours under the layer: background, accent of the active section and style', async () => {

@@ -23,7 +23,7 @@ describe('ReaderChapterZone the zone at the end', () => {
     it('says which chapter comes next, with a bar that shows how far the user is and a hint', () => {
         const { zoneRef } = zone();
         const region = screen.getByRole('region', { name: 'NEXT CHAPTER' });
-        expect(region).toHaveClass('reader__zone', 'reader__zone--end');
+        expect(region.className).toBe('reader__zone');
         expect(region).toHaveAttribute('data-testid', 'reader-zone-end');
         expect(region).toHaveStyle({ height: '468px' });
         expect(zoneRef.current).toBe(region);
@@ -31,7 +31,7 @@ describe('ReaderChapterZone the zone at the end', () => {
         const bar = within(region).getByRole('progressbar', { name: 'Going to the other chapter' });
         expect(bar).toHaveAttribute('aria-valuenow', '40');
         expect(bar.firstElementChild).toHaveStyle({ width: '40%' });
-        expect(bar.firstElementChild).toHaveClass('progress__bar', 'progress__bar--smooth');
+        expect(bar.firstElementChild).toHaveClass('progress__bar');
         expect(within(region).getByText('Keep scrolling to go to the next chapter, or scroll back up to stay.')).toBeInTheDocument();
     });
 
@@ -68,7 +68,7 @@ describe('ReaderChapterZone the zone at the start', () => {
         const user = userEvent.setup();
         const { onGo } = zone({ edge: 'start', title: 'Romance Dawn', progress: 1 });
         const region = screen.getByRole('region', { name: 'PREVIOUS CHAPTER' });
-        expect(region).toHaveClass('reader__zone--start');
+        expect(region.className).toBe('reader__zone');
         expect(region).toHaveAttribute('data-testid', 'reader-zone-start');
         expect(within(region).getByText('Romance Dawn')).toBeInTheDocument();
         expect(within(region).getByText('Keep scrolling up to go to the previous chapter, or scroll back down to stay.')).toBeInTheDocument();
@@ -111,12 +111,13 @@ describe('ReaderChapterZone: the arrow and the shine', () => {
         expect(document.querySelector('.reader__zone-arrow')).toBeNull();
     });
 
-    it('marks the bar as full once the user is nearly through the zone', () => {
+    it('fills the bar to the progress through the zone, with no mark of a shine when it is nearly full', () => {
         const { rerender, zoneRef } = zone({ progress: 0.94 });
-        expect(screen.getByRole('progressbar')).toHaveAttribute('data-full', 'false');
-        rerender(<ReaderChapterZone edge="end" title="The Great Race" progress={0.95} automatic height={468} onGo={vi.fn()} zoneRef={zoneRef} />);
-        expect(screen.getByRole('progressbar')).toHaveAttribute('data-full', 'true');
+        expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '94');
+        expect(screen.getByRole('progressbar')).not.toHaveAttribute('data-full');
         rerender(<ReaderChapterZone edge="end" title="The Great Race" progress={1} automatic height={468} onGo={vi.fn()} zoneRef={zoneRef} />);
-        expect(screen.getByRole('progressbar')).toHaveAttribute('data-full', 'true');
+        expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+        expect((screen.getByRole('progressbar').firstElementChild as HTMLElement).style.width).toBe('100%');
+        expect(screen.getByRole('progressbar')).not.toHaveAttribute('data-full');
     });
 });

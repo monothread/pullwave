@@ -339,14 +339,10 @@ describe('JobCard out of sight', () => {
         vi.unstubAllGlobals();
     });
 
-    it('is watched, and is marked while it is out of sight so its animations wait', () => {
+    it('is not watched, since it has no animation that would have to wait while it is out of sight', () => {
         const watched = stubCardObserver();
         renderCard(makeJob({ status: 'running', percent: 40 }));
-        const card = screen.getByTestId('job-card');
-        expect(watched.targets).toEqual([card]);
-        watched.report([[card, false]]);
-        expect(card).toHaveAttribute('data-offscreen', '');
-        watched.report([[card, true]]);
-        expect(card).not.toHaveAttribute('data-offscreen');
+        expect(watched.targets).toEqual([]);
+        expect(screen.getByTestId('job-card')).not.toHaveAttribute('data-offscreen');
     });
 });

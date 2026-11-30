@@ -11,32 +11,25 @@ const ELECTRON_PATH = createRequire(__filename)('electron') as unknown as string
 const FAKE_ANI_CLI = resolve(__dirname, 'fixtures/fake-ani-cli.sh');
 const FAKE_YTDLP = resolve(__dirname, 'fixtures/fake-yt-dlp.js');
 
-const SLIDE_MS = 700;
-const MIDDLE_OF_THE_CHANGE_MS = 350;
-const SLIDE_TRAVEL_PX = 48;
-
-type SlideDirection = 'forward' | 'back';
+const FADE_MS = 300;
+const MIDDLE_OF_THE_FADE_MS = 150;
 
 interface OverflowingBox {
     box: string;
     hidden: number;
 }
 
-interface BoxSnapshot {
-    left: number;
-    width: number;
-    opacity: number;
-    transform: string;
-}
-
-interface ChangeSnapshot {
+interface FadeSnapshot {
     stageLeft: number;
     stageWidth: number;
     stageOverflowX: string;
     stageOverflowY: string;
-    entering: BoxSnapshot;
-    leaving: BoxSnapshot;
-    enteringBoxShadow: string;
+    slides: number;
+    left: number;
+    width: number;
+    opacity: number;
+    transform: string;
+    boxShadow: string;
     animations: string[];
     overflowing: OverflowingBox[];
 }
@@ -65,29 +58,25 @@ test.afterAll(async () => {
     await app.close();
 });
 
-async function drawChange(direction: SlideDirection): Promise<void> {
-    await page.evaluate((way) => {
+async function drawSlide(): Promise<void> {
+    await page.evaluate(() => {
         document.querySelector('[data-e2e="spotlight"]')?.remove();
-        const slide = (motion: string, title: string): string => {
-            return `<div class="spotlight__slide hero spotlight__slide--${motion} spotlight__slide--${way}">
-                <div class="hero__art"></div>
-                <div class="hero__body"><span class="hero__eyebrow">News</span><h2 class="hero__title">${title}</h2><p class="hero__meta">1 new episode</p></div>
-            </div>`;
-        };
         const section = document.createElement('section');
         section.className = 'spotlight';
         section.dataset.e2e = 'spotlight';
-        section.innerHTML = `<div class="spotlight__stage">${slide('leaving', 'Leaving')}${slide('entering', 'Entering')}</div>`;
+        section.innerHTML = `<div class="spotlight__stage"><div class="spotlight__slide hero">
+                <div class="hero__art"></div>
+                <div class="hero__body"><span class="hero__eyebrow">News</span><h2 class="hero__title">Entering</h2><p class="hero__meta">1 new episode</p></div>
+            </div></div>`;
         document.querySelector('section.home')?.prepend(section);
-    }, direction);
+    });
 }
 
-async function freezeChangeAt(milliseconds: number): Promise<ChangeSnapshot> {
+async function freezeFadeAt(milliseconds: number): Promise<FadeSnapshot> {
     return page.evaluate((at) => {
         const stage = document.querySelector<HTMLElement>('[data-e2e="spotlight"] .spotlight__stage');
-        const entering = stage?.querySelector<HTMLElement>('.spotlight__slide--entering');
-        const leaving = stage?.querySelector<HTMLElement>('.spotlight__slide--leaving');
-        if (!stage || !entering || !leaving) {
+        const slide = stage?.querySelector<HTMLElement>('.spotlight__slide');
+        if (!stage || !slide) {
             throw new Error('the carousel was not drawn');
         }
         const animations = stage.getAnimations({ subtree: true });
@@ -95,11 +84,6 @@ async function freezeChangeAt(milliseconds: number): Promise<ChangeSnapshot> {
             animation.pause();
             animation.currentTime = at;
         });
-        const snapshotOf = (box: HTMLElement): BoxSnapshot => {
-            const rect = box.getBoundingClientRect();
-            const style = getComputedStyle(box);
-            return { left: rect.left, width: rect.width, opacity: Number(style.opacity), transform: style.transform };
-        };
         const overflowing: OverflowingBox[] = [];
         for (let box: HTMLElement | null = stage.parentElement; box !== null; box = box.parentElement) {
             const hidden = box.scrollWidth - box.clientWidth;
@@ -109,70 +93,51 @@ async function freezeChangeAt(milliseconds: number): Promise<ChangeSnapshot> {
         }
         const stageRect = stage.getBoundingClientRect();
         const stageStyle = getComputedStyle(stage);
+        const rect = slide.getBoundingClientRect();
+        const style = getComputedStyle(slide);
         return {
             stageLeft: stageRect.left,
             stageWidth: stageRect.width,
             stageOverflowX: stageStyle.overflowX,
             stageOverflowY: stageStyle.overflowY,
-            entering: snapshotOf(entering),
-            leaving: snapshotOf(leaving),
-            enteringBoxShadow: getComputedStyle(entering).boxShadow,
-            animations: animations
-                .map((animation) => {
-                    return (animation as CSSAnimation).animationName;
-                })
-                .filter((name) => {
-                    return name.startsWith('bp-slide-');
-                }),
+            slides: stage.children.length,
+            left: rect.left,
+            width: rect.width,
+            opacity: Number(style.opacity),
+            transform: style.transform,
+            boxShadow: style.boxShadow,
+            animations: animations.map((animation) => {
+                return (animation as CSSAnimation).animationName;
+            }),
             overflowing
         };
     }, milliseconds);
 }
 
-(['forward', 'back'] as const).forEach((direction) => {
-    const sign = direction === 'forward' ? 1 : -1;
-
-    test.describe(`when the carousel changes slide ${direction}`, () => {
-        test('shows no horizontal scroll in the middle of the change, nor in any box around the carousel', async () => {
-            await drawChange(direction);
-            const change = await freezeChangeAt(MIDDLE_OF_THE_CHANGE_MS);
-            expect(change.animations.sort()).toEqual(['bp-slide-in', 'bp-slide-out']);
-            expect(change.overflowing).toEqual([]);
+test.describe('when the carousel shows a new slide', () => {
+    test('fades only the new slide in, by its opacity, with no transform and the slide in its place the whole time', async () => {
+        await drawSlide();
+        const start = await freezeFadeAt(0);
+        expect(start.animations).toEqual(['bp-fade-in']);
+        expect(start.slides).toBe(1);
+        expect(start.opacity).toBe(0);
+        const middle = await freezeFadeAt(MIDDLE_OF_THE_FADE_MS);
+        expect(middle.opacity).toBeGreaterThan(0);
+        expect(middle.opacity).toBeLessThan(1);
+        const end = await freezeFadeAt(FADE_MS);
+        expect(end.opacity).toBe(1);
+        [start, middle, end].forEach((snapshot) => {
+            expect(snapshot.transform).toBe('none');
+            expect(snapshot.left).toBeCloseTo(snapshot.stageLeft, 0);
+            expect(snapshot.width).toBeCloseTo(snapshot.stageWidth, 0);
         });
+    });
 
-        test('keeps the slides moving: the new one comes from its side and the old one goes to the other, both fading', async () => {
-            await drawChange(direction);
-            const start = await freezeChangeAt(0);
-            expect(start.entering.opacity).toBe(0);
-            expect(start.entering.left - start.stageLeft).toBeCloseTo(sign * SLIDE_TRAVEL_PX, 0);
-            expect(start.leaving.opacity).toBe(1);
-            expect(start.leaving.left).toBeCloseTo(start.stageLeft, 0);
-
-            const middle = await freezeChangeAt(MIDDLE_OF_THE_CHANGE_MS);
-            const enteringOffset = (middle.entering.left - middle.stageLeft) * sign;
-            const leavingOffset = (middle.leaving.left - middle.stageLeft) * sign;
-            expect(enteringOffset).toBeGreaterThan(0);
-            expect(enteringOffset).toBeLessThan(SLIDE_TRAVEL_PX);
-            expect(leavingOffset).toBeLessThan(0);
-            expect(leavingOffset).toBeGreaterThan(-SLIDE_TRAVEL_PX);
-            expect(middle.entering.opacity).toBeGreaterThan(0);
-            expect(middle.entering.opacity).toBeLessThan(1);
-            expect(middle.leaving.opacity).toBeGreaterThan(0);
-            expect(middle.leaving.opacity).toBeLessThan(1);
-            expect(middle.entering.width).toBeCloseTo(middle.stageWidth, 0);
-            expect(middle.leaving.width).toBeCloseTo(middle.stageWidth, 0);
-        });
-
-        test('ends with the new slide in place with no transform, the old one gone from sight, and still no horizontal scroll', async () => {
-            await drawChange(direction);
-            const end = await freezeChangeAt(SLIDE_MS);
-            expect(end.entering.left).toBeCloseTo(end.stageLeft, 0);
-            expect(end.entering.width).toBeCloseTo(end.stageWidth, 0);
-            expect(end.entering.opacity).toBe(1);
-            expect(end.entering.transform).toBe('none');
-            expect(end.leaving.opacity).toBe(0);
-            expect(end.overflowing).toEqual([]);
-        });
+    test('shows no horizontal scroll during the fade, in any box around the carousel', async () => {
+        await drawSlide();
+        expect((await freezeFadeAt(0)).overflowing).toEqual([]);
+        expect((await freezeFadeAt(MIDDLE_OF_THE_FADE_MS)).overflowing).toEqual([]);
+        expect((await freezeFadeAt(FADE_MS)).overflowing).toEqual([]);
     });
 });
 
@@ -181,15 +146,15 @@ test.describe('the stage of the carousel', () => {
         await page.evaluate(() => {
             document.documentElement.dataset.theme = 'cyberpunk';
         });
-        await drawChange('forward');
-        const change = await freezeChangeAt(0);
-        expect(change.stageOverflowX).toBe('clip');
-        expect(change.stageOverflowY).toBe('visible');
-        expect(change.enteringBoxShadow).not.toBe('none');
+        await drawSlide();
+        const fade = await freezeFadeAt(0);
+        expect(fade.stageOverflowX).toBe('clip');
+        expect(fade.stageOverflowY).toBe('visible');
+        expect(fade.boxShadow).not.toBe('none');
     });
 
     test('is no box that scrolls: it does not become a scroll container', async () => {
-        await drawChange('forward');
+        await drawSlide();
         const scrollable = await page.evaluate(() => {
             const stage = document.querySelector<HTMLElement>('[data-e2e="spotlight"] .spotlight__stage');
             if (!stage) {

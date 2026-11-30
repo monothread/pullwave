@@ -3,7 +3,6 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import { AnimeJobs } from '@renderer/components/AnimeJobs';
-import { ZIP_CLOSE_MS, ZIP_SETTLE_MS, ZIP_SPLIT_MS } from '@renderer/hooks/useZipPhase';
 import { useAnimeStore, UNSUPPORTED_STATUS, INITIAL_SEARCH } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
 import { makeAnimeJob } from '../../helpers/animeFixtures';
@@ -307,46 +306,29 @@ describe('AnimeJobs the joining of the picture and the audio, and the end (D-196
         { kind: 'audio' as const, percent: 100 }
     ];
 
-    function advance(ms: number): void {
-        act(() => {
-            vi.advanceTimersByTime(ms);
-        });
-    }
-
     function cardSteps(card: HTMLElement): string[] {
         return within(within(card).getByRole('list', { name: 'Steps of the download' })).getAllByRole('listitem').map((item) => {
             return `${item.textContent ?? ''}:${item.getAttribute('data-state') ?? ''}`;
         });
     }
 
-    beforeEach(() => {
-        vi.useFakeTimers();
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-    });
-
-    it('zips the bars of the parts into one as the joining starts, then shows the processing bar, the step and the text of the joining', () => {
+    it('goes at once from the bars of the parts to the processing bar as the joining starts, with the step and the text of the joining', () => {
         useAnimeStore.setState({ jobs: [makeAnimeJob({ episodeId: 1, status: 'running', percent: 100, parts: DOWNLOADED })] });
         render(<AnimeJobs />);
         const card = screen.getByTestId('anime-job');
-        expect(card.querySelector('.zipper')?.getAttribute('data-zip')).toBe('parts');
+        expect(card.querySelector('.zipper')?.getAttribute('data-testid')).toBe('parts-zipper');
+        expect(card.querySelectorAll('.job-part')).toHaveLength(2);
         act(() => {
             useAnimeStore.setState({ jobs: [makeAnimeJob({ episodeId: 1, status: 'running', percent: 100, speed: '', eta: '', parts: DOWNLOADED, postProcess: 'Merger', postProcessSteps: ['Merger'] })] });
         });
-        expect(card.querySelector('.zipper')?.getAttribute('data-zip')).toBe('split');
         expect(within(card).getByText('Joining video and audio')).toHaveClass('job__processing');
         expect(cardSteps(card)).toEqual(['Download:done', 'Join:now']);
-        advance(ZIP_SPLIT_MS);
-        advance(ZIP_CLOSE_MS);
-        advance(ZIP_SETTLE_MS);
         expect(card.querySelector('.zipper')).toBeNull();
         expect(within(card).getByRole('progressbar', { name: 'Processing the downloaded file' }).className).toBe('progress progress--processing');
         expect(within(card).queryByText('100.0%')).not.toBeInTheDocument();
     });
 
-    it('zips the bars in the banner too, and shows the joining going on there', () => {
+    it('shows the processing bar in the banner too, and the joining going on there', () => {
         useAnimeStore.setState({ jobs: [makeAnimeJob({ episodeId: 1, status: 'running', percent: 100, speed: '', eta: '', parts: DOWNLOADED, postProcess: 'Merger', postProcessSteps: ['Merger'] })] });
         render(<AnimeJobs />);
         const hero = screen.getByTestId('download-hero');
@@ -391,7 +373,8 @@ describe('AnimeJobs the joining of the picture and the audio, and the end (D-196
         const card = screen.getByTestId('anime-job');
         expect(within(card).queryByRole('list', { name: 'Steps of the download' })).not.toBeInTheDocument();
         expect(within(card).queryByText('Joining video and audio')).not.toBeInTheDocument();
-        expect(card.querySelector('.zipper')?.getAttribute('data-zip')).toBe('parts');
+        expect(card.querySelector('.zipper')?.getAttribute('data-testid')).toBe('parts-zipper');
+        expect(card.querySelectorAll('.job-part')).toHaveLength(2);
     });
 });
 
@@ -538,7 +521,7 @@ describe('AnimeJobs cards out of sight', () => {
         vi.unstubAllGlobals();
     });
 
-    it('watches every card and marks only the ones out of sight, so their animations wait', () => {
+    it('watches no card, since no card has an animation that would have to wait while it is out of sight', () => {
         const watched = stubCardObserver();
         useAnimeStore.setState({
             jobs: [makeAnimeJob({ episodeId: 1, episode: '1', status: 'running' }), makeAnimeJob({ episodeId: 2, episode: '2', status: 'queued' })]
@@ -547,9 +530,9 @@ describe('AnimeJobs cards out of sight', () => {
         const cards = screen.getAllByTestId('anime-job');
         expect(watched.targets.filter((target) => {
             return cards.includes(target as HTMLElement);
-        })).toEqual(cards);
-        watched.report([[cards[0]!, true], [cards[1]!, false]]);
-        expect(cards[0]).not.toHaveAttribute('data-offscreen');
-        expect(cards[1]).toHaveAttribute('data-offscreen', '');
+        })).toEqual([]);
+        cards.forEach((card) => {
+            expect(card).not.toHaveAttribute('data-offscreen');
+        });
     });
 });

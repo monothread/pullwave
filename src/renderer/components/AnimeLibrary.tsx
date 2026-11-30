@@ -23,10 +23,7 @@ import { animeGroupComplete, animeLastArrival, animeLastSeen, animeNews, filterG
 import { animeListKey, inListOrder, useAnimeLibrarySort, useListOrder } from '../store/sortPrefsStore';
 import { ListOrderSelect } from './ListOrderSelect';
 import { WatchedMark } from './WatchedMark';
-import { useAnimeCoverUrl } from '../hooks/useAnimeCoverUrl';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
-import { useSeriesCoverTitle } from '../hooks/useSeriesCoverTitle';
-import { useDetailBackdrop } from '../hooks/useDetailBackdrop';
 import { NotFound } from './NotFound';
 
 
@@ -436,7 +433,6 @@ function SeasonView({ anime, seriesName, t, onBack }: { anime: LibraryAnime; ser
     const [editing, setEditing] = useState(false);
     const orderKey = animeListKey(anime.title);
     const [episodeOrder] = useListOrder('episodes', orderKey);
-    useDetailBackdrop(useAnimeCoverUrl(anime.title));
 
     const edit = anime.series !== null && (
         <button
@@ -658,7 +654,6 @@ function SeriesView({ group, t, onBack, onRenamed }: { group: LibraryGroup; t: T
         return state.closeSeason;
     });
     const name = group.series;
-    useDetailBackdrop(useAnimeCoverUrl(useSeriesCoverTitle(seasonTitles(group)).title ?? name));
     const openSeason = group.entries.find((anime) => {
         return anime.id === openSeasonId;
     });

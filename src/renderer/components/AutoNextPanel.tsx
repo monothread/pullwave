@@ -59,7 +59,7 @@ export function AutoNextPanel({ title, onGo, onCancel, delayMs = AUTO_NEXT_DELAY
                 aria-valuemax={100}
                 aria-valuenow={Math.round(fraction * 100)}
             >
-                <div className="progress__bar progress__bar--smooth" style={{ width: `${String(fraction * 100)}%` }} />
+                <div className="progress__bar" style={{ width: `${String(fraction * 100)}%` }} />
             </div>
             <span className="player__auto-next-hint" aria-live="polite">
                 {t('anime.player.autoNext.countdown', { seconds: secondsLeft })}

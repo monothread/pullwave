@@ -48,7 +48,7 @@ describe('TopBar', () => {
 describe('TopBar: the wave and the name', () => {
     it('lies flat while nothing goes on', () => {
         render(<TopBar menuOpen={false} onToggleMenu={vi.fn()} />);
-        expect(document.querySelector('.brand__wave')).toHaveClass('brand__wave--idle');
+        expect(document.querySelector('.brand__wave')?.className).toBe('brand__wave');
     });
 
     it('makes the wave dance after five quick clicks on the name', () => {

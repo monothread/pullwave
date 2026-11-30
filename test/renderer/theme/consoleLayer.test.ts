@@ -52,8 +52,7 @@ describe('the console layer: tokens', () => {
             '--bp-aurora-a': 'color-mix(in srgb, var(--cyan) 22%, transparent)',
             '--bp-aurora-b': 'color-mix(in srgb, var(--magenta) 20%, transparent)',
             '--bp-aurora-c': 'color-mix(in srgb, var(--yellow) 10%, transparent)',
-            '--bp-surface': 'color-mix(in srgb, var(--panel) 92%, transparent)',
-            '--bp-sheen': 'rgba(255, 255, 255, 0.14)'
+            '--bp-surface': 'color-mix(in srgb, var(--panel) 92%, transparent)'
         });
     });
 
@@ -78,8 +77,7 @@ describe('the console layer: tokens', () => {
         expect(styleOf(sheet, ":root[data-theme-scheme='light']")).toEqual({
             '--bp-shadow': '0 10px 26px -16px rgba(31, 36, 48, 0.35)',
             '--bp-shadow-hover': '0 16px 34px -18px color-mix(in srgb, var(--cyan) 60%, transparent)',
-            '--bp-aurora-opacity': '0.35',
-            '--bp-sheen': 'rgba(255, 255, 255, 0.5)'
+            '--bp-aurora-opacity': '0.35'
         });
         ['light', 'sakura', 'neon-tokyo-light'].forEach((theme) => {
             expect(styleOf(sheet, `:root[data-theme='${theme}']`), theme).toEqual({});
@@ -101,15 +99,16 @@ describe('the console layer: tokens', () => {
 });
 
 describe('the console layer: the aurora', () => {
-    it('lies under everything, does not take the mouse and uses the opacity of the theme', () => {
-        expect(styleOf(sheet, 'body::before')).toMatchObject({
+    it('lies still under everything, as big as the window, does not take the mouse and uses the opacity of the theme', () => {
+        expect(styleOf(sheet, 'body::before')).toEqual({
             content: "''",
             position: 'fixed',
-            inset: '-25%',
+            inset: '0',
             'z-index': '-1',
             'pointer-events': 'none',
             opacity: 'var(--bp-aurora-opacity)',
-            animation: 'bp-aurora-drift 36s ease-in-out infinite alternate'
+            background:
+                'radial-gradient(38% 32% at 18% 22%, var(--bp-aurora-a) 0%, transparent 70%), radial-gradient(34% 30% at 82% 30%, var(--bp-aurora-b) 0%, transparent 70%), radial-gradient(30% 26% at 55% 88%, var(--bp-aurora-c) 0%, transparent 70%)'
         });
     });
 
@@ -119,11 +118,18 @@ describe('the console layer: the aurora', () => {
 });
 
 describe('the console layer: the top bar and the navigation', () => {
-    it('draws five bars for the wave of the name, each a little after the one before', () => {
-        expect(styleOf(sheet, '.brand__bar')).toMatchObject({ animation: 'bp-wave-bar 1.2s ease-in-out infinite', background: 'var(--bp-accent-gradient)' });
+    it('draws five still bars of different heights for the wave of the name', () => {
+        expect(styleOf(sheet, '.brand__bar')).toEqual({
+            width: '4px',
+            height: '100%',
+            'border-radius': 'var(--bp-radius-pill)',
+            background: 'var(--bp-accent-gradient)',
+            'box-shadow': 'var(--glow)',
+            'transform-origin': '50% 50%'
+        });
         expect([1, 2, 3, 4, 5].map((index) => {
-            return styleOf(sheet, `.brand__bar:nth-child(${index})`)['animation-delay'];
-        })).toEqual(['-1.1s', '-0.85s', '-0.6s', '-0.35s', '-0.1s']);
+            return styleOf(sheet, `.brand__bar:nth-child(${index})`);
+        })).toEqual([{ transform: 'scaleY(0.45)' }, { transform: 'scaleY(0.85)' }, { transform: 'scaleY(1)' }, { transform: 'scaleY(0.65)' }, { transform: 'scaleY(0.35)' }]);
     });
 
     it('shows the clock with digits of one width so it does not jump', () => {
@@ -136,10 +142,10 @@ describe('the console layer: the top bar and the navigation', () => {
         })).toEqual([]);
     });
 
-    it('draws the pictures of the sections and their hop', () => {
+    it('draws the pictures of the sections, with no filter, and moves them with a transform', () => {
         expect(styleOf(sheet, '.tab__decoration')).toEqual({ display: 'inline-flex', flex: 'none', transition: 'transform 0.35s var(--bp-ease-spring)' });
-        expect(styleOf(sheet, '.tab__decoration .section-icon')).toEqual({ display: 'block', filter: 'drop-shadow(var(--text-glow))' });
-        expect(keyframesOf(sheet, 'bp-hop')).toBeDefined();
+        expect(styleOf(sheet, '.tab__decoration .section-icon')).toEqual({ display: 'block' });
+        expect(keyframesOf(sheet, 'bp-hop')).toBeUndefined();
     });
 
     it('hides the wave of the name on a very narrow window', () => {
@@ -177,14 +183,11 @@ describe('the console layer: what it must not do', () => {
                 return [rule.selector, rule.declarations.animation ?? ''];
             });
         expect(boxAnimations).toEqual([
-            ['.app__main > *', 'bp-fade-in 0.35s var(--bp-ease-out) backwards'],
-            ['.settings > .panel', 'bp-rise 0.45s var(--bp-ease-out) backwards'],
-            ['.history__list > .history__item', 'bp-rise 0.4s var(--bp-ease-out) backwards'],
-            ['.cover-grid > .cover-card', 'bp-rise 0.4s var(--bp-ease-out) backwards'],
-            ['.toast', 'bp-toast-in 0.5s var(--bp-ease-spring) backwards']
+            ['.app__main > *', 'bp-fade-in 0.2s ease-out backwards'],
+            ['.toast', 'bp-toast-in 0.3s var(--bp-ease-out) backwards']
         ]);
         expect(keyframesOf(sheet, 'bp-fade-in')?.body).not.toContain('transform');
-        expect(keyframesOf(sheet, 'bp-rise')?.body.replace(/\s+/g, ' ')).toContain('to { opacity: 1; transform: none; }');
+        expect(keyframesOf(sheet, 'bp-rise')).toBeUndefined();
         expect(keyframesOf(sheet, 'bp-toast-in')?.body.replace(/\s+/g, ' ')).toContain('to { opacity: 1; transform: none; }');
     });
 
@@ -201,11 +204,11 @@ describe('the console layer: what it must not do', () => {
         expect(sheet.text).not.toContain('--control-height');
     });
 
-    it('positions only the main button, which holds its light, and not every button', () => {
+    it('positions only the main button, and gives it no light that sweeps over it', () => {
         expect(styleOf(sheet, '.btn').position).toBeUndefined();
         expect(styleOf(sheet, '.btn--primary')).toMatchObject({ position: 'relative', overflow: 'hidden' });
-        expect(styleOf(sheet, '.btn--primary::after')).toMatchObject({ 'pointer-events': 'none', animation: 'bp-sheen 3.6s ease-in-out infinite' });
-        expect(styleOf(sheet, '.btn--primary:disabled::after')).toEqual({ animation: 'none' });
+        expect(styleOf(sheet, '.btn--primary::after')).toEqual({});
+        expect(styleOf(sheet, '.btn--primary:disabled::after')).toEqual({});
     });
 
     it('puts the ring of an empty screen only on the screens, not inside a player, the reader or a window', () => {
@@ -217,20 +220,20 @@ describe('the console layer: what it must not do', () => {
         })).toEqual(['.empty:not(:is(.player, .reader, .modal) .empty)::before']);
     });
 
-    it('keeps the light over a tile inside the tile, without taking the mouse', () => {
-        expect(styleOf(sheet, '.cover-card::before')).toMatchObject({ position: 'absolute', inset: '0', 'pointer-events': 'none', 'border-radius': 'inherit' });
+    it('puts no light over a tile, and keeps the tile rounded', () => {
+        expect(styleOf(sheet, '.cover-card::before')).toEqual({});
+        expect(styleOf(sheet, '.cover-card:hover::before')).toEqual({});
         expect(styleOf(sheet, '.cover-card')).toEqual({ position: 'relative', 'border-radius': 'var(--bp-radius)' });
     });
 });
 
 describe('the console layer: focus', () => {
-    it('gives every control that can take the focus a thick ring that breathes', () => {
+    it('gives every control that can take the focus a thick, still ring', () => {
         ['.btn:focus-visible', '.tab:focus-visible', '.episode-chip:focus-visible', '.player__button:focus-visible'].forEach((selector) => {
             expect(styleOf(sheet, selector)).toEqual({
                 outline: '3px solid var(--bp-focus)',
                 'outline-offset': '3px',
-                'box-shadow': '0 0 0 6px color-mix(in srgb, var(--bp-focus) 25%, transparent)',
-                animation: 'bp-focus-breathe 1.8s ease-in-out infinite'
+                'box-shadow': '0 0 0 6px color-mix(in srgb, var(--bp-focus) 25%, transparent)'
             });
         });
     });
@@ -250,8 +253,22 @@ describe('the console layer: movement', () => {
             return [rule.selector, rule.declarations.animation ?? ''] as const;
         });
 
-    it('has animations to check', () => {
-        expect(animated.length).toBeGreaterThanOrEqual(15);
+    it('has only short animations that play once, and the spinner of the disk as its only loop', () => {
+        expect(animated).toEqual([
+            ['.app__main > *', 'bp-fade-in 0.2s ease-out backwards'],
+            ['.toast', 'bp-toast-in 0.3s var(--bp-ease-out) backwards'],
+            ['.modal-backdrop', 'bp-fade-in 0.15s ease-out backwards'],
+            ['.modal', 'bp-pop 0.22s var(--bp-ease-out) backwards'],
+            ['.disk__spinner', 'bp-disk-spin 0.8s linear infinite']
+        ]);
+    });
+
+    it('blurs nothing, filters nothing and masks nothing', () => {
+        sheet.rules.forEach((rule) => {
+            ['backdrop-filter', '-webkit-backdrop-filter', 'filter', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image'].forEach((property) => {
+                expect(rule.declarations[property], `${rule.selector} sets ${property}`).toBeUndefined();
+            });
+        });
     });
 
     it.each(animated)('defines the keyframes %s uses', (_selector, animation) => {
@@ -277,22 +294,22 @@ describe('the console layer: movement', () => {
         names.forEach((name) => {
             expect(name).toMatch(/^bp-/);
         });
-        expect(names.sort()).toEqual(['bp-aurora-drift', 'bp-banner-sheen', 'bp-disk-enter', 'bp-disk-glow', 'bp-disk-pulse', 'bp-disk-sibling-glow', 'bp-disk-spin', 'bp-fade-in', 'bp-focus-breathe', 'bp-hop', 'bp-ping', 'bp-pop', 'bp-rise', 'bp-sheen', 'bp-sparks', 'bp-toast-in', 'bp-wave-bar']);
+        expect(names.sort()).toEqual(['bp-disk-spin', 'bp-fade-in', 'bp-pop', 'bp-toast-in']);
     });
 });
 
 describe('the console layer: the disk space', () => {
-    it('enters the body and the items of the legend, one a little after the other', () => {
-        expect(styleOf(sheet, '.disk__body')).toMatchObject({ animation: 'bp-disk-enter 0.6s var(--bp-ease-out) both' });
-        expect(styleOf(sheet, '.disk__item')).toMatchObject({ animation: 'bp-disk-enter 0.6s var(--bp-ease-out) both' });
-        expect(styleOf(sheet, '.disk__item:nth-child(2)')).toMatchObject({ 'animation-delay': '0.1s' });
-        expect(styleOf(sheet, '.disk__item:nth-child(3)')).toMatchObject({ 'animation-delay': '0.2s' });
-        expect(styleOf(sheet, '.disk__item:nth-child(4)')).toMatchObject({ 'animation-delay': '0.3s' });
+    it('shows the body and the items of the legend at once, with no entrance', () => {
+        expect(styleOf(sheet, '.disk__body')).toEqual({ display: 'flex', 'flex-wrap': 'wrap', 'align-items': 'center', gap: '24px 32px' });
+        expect(styleOf(sheet, '.disk__item').animation).toBeUndefined();
+        [2, 3, 4].forEach((index) => {
+            expect(styleOf(sheet, `.disk__item:nth-child(${index})`)).toEqual({});
+        });
     });
 
-    it('makes the folder segment glow and the loading text pulse', () => {
-        expect(styleOf(sheet, '.disk__segment--folder')).toMatchObject({ animation: 'bp-disk-glow 2.8s ease-in-out infinite' });
-        expect(styleOf(sheet, '.disk__loading')).toMatchObject({ animation: 'bp-disk-pulse 1.2s ease-in-out infinite' });
+    it('keeps the folder segment and the loading text still', () => {
+        expect(styleOf(sheet, '.disk__segment--folder')).toEqual({});
+        expect(styleOf(sheet, '.disk__loading')).toEqual({ display: 'flex', 'align-items': 'center', gap: '10px' });
     });
 
     it('draws the ring with the stroke of the segments and the colours of the theme', () => {
@@ -302,11 +319,7 @@ describe('the console layer: the disk space', () => {
 
     it('draws the folder of the other section with a warm colour made of the red and the yellow of the theme', () => {
         expect(styleOf(sheet, '.disk')).toEqual({ '--disk-sibling': 'color-mix(in srgb, var(--red) 45%, var(--yellow))' });
-        expect(styleOf(sheet, '.disk__segment--sibling')).toMatchObject({
-            stroke: 'var(--disk-sibling)',
-            filter: 'drop-shadow(0 0 5px color-mix(in srgb, var(--disk-sibling) 70%, transparent))',
-            animation: 'bp-disk-sibling-glow 3.4s ease-in-out infinite'
-        });
+        expect(styleOf(sheet, '.disk__segment--sibling')).toEqual({ stroke: 'var(--disk-sibling)' });
         expect(styleOf(sheet, '.disk__item--sibling .disk__swatch')).toEqual({
             background: 'var(--disk-sibling)',
             'box-shadow': '0 0 8px color-mix(in srgb, var(--disk-sibling) 70%, transparent)'
@@ -342,12 +355,11 @@ describe('the console layer: the disk space', () => {
         });
     });
 
-    it('puts the note about the folder of the other section under its line, a little after the line enters', () => {
+    it('puts the note about the folder of the other section under its line', () => {
         expect(styleOf(sheet, '.disk__note')).toEqual({
             'grid-column': '2 / -1',
             'font-size': '0.75rem',
-            color: 'var(--yellow)',
-            animation: 'bp-disk-enter 0.6s var(--bp-ease-out) 0.5s both'
+            color: 'var(--yellow)'
         });
     });
 
@@ -361,6 +373,5 @@ describe('the console layer: the disk space', () => {
             animation: 'bp-disk-spin 0.8s linear infinite'
         });
         expect(keyframesOf(sheet, 'bp-disk-spin')?.body.replace(/\s+/g, ' ')).toContain('to { transform: rotate(360deg); }');
-        expect(keyframesOf(sheet, 'bp-disk-sibling-glow')?.body.replace(/\s+/g, ' ')).toContain('var(--disk-sibling)');
     });
 });

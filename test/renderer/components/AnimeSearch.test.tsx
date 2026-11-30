@@ -6,7 +6,6 @@ import { DEFAULT_SETTINGS } from '@shared/constants';
 import { AnimeSearch } from '@renderer/components/AnimeSearch';
 import { INITIAL_SEARCH, UNSUPPORTED_STATUS, useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
-import { useBackdropStore } from '@renderer/store/backdropStore';
 import { DEFAULT_SORT_PREFS, SORT_PREFS_STORAGE_KEY, useSortPrefsStore } from '@renderer/store/sortPrefsStore';
 import { makeAnime, makeEpisode } from '../../helpers/animeFixtures';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
@@ -1327,20 +1326,19 @@ describe('AnimeSearch cards with a cover', () => {
     });
 });
 
-describe('AnimeDetail: the cover behind the screen', () => {
-    it('puts the cover of the anime behind the whole screen while its page is open', async () => {
+describe('AnimeDetail: the page of an anime', () => {
+    it('shows the page of the anime as a detail screen with its cover, and no blurred cover behind the whole screen', async () => {
         mock.api.findAnimeCover.mockResolvedValue('https://s4.anilist.co/cover/edgerunners.jpg');
         useAnimeStore.setState({
             search: { ...INITIAL_SEARCH, status: 'done', results: RESULTS, searchedQuery: 'cyberpunk' },
             selection: { result: RESULTS[0] as AnimeSearchResult, query: 'cyberpunk', status: 'ready', episodes: ['1'], error: null }
         });
-        const { unmount, container } = render(<AnimeSearch />);
+        const { container } = render(<AnimeSearch />);
         await waitFor(() => {
-            expect(useBackdropStore.getState().url).toBe('https://s4.anilist.co/cover/edgerunners.jpg');
+            expect(container.querySelector('.anime__detail img.cover')).toHaveAttribute('src', 'https://s4.anilist.co/cover/edgerunners.jpg');
         });
         expect(container.querySelector('.anime__detail')).toHaveClass('detail-screen');
-        unmount();
-        expect(useBackdropStore.getState().url).toBeNull();
+        expect(document.querySelector('.backdrop')).toBeNull();
     });
 });
 

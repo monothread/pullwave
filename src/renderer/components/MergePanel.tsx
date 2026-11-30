@@ -18,7 +18,7 @@ import { ConfirmButton } from './ConfirmButton';
 import { formatClock } from './cutText';
 import { SelectField, TextField } from './fields';
 import { LoadingMark } from './LoadingMark';
-import { SmoothProgressBar, useFileDrop } from './mediaToolHelpers';
+import { PercentProgressBar, useFileDrop } from './mediaToolHelpers';
 
 const STATUS_KEYS: Record<MergeRunStatus, MessageKey> = {
     running: 'merge.status.running',
@@ -358,7 +358,7 @@ export function MergePanel({ skipInit = false }: MergePanelProps) {
                         )}
                         {running && cancelling && <LoadingMark label={t('merge.cancelling')} />}
                     </div>
-                    {run.status === 'running' && <SmoothProgressBar percent={run.percent} label={t('merge.progressLabel', { name: run.outputName })} />}
+                    {run.status === 'running' && <PercentProgressBar percent={run.percent} label={t('merge.progressLabel', { name: run.outputName })} />}
                     {run.status === 'error' && run.error !== null && (
                         <p className="field__warning" role="alert">
                             {run.error}

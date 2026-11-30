@@ -70,9 +70,6 @@ async function typeKonami(page: Page): Promise<void> {
 async function goHome(page: Page): Promise<void> {
     await page.locator('#side-nav > button').first().click();
     await page.locator('section.home').waitFor({ state: 'visible' });
-    await page.waitForFunction(() => {
-        return !document.documentElement.classList.contains('vt-active');
-    });
 }
 
 test('the home screen shows the week in numbers, with a greeting', async () => {
@@ -83,31 +80,45 @@ test('the home screen shows the week in numbers, with a greeting', async () => {
     await expect(stats.locator('.stats__greeting')).toHaveText(/^(Good morning|Good afternoon|Good evening|Still up\? The wave never sleeps)$/);
     await expect(stats.locator('.stats__title')).toHaveText('LAST 7 DAYS');
     await expect(stats.locator('dt')).toHaveText(['Downloads', 'Episodes watched', 'Chapters read', 'Days in a row']);
-    await expect(stats.locator('[data-stat="downloads"] .count-up')).toHaveText('3', { timeout: 10000 });
-    await expect(stats.locator('[data-stat="watched"] .count-up')).toHaveText('0');
-    await expect(stats.locator('[data-stat="read"] .count-up')).toHaveText('0');
-    await expect(stats.locator('[data-stat="streak"] .count-up')).toHaveText('3');
+    await expect(stats.locator('[data-stat="downloads"] dd')).toHaveText('3', { timeout: 10000 });
+    await expect(stats.locator('[data-stat="watched"] dd')).toHaveText('0');
+    await expect(stats.locator('[data-stat="read"] dd')).toHaveText('0');
+    await expect(stats.locator('[data-stat="streak"] dd')).toHaveText('3');
+    await expect(stats.locator('.count-up')).toHaveCount(0);
     await expect(stats.locator('ul')).toHaveCount(0);
 });
 
-test('the wave of the name lies flat when nothing goes on, dances after five clicks on the name and runs through every colour with the Konami code', async () => {
+test('the wave of the name stands still, dances a few times after five clicks on the name and takes a colour of the theme per bar with the Konami code', async () => {
     const { page } = session;
     await goHome(page);
     const wave = page.locator('.brand__wave');
-    await expect(wave).toHaveClass('brand__wave brand__wave--idle');
-    expect(await wave.locator('.brand__bar').first().evaluate((bar) => { return getComputedStyle(bar).animationName; })).toBe('bp-wave-idle');
+    const bars = wave.locator('.brand__bar');
+    await expect(wave).toHaveClass('brand__wave');
+    expect(await bars.first().evaluate((bar) => { return getComputedStyle(bar).animationName; })).toBe('none');
     await page.locator('.brand').click({ clickCount: 5, delay: 40 });
     await expect(wave).toHaveClass(/brand__wave--dance/);
-    expect(await wave.locator('.brand__bar').first().evaluate((bar) => { return getComputedStyle(bar).animationName; })).toBe('bp-wave-dance');
+    expect(await bars.first().evaluate((bar) => {
+        const style = getComputedStyle(bar);
+        return { name: style.animationName, count: style.animationIterationCount };
+    })).toEqual({ name: 'bp-wave-dance', count: '3' });
     await expect(wave).not.toHaveClass(/brand__wave--dance/, { timeout: 5000 });
     await typeKonami(page);
     await expect(wave).toHaveClass(/brand__wave--rainbow/);
-    expect(await wave.locator('.brand__bar').first().evaluate((bar) => { return getComputedStyle(bar).animationName; })).toBe('bp-wave-bar, bp-hue');
+    const colours = await bars.evaluateAll((items) => {
+        return items.map((item) => {
+            const style = getComputedStyle(item);
+            return [style.backgroundColor, style.backgroundImage, style.filter];
+        });
+    });
+    expect(new Set(colours.map((colour) => { return colour[0]; })).size).toBe(5);
+    colours.forEach((colour) => {
+        expect(colour.slice(1)).toEqual(['none', 'none']);
+    });
     await typeKonami(page);
     await expect(wave).not.toHaveClass(/brand__wave--rainbow/);
 });
 
-test('the code shows a notice with a timer that drains, and throws confetti over the window', async () => {
+test('the code shows a notice with no timer over it, and throws no confetti over the window', async () => {
     const { page } = session;
     await goHome(page);
     await expect(page.locator('.toast--info')).toHaveCount(0, { timeout: 10000 });
@@ -116,12 +127,10 @@ test('the code shows a notice with a timer that drains, and throws confetti over
     await expect(toast).toBeVisible();
     const timer = await toast.evaluate((element) => {
         const style = getComputedStyle(element, '::before');
-        return { name: style.animationName, duration: style.animationDuration, fill: style.animationFillMode };
+        return { content: style.content, name: style.animationName };
     });
-    expect(timer).toEqual({ name: 'bp-toast-drain', duration: '5s', fill: 'forwards' });
-    await page.waitForFunction(() => {
-        return document.querySelector('body > canvas') !== null;
-    });
+    expect(timer).toEqual({ content: 'none', name: 'none' });
+    expect(await page.locator('body > canvas').count()).toBe(0);
     await typeKonami(page);
     await expect(page.locator('.brand__wave')).not.toHaveClass(/brand__wave--rainbow/);
 });
@@ -160,28 +169,24 @@ test('the aurora takes the colour of the section the user is in, and a pill slid
         .toBe(true);
 });
 
-test('a press sends a ripple from the point where the button was pressed, which ends by itself', async () => {
+test('a press sends no ripple and leaves the button as it was', async () => {
     const { page } = session;
     await goHome(page);
     const button = page.locator('.downloads-indicator__button');
     const box = (await button.boundingBox()) as { x: number; y: number; width: number; height: number };
-    await page.waitForFunction(() => {
-        return !document.documentElement.classList.contains('vt-active');
-    });
     await page.mouse.move(box.x + 10, box.y + 8);
     await page.mouse.down();
-    await expect(button).toHaveClass(/is-rippling/);
-    const point = await button.evaluate((element) => {
-        return { x: (element as HTMLElement).style.getPropertyValue('--rx'), y: (element as HTMLElement).style.getPropertyValue('--ry') };
+    const pressed = await button.evaluate((element) => {
+        return { className: element.className, style: element.getAttribute('style'), animation: getComputedStyle(element).animationName };
     });
-    expect(point).toEqual({ x: '10px', y: '8px' });
-    expect(await button.evaluate((element) => { return getComputedStyle(element).animationName; })).toBe('bp-ripple');
+    expect(['topbar__button downloads-indicator__button', 'topbar__button downloads-indicator__button downloads-indicator__button--busy']).toContain(pressed.className);
+    expect(pressed.style).toBeNull();
+    expect(pressed.animation).toBe('none');
     await page.mouse.move(box.x + 400, box.y + 400);
     await page.mouse.up();
-    await expect(button).not.toHaveClass(/is-rippling/, { timeout: 3000 });
 });
 
-test('a halo slides to the control that has the focus when it is moved with the keys', async () => {
+test('the control that has the focus when it is moved with the keys gets a still ring of its own, and no halo follows it', async () => {
     const { page } = session;
     await goHome(page);
     const nav = page.locator('#side-nav');
@@ -189,21 +194,11 @@ test('a halo slides to the control that has the focus when it is moved with the 
     await page.keyboard.press('ArrowDown');
     const anime = nav.locator('[data-section-id="anime"]');
     await expect(anime).toBeFocused();
-    const halo = page.locator('.focus-halo');
-    await expect(halo).toHaveAttribute('data-visible', 'true');
-    await expect
-        .poll(
-            async () => {
-                const target = (await anime.boundingBox()) as { x: number; y: number; width: number; height: number };
-                const around = (await halo.boundingBox()) as { x: number; y: number; width: number; height: number };
-                return [Math.round(target.x - around.x), Math.round(target.y - around.y), Math.round(around.width - target.width), Math.round(around.height - target.height)];
-            },
-            { timeout: 5000 }
-        )
-        .toEqual([6, 6, 12, 12]);
-    expect(await halo.evaluate((element) => { return getComputedStyle(element).pointerEvents; })).toBe('none');
-    await anime.evaluate((element) => { (element as HTMLElement).blur(); });
-    await expect(halo).toHaveAttribute('data-visible', 'false');
+    await expect(page.locator('.focus-halo')).toHaveCount(0);
+    expect(await anime.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { outline: style.outlineStyle, width: style.outlineWidth, animation: style.animationName };
+    })).toEqual({ outline: 'solid', width: '3px', animation: 'none' });
 });
 
 test('the clock flips: every character of the time is its own element and they read as the time', async () => {
@@ -218,10 +213,10 @@ test('the clock flips: every character of the time is its own element and they r
     expect(characters.length).toBeGreaterThanOrEqual(5);
     await expect(clock).toHaveText(characters.join(''));
     await expect(clock).toHaveText(/^\d{2}:\d{2}\s?(AM|PM)?$/);
-    expect(await clock.locator('.flip__char').first().evaluate((item) => { return getComputedStyle(item).animationName; })).toBe('bp-flip');
+    expect(await clock.locator('.flip__char').first().evaluate((item) => { return getComputedStyle(item).animationName; })).toBe('none');
 });
 
-test('an empty screen of the anime section keeps the ring that breathes above its message, with no picture in its place', async () => {
+test('an empty screen of the anime section keeps a still ring above its message, with no picture in its place', async () => {
     const { page } = session;
     await page.locator('#side-nav [data-section-id="anime"]').click();
     await page.locator('section.anime').waitFor({ state: 'visible' });
@@ -232,7 +227,7 @@ test('an empty screen of the anime section keeps the ring that breathes above it
         const style = getComputedStyle(element, '::before');
         return { image: style.backgroundImage, width: style.width, height: style.height, border: style.borderTopWidth, radius: style.borderTopLeftRadius, animation: style.animationName };
     });
-    expect(ring).toEqual({ image: 'none', width: '44px', height: '44px', border: '2px', radius: '50%', animation: 'bp-ping' });
+    expect(ring).toEqual({ image: 'none', width: '44px', height: '44px', border: '2px', radius: '50%', animation: 'none' });
 });
 
 test('the home screen has the greeting of the hour with no picture beside it, and the wave of the name is forty pixels tall', async () => {
@@ -295,7 +290,7 @@ test('the settings of the whole app have the volume of the sounds, kept in the w
     await expect(page.getByText('How loud the short sounds of the navigation and of the events are. The button of the top bar turns them on and off.')).toBeVisible();
 });
 
-test('a change of theme opens as a circle from where it was chosen, and ends with the new theme', async () => {
+test('a change of theme takes effect at once, with no circle over the screen', async () => {
     const { page } = session;
     await page.locator('#side-nav [data-section-id="settings"]').click();
     await page.emulateMedia({ colorScheme: 'light' });
@@ -303,18 +298,14 @@ test('a change of theme opens as a circle from where it was chosen, and ends wit
     await expect(select).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await select.selectOption('dark');
-    await page.waitForFunction(() => {
-        return document.documentElement.classList.contains('vt-theme');
-    });
-    expect(await page.evaluate(() => { return document.documentElement.style.getPropertyValue('--reveal-x').endsWith('%'); })).toBe(true);
-    await page.waitForFunction(() => {
-        return !document.documentElement.classList.contains('vt-theme');
-    });
-    expect(await page.evaluate(() => { return document.documentElement.dataset.theme; })).toBe('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    expect(await page.evaluate(() => {
+        return { revealing: document.documentElement.classList.contains('vt-theme'), revealX: document.documentElement.style.getPropertyValue('--reveal-x') };
+    })).toEqual({ revealing: false, revealX: '' });
     expect(await page.evaluate(() => { return document.documentElement.dataset.themeStyle; })).toBe('flat');
 });
 
-test('the bar of a download and the bar of the reader have a comet at their head, and the timeline of the player has none', async () => {
+test('no bar has a comet at its head: not the bar of a download, of the reader or the timeline of the player', async () => {
     const { page } = session;
     const heads = await page.evaluate(() => {
         const host = document.createElement('div');
@@ -326,15 +317,15 @@ test('the bar of a download and the bar of the reader have a comet at their head
         document.body.append(host);
         const headOf = (selector: string) => {
             const style = getComputedStyle(document.querySelector(`${selector} .progress__bar`) as Element, '::after');
-            return { display: style.display, animation: style.animationName };
+            return { content: style.content, animation: style.animationName };
         };
         const result = { download: headOf('#probe-download'), reader: headOf('#probe-reader'), player: headOf('#probe-player') };
         host.remove();
         return result;
     });
     expect(heads).toEqual({
-        download: { display: 'block', animation: 'bp-comet' },
-        reader: { display: 'block', animation: 'bp-comet' },
-        player: { display: 'none', animation: 'bp-comet' }
+        download: { content: 'none', animation: 'none' },
+        reader: { content: 'none', animation: 'none' },
+        player: { content: 'none', animation: 'none' }
     });
 });

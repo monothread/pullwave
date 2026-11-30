@@ -1334,11 +1334,6 @@
     letter-spacing: 2px;
 }
 
-:root[data-theme-style='flat'] .logo::before,
-:root[data-theme-style='flat'] .logo::after {
-    display: none;
-}
-
 :root[data-theme-style='flat'] .btn {
     border-radius: 6px;
     letter-spacing: 1px;

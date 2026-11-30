@@ -58,7 +58,7 @@ describe('bp-fun.css: the rules of the project', () => {
 
     it('names only its own (bp-) keyframes, once each', () => {
         const names = sheet.atRules.filter((block) => { return block.prelude.startsWith('@keyframes'); }).map((block) => { return block.prelude.replace('@keyframes ', ''); });
-        expect(names.length).toBeGreaterThan(20);
+        expect(names.sort()).toEqual(['bp-bubble', 'bp-center', 'bp-complete', 'bp-icon-drop', 'bp-icon-hop', 'bp-icon-page', 'bp-icon-pulse', 'bp-page-turn', 'bp-resumed', 'bp-skip', 'bp-wave-dance']);
         expect(new Set(names).size).toBe(names.length);
         names.forEach((name) => {
             expect(name).toMatch(/^bp-/);
@@ -71,9 +71,27 @@ describe('bp-fun.css: the rules of the project', () => {
                 return value === undefined ? [] : animationNames(value);
             });
         });
-        expect(used.length).toBeGreaterThan(20);
+        expect(used.length).toBe(15);
         used.forEach((name) => {
             expect(keyframesNamed(name), name).toBe(true);
+        });
+    });
+
+    it('plays every animation a set number of times: none of them runs forever', () => {
+        sheet.rules.forEach((rule) => {
+            expect(rule.declarations.animation ?? '', rule.selector).not.toContain('infinite');
+            expect(rule.declarations['animation-iteration-count'], rule.selector).toBeUndefined();
+        });
+    });
+
+    it('blurs nothing, filters nothing and masks nothing, in its rules or in its keyframes', () => {
+        sheet.rules.forEach((rule) => {
+            ['backdrop-filter', '-webkit-backdrop-filter', 'filter', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image'].forEach((property) => {
+                expect(rule.declarations[property], `${rule.selector} sets ${property}`).toBeUndefined();
+            });
+        });
+        sheet.atRules.filter((block) => { return block.prelude.startsWith('@keyframes'); }).forEach((block) => {
+            expect(block.body, block.prelude).not.toMatch(/filter|mask/);
         });
     });
 
@@ -107,12 +125,12 @@ describe('bp-fun.css: tokens and the colour of the sections', () => {
         expect(styleOf(sheet, ':root')).toMatchObject({ '--bp-dur-fast': '0.15s', '--bp-dur-base': '0.3s', '--bp-dur-slow': '0.6s' });
     });
 
-    it('registers the three lights of the aurora as colours, so the change between sections is a slow blend', () => {
+    it('registers the three lights of the aurora as colours, with no blend between sections', () => {
         ['--bp-aurora-a', '--bp-aurora-b', '--bp-aurora-c'].forEach((name) => {
             const block = sheet.atRules.find((candidate) => { return candidate.prelude === `@property ${name}`; });
             expect(block?.body.replace(/\s+/g, ' ')).toContain("syntax: '<color>'");
         });
-        expect(styleOf(sheet, ':root').transition).toBe('--bp-aurora-a 0.9s ease, --bp-aurora-b 0.9s ease, --bp-aurora-c 0.9s ease');
+        expect(styleOf(sheet, ':root')).toEqual({ '--bp-dur-fast': '0.15s', '--bp-dur-base': '0.3s', '--bp-dur-slow': '0.6s' });
     });
 
     it('lights the aurora in the colours of each section', () => {
@@ -123,17 +141,21 @@ describe('bp-fun.css: tokens and the colour of the sections', () => {
 });
 
 describe('bp-fun.css: the wave of the name', () => {
-    it('lies almost flat when idle, rises when busy and races in a rush, keeping the delays of each bar', () => {
-        expect(styleOf(sheet, '.brand__wave--idle .brand__bar')).toEqual({ 'animation-name': 'bp-wave-idle', 'animation-duration': '3.4s' });
-        expect(styleOf(sheet, '.brand__wave--busy .brand__bar')).toEqual({ 'animation-duration': '0.9s' });
-        expect(styleOf(sheet, '.brand__wave--rush .brand__bar')).toEqual({ 'animation-duration': '0.5s' });
+    it('stays still whether the app is idle, busy or in a rush', () => {
+        ['idle', 'busy', 'rush'].forEach((level) => {
+            expect(styleOf(sheet, `.brand__wave--${level} .brand__bar`), level).toEqual({});
+        });
         expect(sheet.rules.filter((rule) => { return rule.selector.startsWith('.brand__wave') && rule.declarations['animation-delay'] !== undefined; })).toEqual([]);
     });
 
-    it('dances three times and runs through every colour in the secret mode', () => {
-        expect(styleOf(sheet, '.brand__wave--dance .brand__bar')).toEqual({ 'animation-name': 'bp-wave-dance', 'animation-duration': '0.45s', 'animation-iteration-count': '3', 'animation-timing-function': 'var(--bp-ease-spring)' });
-        expect(styleOf(sheet, '.brand__wave--rainbow .brand__bar')).toMatchObject({ 'animation-name': 'bp-wave-bar, bp-hue', 'animation-duration': '0.9s, 2.4s' });
-        expect(keyframesOf(sheet, 'bp-hue')?.body.replace(/\s+/g, ' ')).toContain('hue-rotate(360deg)');
+    it('dances three times, by a transform only, and paints each bar in a colour of the theme in the secret mode', () => {
+        expect(styleOf(sheet, '.brand__wave--dance .brand__bar')).toEqual({ animation: 'bp-wave-dance 0.45s var(--bp-ease-spring) 3' });
+        expect(keyframesOf(sheet, 'bp-wave-dance')?.body.replace(/\s+/g, ' ').trim()).toBe('0%, 100% { transform: scaleY(0.4) translateY(0); } 50% { transform: scaleY(1.1) translateY(-3px); }');
+        expect(styleOf(sheet, '.brand__wave--rainbow .brand__bar')).toEqual({});
+        expect([1, 2, 3, 4, 5].map((index) => {
+            return styleOf(sheet, `.brand__wave--rainbow .brand__bar:nth-child(${index})`);
+        })).toEqual([{ background: 'var(--red)' }, { background: 'var(--yellow)' }, { background: 'var(--green)' }, { background: 'var(--cyan)' }, { background: 'var(--magenta)' }]);
+        expect(keyframesOf(sheet, 'bp-hue')).toBeUndefined();
     });
 
     it('is clickable', () => {
@@ -142,119 +164,110 @@ describe('bp-fun.css: the wave of the name', () => {
 });
 
 describe('bp-fun.css: the bars and the notices', () => {
-    it('puts a comet at the head of a bar that has grown, and not on the special bars, nor on a finished or failed one', () => {
+    it('puts no comet at the head of a bar: the bar is only positioned', () => {
         expect(styleOf(sheet, '.progress__bar')).toEqual({ position: 'relative' });
-        expect(styleOf(sheet, ".progress:not([class*='progress--']) .progress__bar:not([style*='width: 0%'])::after")).toMatchObject({ position: 'absolute', 'pointer-events': 'none', animation: 'bp-comet 0.9s ease-in-out infinite alternate' });
-        expect(styleOf(sheet, '.job--done .progress__bar::after')).toEqual({ display: 'none' });
-        expect(sheet.rules.find((rule) => { return rule.selector === '.job--error .progress__bar::after'; })?.declarations).toEqual({ display: 'none' });
+        expect(sheet.rules.filter((rule) => { return rule.selector.includes('progress__bar') && rule.selector.includes('::'); })).toEqual([]);
+        expect(sheet.rules.filter((rule) => { return rule.selector.includes('reader__progress'); })).toEqual([]);
     });
 
-    it('has no comet on the timeline of the player, which would stick out of it at its end, and has it on the bar of the reader', () => {
-        expect(styleOf(sheet, ".player__timeline .progress:not([class*='progress--']) .progress__bar:not([style*='width: 0%'])::after")).toEqual({ display: 'none' });
-        const selectors = sheet.rules.map((rule) => {
-            return rule.selector;
-        });
-        const comet = selectors.indexOf(".progress:not([class*='progress--']) .progress__bar:not([style*='width: 0%'])::after");
-        expect(selectors.indexOf(".player__timeline .progress:not([class*='progress--']) .progress__bar:not([style*='width: 0%'])::after")).toBeGreaterThan(comet);
-        expect(
-            selectors.filter((selector) => {
-                return selector.includes('reader__progress');
-            })
-        ).toEqual([]);
+    it('keeps the bar of a download that is done inside its track, with no flash, and its badge with no stamp', () => {
+        expect(styleOf(sheet, '.job--done .progress')).toEqual({});
+        expect(styleOf(sheet, '.badge--done')).toEqual({});
     });
 
-    it('flashes the bar of a download that is done and stamps its badge', () => {
-        expect(styleOf(sheet, '.job--done .progress')).toEqual({ animation: 'bp-bar-flash 0.8s ease-out, bar-pulse 1.6s linear infinite, bar-pulse-count 19.2s linear infinite' });
-        expect(styleOf(sheet, '.badge--done')).toEqual({ animation: 'bp-stamp 0.55s var(--bp-ease-spring) backwards' });
-    });
-
-    it('gives the notice a timer of the five seconds it stays', () => {
-        expect(styleOf(sheet, '.toast--info::before')).toMatchObject({ position: 'absolute', bottom: '0', height: '3px', 'transform-origin': 'left center', animation: 'bp-toast-drain 5s linear forwards' });
-        expect(keyframesOf(sheet, 'bp-toast-drain')?.body.replace(/\s+/g, ' ')).toContain('to { transform: scaleX(0); }');
-    });
-
-    it('shakes an error once', () => {
-        expect(styleOf(sheet, '.error-banner')).toEqual({ animation: 'bp-shake 0.5s ease-in-out' });
+    it('gives the notice no timer and the error no shake', () => {
+        expect(styleOf(sheet, '.toast--info::before')).toEqual({});
+        expect(styleOf(sheet, '.error-banner')).toEqual({});
     });
 });
 
 describe('bp-fun.css: the pictures', () => {
-    it('shimmers while a cover is looked for', () => {
-        expect(styleOf(sheet, '.cover--none:empty')).toMatchObject({ animation: 'bp-shimmer 1.4s linear infinite' });
+    it('marks a cover that is looked for with a still band of light', () => {
+        expect(styleOf(sheet, '.cover--none:empty')).toEqual({
+            'background-image': 'linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--cyan) 18%, transparent) 50%, transparent 70%)',
+            'background-size': '250% 100%'
+        });
     });
 
-    it('blurs a cover until it has loaded and then brings it into focus', () => {
-        expect(styleOf(sheet, '.cover--loading')).toEqual({ filter: 'blur(14px) saturate(1.4)', opacity: '0.6' });
-        expect(styleOf(sheet, 'img.cover:not(.cover--loading)')).toEqual({ animation: 'bp-cover-focus 0.6s var(--bp-ease-out) backwards' });
+    it('shows a cover sharp as soon as it is there, with no blur and no focus effect', () => {
+        expect(styleOf(sheet, '.cover--loading')).toEqual({});
+        expect(styleOf(sheet, 'img.cover:not(.cover--loading)')).toEqual({});
     });
 
     it.each([
-        ['home', 'bp-icon-hop 0.7s var(--bp-ease-spring)'],
-        ['downloads', 'bp-icon-drop 0.8s var(--bp-ease-out)'],
-        ['anime', 'bp-icon-pulse 0.8s var(--bp-ease-out)'],
-        ['manga', 'bp-icon-page 0.8s var(--bp-ease-out)']
-    ])('gives the picture of %s its own trick, when pointed at and when chosen', (section, animation) => {
+        ['home', 'bp-icon-hop 0.5s var(--bp-ease-out)'],
+        ['downloads', 'bp-icon-drop 0.5s var(--bp-ease-out)'],
+        ['anime', 'bp-icon-pulse 0.5s var(--bp-ease-out)'],
+        ['manga', 'bp-icon-page 0.5s var(--bp-ease-out)']
+    ])('gives the picture of %s its own short trick, played once when pointed at and when chosen', (section, animation) => {
         expect(styleOf(sheet, `.sidenav .tab:hover .section-icon--${section}`)).toEqual({ animation });
         expect(styleOf(sheet, `.sidenav .tab--active .section-icon--${section}`)).toEqual({ animation });
+    });
+
+    it('moves the pictures of the menu with transforms and opacity only', () => {
+        ['bp-icon-hop', 'bp-icon-drop', 'bp-icon-pulse', 'bp-icon-page'].forEach((name) => {
+            const body = keyframesOf(sheet, name)?.body.replace(/\s+/g, ' ') ?? '';
+            const properties = [...body.matchAll(/([a-z-]+):/g)].map((match) => { return match[1]; });
+            expect(properties.length, name).toBeGreaterThan(0);
+            properties.forEach((property) => {
+                expect(['transform', 'opacity'], `${name} ${String(property)}`).toContain(property);
+            });
+        });
     });
 });
 
 describe('bp-fun.css: the presses', () => {
-    it('sends a ripple from the point of the press, with its radius and strength as registered numbers', () => {
-        ['--bp-ripple', '--bp-ripple-alpha'].forEach((name) => {
-            expect(sheet.atRules.find((candidate) => { return candidate.prelude === `@property ${name}`; })?.body.replace(/\s+/g, ' ')).toContain("syntax: '<number>'");
-        });
-        const ripple = styleOf(sheet, '.is-rippling');
-        expect(ripple.animation).toBe('bp-ripple 0.6s var(--bp-ease-out)');
-        expect(ripple['background-image']).toContain('radial-gradient(circle at var(--rx, 50%) var(--ry, 50%)');
-        expect(keyframesOf(sheet, 'bp-ripple')?.body.replace(/\s+/g, ' ')).toContain('to { --bp-ripple: 260; --bp-ripple-alpha: 0; }');
+    it('sends no ripple from a press', () => {
+        expect(sheet.atRules.filter((candidate) => { return candidate.prelude.startsWith('@property --bp-ripple'); })).toEqual([]);
+        expect(styleOf(sheet, '.is-rippling')).toEqual({});
     });
 
-    it('fills what takes something away with red while it is held', () => {
-        expect(styleOf(sheet, "[data-hold='confirm']:active:not(:disabled)")).toMatchObject({ 'background-size': '0% 100%', animation: 'bp-hold-fill 0.7s linear forwards' });
-        expect(keyframesOf(sheet, 'bp-hold-fill')?.body.replace(/\s+/g, ' ')).toContain('to { background-size: 100% 100%; }');
+    it('does not fill what takes something away while it is held', () => {
+        expect(styleOf(sheet, "[data-hold='confirm']:active:not(:disabled)")).toEqual({});
     });
 });
 
 describe('bp-fun.css: the tiles, the carousel and the tabs', () => {
-    it('leans a tile toward the pointer and lights it where the pointer is', () => {
-        expect(styleOf(sheet, '.cover-grid > .cover-card:hover > .cover')).toEqual({
-            transform: 'perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-4px) scale(1.04)',
-            transition: 'transform 0.12s linear, box-shadow 0.3s, filter 0.3s'
-        });
-        expect(styleOf(sheet, '.cover-grid > .cover-card::after').background).toBe('radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 50%), var(--bp-sheen) 0%, transparent 55%)');
-        expect(styleOf(sheet, '.cover-grid > .cover-card::after').opacity).toBe('0');
-        expect(styleOf(sheet, '.cover-grid > .cover-card:hover::after')).toEqual({ opacity: '1' });
+    it('neither leans a tile toward the pointer nor lights it where the pointer is', () => {
+        expect(styleOf(sheet, '.cover-grid > .cover-card:hover > .cover')).toEqual({});
+        expect(styleOf(sheet, '.cover-grid > .cover-card::after')).toEqual({});
+        expect(styleOf(sheet, '.cover-grid > .cover-card:hover::after')).toEqual({});
+        expect(sheet.text).not.toMatch(/--tilt-|--glare-/);
     });
 
-    it('moves the cover of a slide against the pointer, which starts at the middle', () => {
-        expect(styleOf(sheet, '.spotlight__stage')).toEqual({ '--px': '0', '--py': '0' });
-        expect(styleOf(sheet, '.spotlight__slide .hero__art')).toEqual({ transform: 'translate3d(calc(var(--px) * -10px), calc(var(--py) * -8px), 0)', transition: 'transform 0.25s ease-out' });
+    it('does not move the cover of a slide with the pointer', () => {
+        expect(styleOf(sheet, '.spotlight__stage')).toEqual({});
+        expect(styleOf(sheet, '.spotlight__slide .hero__art')).toEqual({});
+        expect(sheet.text).not.toMatch(/--px|--py/);
     });
 
-    it('fills the current dot as the five seconds of the slide pass', () => {
-        expect(styleOf(sheet, '.spotlight__dot--current')).toEqual({ position: 'relative', overflow: 'hidden' });
-        expect(styleOf(sheet, '.spotlight__dot--current::after')).toMatchObject({ animation: 'bp-dot-fill 5s linear forwards' });
+    it('does not fill the current dot over the five seconds of the slide', () => {
+        expect(styleOf(sheet, '.spotlight__dot--current')).toEqual({});
+        expect(styleOf(sheet, '.spotlight__dot--current::after')).toEqual({});
     });
 
-    it('draws a pill behind the active tab, in the tab, and lets the item of the menu pulse', () => {
+    it('draws a still pill behind the active tab, in the tab, and no pulse on the item of the menu', () => {
         expect(styleOf(sheet, '.tab')).toEqual({ isolation: 'isolate' });
-        expect(styleOf(sheet, '.tab__pill')).toMatchObject({ position: 'absolute', inset: '0', 'z-index': '-1', 'border-radius': 'inherit' });
-        expect(styleOf(sheet, '.tab--pulse')).toEqual({ animation: 'bp-nav-pulse 0.9s var(--bp-ease-out)' });
+        expect(styleOf(sheet, '.tab__pill')).toEqual({
+            position: 'absolute',
+            inset: '0',
+            'z-index': '-1',
+            'border-radius': 'inherit',
+            background: 'color-mix(in srgb, var(--cyan) 13%, transparent)',
+            'box-shadow': 'inset 0 0 0 1px color-mix(in srgb, var(--cyan) 38%, transparent)'
+        });
+        expect(styleOf(sheet, '.tab--pulse')).toEqual({});
     });
 });
 
 describe('bp-fun.css: the halo, the clock, the week and the empty screens', () => {
-    it('lays the halo of the focus over the screen with no margin, even with the generic margin of the children of the app', () => {
-        expect(styleOf(sheet, '.app > .focus-halo')).toEqual({ margin: '0' });
+    it('has no halo that follows the focus', () => {
+        expect(styleOf(sheet, '.app > .focus-halo')).toEqual({});
+        expect(styleOf(sheet, '.focus-halo')).toEqual({});
     });
 
-    it('lays the halo of the focus over the screen without taking the mouse', () => {
-        expect(styleOf(sheet, '.focus-halo')).toMatchObject({ position: 'fixed', 'pointer-events': 'none', 'z-index': '150', opacity: '0' });
-    });
-
-    it('flips the characters of the clock, keeping its spaces', () => {
-        expect(styleOf(sheet, '.flip__char')).toEqual({ display: 'inline-block', 'white-space': 'pre', animation: 'bp-flip 0.45s var(--bp-ease-spring) backwards' });
+    it('keeps the characters of the clock and their spaces still', () => {
+        expect(styleOf(sheet, '.flip__char')).toEqual({ display: 'inline-block', 'white-space': 'pre' });
     });
 
     it('draws the numbers of the week with digits of one width, and has no achievements', () => {
@@ -272,8 +285,8 @@ describe('bp-fun.css: the player and the settings', () => {
         expect(styleOf(sheet, '.player__skip--backward')).toEqual({ left: '14%' });
     });
 
-    it('swaps the icons of the buttons with a spring and gives the sliders a springy thumb', () => {
-        expect(styleOf(sheet, '.player__button .player__icon')).toEqual({ animation: 'bp-icon-swap 0.3s var(--bp-ease-spring) backwards' });
+    it('swaps the icons of the buttons at once and gives the sliders a springy thumb', () => {
+        expect(styleOf(sheet, '.player__button .player__icon')).toEqual({});
         expect(styleOf(sheet, '.player__range::-webkit-slider-thumb')).toEqual({ transition: 'transform 0.2s var(--bp-ease-spring)' });
         expect(styleOf(sheet, '.player__range:active::-webkit-slider-thumb')).toEqual({ transform: 'scale(1.4)' });
     });
@@ -288,22 +301,17 @@ describe('bp-fun.css: the player and the settings', () => {
         expect(styleOf(sheet, '.settings__volume')).toEqual({ width: '100%', 'max-width': '320px', 'accent-color': 'var(--magenta)' });
     });
 
-    it('opens the new theme as a circle from where it was chosen, with the old one standing still', () => {
-        expect(styleOf(sheet, '.vt-theme::view-transition-old(root)')).toEqual({ animation: 'none', 'mix-blend-mode': 'normal' });
-        expect(styleOf(sheet, '.vt-theme::view-transition-new(root)')).toEqual({ 'mix-blend-mode': 'normal', animation: 'bp-reveal 0.75s var(--bp-ease-out) both' });
-        const frames = keyframesOf(sheet, 'bp-reveal')?.body.replace(/\s+/g, ' ');
-        expect(frames).toContain('from { clip-path: circle(0% at var(--reveal-x, 50%) var(--reveal-y, 50%)); }');
-        expect(frames).toContain('to { clip-path: circle(150% at var(--reveal-x, 50%) var(--reveal-y, 50%)); }');
+    it('changes the theme at once, with no circle over the screen', () => {
+        expect(sheet.rules.filter((rule) => { return rule.selector.includes('view-transition') || rule.selector.includes('.vt-'); })).toEqual([]);
+        expect(keyframesOf(sheet, 'bp-reveal')).toBeUndefined();
     });
 });
 
 describe('bp-fun.css: the player', () => {
-    it('opens with a fade of the screen and a rise of the box, with no scale that would change the size of the controls', () => {
-        expect(styleOf(sheet, '.player')).toEqual({ animation: 'bp-fade-in 0.25s ease-out backwards' });
-        expect(styleOf(sheet, '.player__box')).toEqual({ animation: 'bp-rise 0.4s var(--bp-ease-out) backwards' });
-        const rise = keyframesOf(consoleSheet, 'bp-rise')?.body.replace(/\s+/g, ' ');
-        expect(rise).toContain('translateY(10px)');
-        expect(rise).not.toContain('scale');
+    it('opens at once on a dark screen that blurs nothing behind it', () => {
+        expect(styleOf(sheet, '.player')).toEqual({ background: 'rgba(0, 0, 0, 0.9)' });
+        expect(styleOf(sheet, '.player__box')).toEqual({});
+        expect(keyframesOf(consoleSheet, 'bp-rise')).toBeUndefined();
     });
 
     it('slides the bar down and out when it hides, with the fade it already had', () => {
@@ -334,20 +342,18 @@ describe('bp-fun.css: the player', () => {
         });
     });
 
-    it('opens the settings with a rise and has its lines come one after the other', () => {
-        expect(styleOf(sheet, '.player__settings')).toEqual({ animation: 'bp-rise 0.35s var(--bp-ease-out) backwards' });
-        expect(styleOf(sheet, '.player__settings > *')).toEqual({ animation: 'bp-rise 0.35s var(--bp-ease-out) backwards' });
-        expect(styleOf(sheet, '.player__settings > :nth-child(2)')).toEqual({ 'animation-delay': '0.05s' });
-        expect(styleOf(sheet, '.player__settings > :nth-child(3)')).toEqual({ 'animation-delay': '0.1s' });
-        expect(styleOf(sheet, '.player__settings > :nth-child(n + 4)')).toEqual({ 'animation-delay': '0.15s' });
+    it('opens the settings at once, every line with it', () => {
+        ['.player__settings', '.player__settings > *', '.player__settings > :nth-child(2)', '.player__settings > :nth-child(3)', '.player__settings > :nth-child(n + 4)'].forEach((selector) => {
+            expect(styleOf(sheet, selector), selector).toEqual({});
+        });
     });
 
     it('says where the episode picked up for four seconds and then is gone', () => {
         expect(styleOf(sheet, '.player__resumed')).toMatchObject({ position: 'absolute', 'pointer-events': 'none', animation: 'bp-resumed 4s var(--bp-ease-out) forwards' });
     });
 
-    it('brings the panel of the next episode in from the side, with the cover beside the name', () => {
-        expect(styleOf(sheet, '.player__auto-next')).toEqual({ animation: 'bp-slide-left 0.5s var(--bp-ease-spring) backwards' });
+    it('shows the panel of the next episode at once on the colour of the panels, with the cover beside the name', () => {
+        expect(styleOf(sheet, '.player__auto-next')).toEqual({ background: 'var(--panel)' });
         expect(styleOf(sheet, '.player__auto-next--cover')).toEqual({ 'min-height': '96px', 'padding-left': '84px' });
         expect(styleOf(sheet, '.player__auto-next-cover')).toMatchObject({ position: 'absolute', width: '56px', height: '80px', overflow: 'hidden' });
         expect(styleOf(sheet, '.player__auto-next-cover .cover')).toMatchObject({ width: '100%', height: '100%', 'object-fit': 'cover' });
@@ -356,59 +362,56 @@ describe('bp-fun.css: the player', () => {
 
 describe('bp-fun.css: the reader', () => {
     it('brings a page turned one at a time in from the side the reading goes to', () => {
-        expect(styleOf(sheet, '.reader__stage[data-turn] .reader__img:not(.reader__img--pending)')).toEqual({ '--turn-from': '40px', animation: 'bp-page-turn 0.35s var(--bp-ease-out) backwards' });
+        expect(styleOf(sheet, '.reader__stage[data-turn] .reader__img:not(.reader__img--pending)')).toEqual({ '--turn-from': '24px', animation: 'bp-page-turn 0.22s var(--bp-ease-out) backwards' });
         ['.reader__stage[data-turn=\'forward\'][data-direction=\'rtl\'] .reader__img:not(.reader__img--pending)', '.reader__stage[data-turn=\'back\'][data-direction=\'ltr\'] .reader__img:not(.reader__img--pending)'].forEach((selector) => {
-            expect(styleOf(sheet, selector), selector).toEqual({ '--turn-from': '-40px' });
+            expect(styleOf(sheet, selector), selector).toEqual({ '--turn-from': '-24px' });
         });
         expect(keyframesOf(sheet, 'bp-page-turn')?.body.replace(/\s+/g, ' ')).toContain('from { opacity: 0; transform: translateX(var(--turn-from)); }');
         expect(keyframesOf(sheet, 'bp-page-turn')?.body.replace(/\s+/g, ' ')).toContain('to { opacity: 1; transform: none; }');
     });
 
-    it('only fades in the first page and the pages of the scroll, with no filter on them', () => {
-        expect(styleOf(sheet, '.reader__stage:not([data-turn]) .reader__img:not(.reader__img--pending)')).toEqual({ animation: 'bp-reader-fade 0.5s ease-out backwards' });
-        expect(styleOf(sheet, '.reader__scroll .reader__img:not(.reader__img--pending)')).toEqual({ animation: 'bp-reader-fade 0.5s ease-out backwards' });
-        expect(keyframesOf(sheet, 'bp-reader-fade')?.body).not.toContain('filter');
+    it('shows the first page and the pages of the scroll at once, with no fade', () => {
+        expect(styleOf(sheet, '.reader__stage:not([data-turn]) .reader__img:not(.reader__img--pending)')).toEqual({});
+        expect(styleOf(sheet, '.reader__scroll .reader__img:not(.reader__img--pending)')).toEqual({});
+        expect(keyframesOf(sheet, 'bp-reader-fade')).toBeUndefined();
     });
 
-    it('shimmers the block of a page that is loading, and makes the page that was brought to glow', () => {
-        expect(styleOf(sheet, '.reader__loading-page')).toMatchObject({ animation: 'bp-shimmer 1.4s linear infinite' });
-        expect(styleOf(sheet, '.reader__scroll .reader__img.reader__img--restored:not(.reader__img--pending)')).toEqual({ animation: 'bp-reader-fade 0.5s ease-out backwards, bp-restored 1.4s ease-out' });
+    it('marks the block of a page that is loading with a still band of light, and makes the page that was brought to glow once', () => {
+        expect(styleOf(sheet, '.reader__loading-page')).toEqual({
+            'background-image': 'linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--cyan) 14%, transparent) 50%, transparent 70%)',
+            'background-size': '250% 100%'
+        });
+        expect(styleOf(sheet, '.reader__scroll .reader__img.reader__img--restored:not(.reader__img--pending)')).toEqual({});
     });
 
-    it('flips the number of the page when it changes and changes the background softly', () => {
-        expect(styleOf(sheet, '.reader__page-text')).toEqual({ display: 'inline-block', animation: 'bp-flip 0.4s var(--bp-ease-spring) backwards' });
+    it('changes the number of the page at once and changes the background softly', () => {
+        expect(styleOf(sheet, '.reader__page-text')).toEqual({ display: 'inline-block' });
         expect(styleOf(sheet, '.reader__stage')).toEqual({ transition: 'background 0.4s ease' });
         expect(styleOf(sheet, '.reader__scroll')).toEqual({ transition: 'background 0.4s ease' });
     });
 
-    it('opens the settings with a rise and has its fields come one after the other', () => {
-        expect(styleOf(sheet, '.reader__settings')).toEqual({ animation: 'bp-rise 0.4s var(--bp-ease-out) backwards' });
-        expect(styleOf(sheet, '.reader__settings > .field:nth-child(2)')).toEqual({ animation: 'bp-rise 0.4s var(--bp-ease-out) 0.04s backwards' });
-        expect(styleOf(sheet, '.reader__settings > .field:nth-child(n + 5)')).toEqual({ animation: 'bp-rise 0.4s var(--bp-ease-out) 0.16s backwards' });
-    });
-
-    it('beckons with an arrow in the zone between chapters, down at the end and up at the start, and shines the bar when it is nearly full', () => {
-        expect(styleOf(sheet, '.reader__zone-arrow')).toMatchObject({ animation: 'bp-zone-arrow 1.2s ease-in-out infinite' });
-        expect(styleOf(sheet, '.reader__zone--start .reader__zone-arrow')).toEqual({ 'animation-name': 'bp-zone-arrow-up' });
-        expect(styleOf(sheet, ".reader__zone-bar[data-full='true'] .progress__bar")).toEqual({
-            'animation-name': 'bar-wave-flow, bp-zone-full',
-            'animation-duration': '1.4s, 0.5s',
-            'animation-iteration-count': 'infinite, infinite',
-            'animation-direction': 'normal, alternate',
-            'animation-timing-function': 'linear, ease-in-out'
+    it('opens the settings at once, every field with it', () => {
+        ['.reader__settings', '.reader__settings > .field:nth-child(2)', '.reader__settings > .field:nth-child(n + 5)'].forEach((selector) => {
+            expect(styleOf(sheet, selector), selector).toEqual({});
         });
-        expect(keyframesOf(sheet, 'bp-zone-full')?.body.replace(/\s+/g, ' ').trim()).toBe('from { filter: brightness(1) var(--bar-neon); } to { filter: brightness(1.5) var(--bar-neon); }');
     });
 
-    it('runs chevrons down the button of the auto scroll, each a little after the one before, with the speed beside them', () => {
-        expect(styleOf(sheet, '.reader__auto-flow > span:not(.reader__auto-speed)')).toMatchObject({ animation: 'bp-flow-down 0.9s ease-in-out infinite' });
-        expect(styleOf(sheet, '.reader__auto-flow > :nth-child(2)')).toEqual({ 'animation-delay': '0.15s' });
-        expect(styleOf(sheet, '.reader__auto-flow > :nth-child(3)')).toEqual({ 'animation-delay': '0.3s' });
+    it('shows a still arrow in the zone between chapters, and a bar that does not shine when it is nearly full', () => {
+        expect(styleOf(sheet, '.reader__zone-arrow')).toEqual({ color: 'var(--cyan)', 'font-size': '26px', 'line-height': '1' });
+        expect(styleOf(sheet, '.reader__zone--start .reader__zone-arrow')).toEqual({});
+        expect(styleOf(sheet, ".reader__zone-bar[data-full='true'] .progress__bar")).toEqual({});
+        expect(keyframesOf(sheet, 'bp-zone-full')).toBeUndefined();
+    });
+
+    it('shows still chevrons on the button of the auto scroll, with the speed beside them', () => {
+        expect(styleOf(sheet, '.reader__auto-flow > span:not(.reader__auto-speed)')).toEqual({ 'font-size': '10px' });
+        expect(styleOf(sheet, '.reader__auto-flow > :nth-child(2)')).toEqual({});
+        expect(styleOf(sheet, '.reader__auto-flow > :nth-child(3)')).toEqual({});
         expect(styleOf(sheet, '.reader__auto-speed')).toMatchObject({ 'font-variant-numeric': 'tabular-nums' });
     });
 
-    it('springs the button back to the top in, with a ring that fills as the chapter is read', () => {
-        expect(styleOf(sheet, '.reader__top')).toEqual({ animation: 'bp-top-pop 0.4s var(--bp-ease-spring) backwards' });
+    it('shows the button back to the top at once, with a ring that fills as the chapter is read', () => {
+        expect(styleOf(sheet, '.reader__top')).toEqual({});
         expect(styleOf(sheet, '.reader__top-ring')).toMatchObject({ position: 'absolute', transform: 'rotate(-90deg)', 'pointer-events': 'none' });
         expect(styleOf(sheet, '.reader__top-ring-fill')).toMatchObject({ stroke: 'var(--magenta)', transition: 'stroke-dashoffset 0.15s linear' });
     });

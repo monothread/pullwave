@@ -38,8 +38,8 @@ const continueAnime: SpotlightItem = { key: 'a', kind: 'anime', reason: 'continu
 
 describe('toSlide', () => {
     it('makes an episode to go on with: its cover, its episode, its bar, CONTINUE and DETAILS', () => {
-        const slide = toSlide(continueAnime, t, COVERS);
-        expect(slide).toMatchObject({ key: 'a', eyebrow: 'CONTINUE WATCHING', title: 'Naruto', meta: 'Episode 5', imageUrl: 'https://img/naruto.jpg', progress: 0.4 });
+        const slide = toSlide(continueAnime, t);
+        expect(slide).toMatchObject({ key: 'a', eyebrow: 'CONTINUE WATCHING', title: 'Naruto', meta: 'Episode 5', progress: 0.4 });
         expect(slide.primary).toMatchObject({ label: '▶ CONTINUE', ariaLabel: '▶ CONTINUE: Naruto' });
         expect(slide.secondary).toMatchObject({ label: 'DETAILS', ariaLabel: 'DETAILS: Naruto' });
         slide.primary.onClick();
@@ -55,8 +55,8 @@ describe('toSlide', () => {
         [4, '4 new episodes']
     ])('makes a series with %d new episodes, with VIEW and no bar', (count, meta) => {
         const item: SpotlightItem = { key: 'n', kind: 'anime', reason: 'news', title: 'Bleach', coverTitle: 'Bleach S1', groupKey: 'series-bleach', count };
-        const slide = toSlide(item, t, COVERS);
-        expect(slide).toMatchObject({ eyebrow: 'NEW THIS WEEK', title: 'Bleach', meta, imageUrl: null, progress: null });
+        const slide = toSlide(item, t);
+        expect(slide).toMatchObject({ eyebrow: 'NEW THIS WEEK', title: 'Bleach', meta, progress: null });
         expect(slide.primary).toMatchObject({ label: '▶ VIEW', ariaLabel: '▶ VIEW: Bleach' });
         expect(slide.secondary).toBeUndefined();
         slide.primary.onClick();
@@ -66,8 +66,8 @@ describe('toSlide', () => {
     it('makes a manga being read: the chapter, the page, its bar and OPEN', () => {
         const entry = makeReading({ chapterName: 'Romance Dawn', page: 4, pageCount: 20 });
         const item: SpotlightItem = { key: 'm', kind: 'manga', reason: 'continue', title: 'One Piece', coverUrl: 'https://img/op.jpg', entry, progress: 0.25 };
-        const slide = toSlide(item, t, COVERS);
-        expect(slide).toMatchObject({ eyebrow: 'CONTINUE READING', title: 'One Piece', meta: 'Romance Dawn · Page 5 of 20', imageUrl: 'https://img/op.jpg', progress: 0.25 });
+        const slide = toSlide(item, t);
+        expect(slide).toMatchObject({ eyebrow: 'CONTINUE READING', title: 'One Piece', meta: 'Romance Dawn · Page 5 of 20', progress: 0.25 });
         expect(slide.primary).toMatchObject({ label: '▶ OPEN', ariaLabel: '▶ OPEN: One Piece' });
         expect(slide.secondary).toBeUndefined();
         const { container } = render(<>{slide.art}</>);
@@ -77,7 +77,7 @@ describe('toSlide', () => {
     it('makes the next chapter of a manga, whose pages are not known yet, with its name only and an empty bar', () => {
         const entry = makeReading({ chapterName: 'The Great Race', page: 0, pageCount: 0 });
         const item: SpotlightItem = { key: 'm', kind: 'manga', reason: 'continue', title: 'One Piece', coverUrl: 'https://img/op.jpg', entry, progress: 0 };
-        expect(toSlide(item, t, COVERS)).toMatchObject({ eyebrow: 'CONTINUE READING', title: 'One Piece', meta: 'The Great Race', imageUrl: 'https://img/op.jpg', progress: 0 });
+        expect(toSlide(item, t)).toMatchObject({ eyebrow: 'CONTINUE READING', title: 'One Piece', meta: 'The Great Race', progress: 0 });
     });
 
     it.each([
@@ -86,17 +86,30 @@ describe('toSlide', () => {
     ])('makes a manga with %d new chapters', (count, meta) => {
         const [group] = groupLibrary([makeLibraryManga([])]);
         const item: SpotlightItem = { key: 'x', kind: 'manga', reason: 'news', title: 'One Piece', coverUrl: null, group: group!, count };
-        expect(toSlide(item, t, COVERS)).toMatchObject({ eyebrow: 'NEW THIS WEEK', meta, imageUrl: null, progress: null, primary: { label: '▶ VIEW', ariaLabel: '▶ VIEW: One Piece' } });
+        expect(toSlide(item, t)).toMatchObject({ eyebrow: 'NEW THIS WEEK', meta, progress: null, primary: { label: '▶ VIEW', ariaLabel: '▶ VIEW: One Piece' } });
     });
 });
 
 describe('useSpotlightSlides', () => {
-    it('makes a slide of each item with the covers of the store, in the language of the interface', () => {
+    it('makes a slide of each item in the language of the interface, with the cover of the store in its art', () => {
         const { result } = renderHook(() => {
             return useSpotlightSlides([continueAnime]);
         });
         expect(result.current.map((slide) => {
-            return [slide.key, slide.imageUrl, slide.eyebrow];
-        })).toEqual([['a', 'https://img/naruto.jpg', 'CONTINUE WATCHING']]);
+            return [slide.key, slide.eyebrow, 'imageUrl' in slide];
+        })).toEqual([['a', 'CONTINUE WATCHING', false]]);
+        const { container } = render(<>{result.current[0]?.art}</>);
+        expect(container.querySelector('img.cover')).toHaveAttribute('src', 'https://img/naruto.jpg');
+    });
+
+    it('keeps the same slides when only a cover of the store changes', () => {
+        const items = [continueAnime];
+        const { result, rerender } = renderHook(() => {
+            return useSpotlightSlides(items);
+        });
+        const first = result.current;
+        useAnimeStore.setState({ covers: { ...COVERS, bleach: { status: 'found', url: 'https://img/bleach.jpg' } } });
+        rerender();
+        expect(result.current).toBe(first);
     });
 });

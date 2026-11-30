@@ -108,13 +108,13 @@ describe('PartBars', () => {
         ]);
     });
 
-    it('adds the class it is given to every bar and gives their flow the duration it is given', () => {
-        const { container } = render(<PartBars parts={[VIDEO, AUDIO]} t={t} barClassName="download-hero__bar" flowDuration="0.8s" />);
+    it('adds the class it is given to every bar, with no animation duration on them', () => {
+        const { container } = render(<PartBars parts={[VIDEO, AUDIO]} t={t} barClassName="download-hero__bar" />);
         expect(rowsOf(container).map((row) => {
             return [row.bar, row.width, row.duration];
         })).toEqual([
-            ['progress download-hero__bar', '100%', '0.8s'],
-            ['progress download-hero__bar', '34.25%', '0.8s']
+            ['progress download-hero__bar', '100%', ''],
+            ['progress download-hero__bar', '34.25%', '']
         ]);
     });
 });

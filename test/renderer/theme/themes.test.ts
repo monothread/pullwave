@@ -350,7 +350,8 @@ describe('the style of each theme', () => {
 
     it('gives the flat rules (logo, buttons, fields) to the flat themes by their style, not by their names', () => {
         expect(THEMES_CSS).toContain(":root[data-theme-style='flat'] .btn {");
-        expect(THEMES_CSS).toContain(":root[data-theme-style='flat'] .logo::before,");
+        expect(THEMES_CSS).toContain(":root[data-theme-style='flat'] .logo {");
+        expect(THEMES_CSS).not.toContain('.logo::before');
         expect(THEMES_CSS).toContain(":root[data-theme-style='flat'] .url-input {");
         expect(THEMES_CSS).not.toMatch(/data-theme='(dark|light)'\] \./);
     });

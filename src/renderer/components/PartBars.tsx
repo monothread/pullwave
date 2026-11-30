@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react';
 import type { Translator } from '@shared/i18n';
 import type { DownloadPart } from '@shared/types';
 import { Drawn } from './Drawn';
@@ -18,17 +17,11 @@ export function partName(part: DownloadPart, position: number, t: Translator): s
     return t('job.part.other', { number: position + 1 });
 }
 
-interface PartBarsProps {
+export interface PartBarsProps {
     parts: DownloadPart[];
     t: Translator;
     barClassName?: string;
-    flowDuration?: string;
     drawn?: boolean;
-}
-
-function barStyle(percent: number, flowDuration: string): CSSProperties {
-    const width = `${String(percent)}%`;
-    return flowDuration.length > 0 ? { width, animationDuration: flowDuration } : { width };
 }
 
 function PartText({ className, text, drawn }: { className: string; text: string; drawn: boolean }) {
@@ -38,7 +31,7 @@ function PartText({ className, text, drawn }: { className: string; text: string;
     return <span className={className}>{text}</span>;
 }
 
-export function PartBars({ parts, t, barClassName = '', flowDuration = '', drawn = false }: PartBarsProps) {
+export function PartBars({ parts, t, barClassName = '', drawn = false }: PartBarsProps) {
     return (
         <div className="job-parts" data-testid="job-parts">
             {parts.map((part, position) => {
@@ -54,7 +47,7 @@ export function PartBars({ parts, t, barClassName = '', flowDuration = '', drawn
                             aria-valuenow={Math.round(part.percent)}
                             aria-label={t('job.partLabel', { part: name })}
                         >
-                            <div className="progress__bar" style={barStyle(part.percent, flowDuration)} />
+                            <div className="progress__bar" style={{ width: `${String(part.percent)}%` }} />
                         </div>
                         <PartText className="job-part__percent" text={formatPercent(part.percent)} drawn={drawn} />
                     </div>

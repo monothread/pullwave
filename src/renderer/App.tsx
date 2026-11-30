@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimePanel } from './components/AnimePanel';
-import { Backdrop } from './components/Backdrop';
 import { DownloadsPanel } from './components/DownloadsPanel';
 import { MangaPanel } from './components/MangaPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SECTION_TABS, SideNav } from './components/SideNav';
 import { Toast } from './components/Toast';
-import { FocusHalo } from './fx/FocusHalo';
 import { FxLayer } from './fx/FxLayer';
-import { revealTheme, trackPointerForReveal } from './fx/themeReveal';
 import { useSectionAccent } from './fx/useSectionAccent';
 import { TopBar } from './components/TopBar';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -20,8 +17,6 @@ import { useSearchShortcuts } from './hooks/useSearchShortcuts';
 import { useSectionTabShortcuts } from './hooks/useSectionTabShortcuts';
 import { useSpatialNavigation } from './hooks/useSpatialNavigation';
 import { useUiSounds } from './hooks/useUiSounds';
-import { useWindowMinimized } from './hooks/useWindowMinimized';
-import { withViewTransition } from './navigation/viewTransition';
 import { playUiSound } from './sound/uiSound';
 import { useUiPrefsStore } from './store/uiPrefsStore';
 import { sectionAfter } from './navigation/sections';
@@ -29,9 +24,7 @@ import { useAppLanguage, useLanguageCatalog, useTranslator } from './i18n/useTra
 import { useAnimeStore } from './store/animeStore';
 import { useMangaStore } from './store/mangaStore';
 import { useProgramsStore } from './store/programsStore';
-import { useAppStore, type Tab } from './store/appStore';
-import { useBackdropStore } from './store/backdropStore';
-import { applyPerformanceMode, rememberPerformanceMode } from './theme/performanceMode';
+import { useAppStore } from './store/appStore';
 import { applyTheme, DARK_SCHEME_QUERY, rememberTheme, systemPrefersDark } from './theme/resolveTheme';
 import { resolveThemeChoice } from '@shared/themeChoice';
 import type { ThemeChoice, ThemeName } from '@shared/types';
@@ -43,7 +36,6 @@ export function App() {
     useMouseNavigation();
     useSpatialNavigation();
     useUiSounds();
-    useWindowMinimized();
     useSearchShortcuts();
     useSectionTabShortcuts();
     useMainSectionShortcuts();
@@ -100,23 +92,9 @@ export function App() {
         }
         setMenuOpen(!menuOpen);
     }, [menuOpen]);
-    const goToSection = useCallback(
-        (next: Tab) => {
-            withViewTransition(() => {
-                setTab(next);
-            });
-        },
-        [setTab]
-    );
     const closeMenu = useCallback(() => {
         setMenuOpen(false);
     }, []);
-    const clearBackdrop = useBackdropStore((state) => {
-        return state.clear;
-    });
-    useLayoutEffect(() => {
-        clearBackdrop();
-    }, [tab, clearBackdrop]);
 
     const themeMode = useAppStore((state) => {
         return state.settings.themeMode;
@@ -124,30 +102,12 @@ export function App() {
     const themeFamily = useAppStore((state) => {
         return state.settings.themeFamily;
     });
-    const performanceMode = useAppStore((state) => {
-        return state.settings.performanceMode;
-    });
 
     const settingsLoaded = useAppStore((state) => {
         return state.settingsLoaded;
     });
 
     useSectionAccent(tab);
-    useEffect(() => {
-        if (performanceMode) {
-            return undefined;
-        }
-        return trackPointerForReveal();
-    }, [performanceMode]);
-
-    useLayoutEffect(() => {
-        if (!settingsLoaded) {
-            return;
-        }
-        applyPerformanceMode(performanceMode);
-        rememberPerformanceMode(performanceMode);
-    }, [performanceMode, settingsLoaded]);
-
     const shownTheme = useRef<ThemeName | null>(null);
 
     useEffect(() => {
@@ -160,9 +120,7 @@ export function App() {
         } else {
             const next = resolveThemeChoice(choice, systemPrefersDark());
             if (shownTheme.current !== next) {
-                revealTheme(() => {
-                    applyTheme(choice);
-                });
+                applyTheme(choice);
             }
             shownTheme.current = next;
         }
@@ -214,10 +172,9 @@ export function App() {
 
     return (
         <div className={`app${menuOpen ? ' app--menu-open' : ''}`}>
-            <Backdrop />
             <TopBar menuOpen={menuOpen} onToggleMenu={toggleMenu} />
             <UpdateBanner />
-            <SideNav tabs={visibleTabs} active={tab} open={menuOpen} onSelect={goToSection} onClose={closeMenu} />
+            <SideNav tabs={visibleTabs} active={tab} open={menuOpen} onSelect={setTab} onClose={closeMenu} />
             <main className="app__main" data-section={tab}>
                 {!ready && <p className="empty">{t('app.booting')}</p>}
                 {ready && tab === 'home' && <HomePanel />}
@@ -227,7 +184,6 @@ export function App() {
                 {ready && tab === 'settings' && <SettingsPanel scope="global" />}
             </main>
             <Toast />
-            <FocusHalo />
             <FxLayer />
         </div>
     );

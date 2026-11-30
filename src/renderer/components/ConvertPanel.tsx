@@ -9,7 +9,7 @@ import { ConfirmButton } from './ConfirmButton';
 import { formatClock } from './cutText';
 import { SelectField } from './fields';
 import { LoadingMark } from './LoadingMark';
-import { SmoothProgressBar, useFileDrop } from './mediaToolHelpers';
+import { PercentProgressBar, useFileDrop } from './mediaToolHelpers';
 
 const STATUS_KEYS: Record<ConvertItemStatus, MessageKey> = {
     waiting: 'convert.status.waiting',
@@ -66,7 +66,7 @@ function ConvertRunRow({ item }: { item: ConvertItemState }) {
                     </button>
                 )}
             </div>
-            {item.status === 'converting' && <SmoothProgressBar percent={item.percent} label={t('convert.progressLabel', { name: item.name })} />}
+            {item.status === 'converting' && <PercentProgressBar percent={item.percent} label={t('convert.progressLabel', { name: item.name })} />}
             {item.status === 'waiting' && (
                 <div className="progress progress--waiting" role="progressbar" aria-label={t('convert.waitingLabel', { name: item.name })}>
                     <div className="progress__bar" />

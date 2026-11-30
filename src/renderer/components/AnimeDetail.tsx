@@ -6,8 +6,6 @@ import { sameSeries, suggestSeries } from '@shared/series';
 import { animeErrorKey, seriesNames } from './animeText';
 import { AddToLibraryDialog } from './AddToLibraryDialog';
 import { AnimeCover } from './AnimeCover';
-import { useAnimeCoverUrl } from '../hooks/useAnimeCoverUrl';
-import { useDetailBackdrop } from '../hooks/useDetailBackdrop';
 import { animeListKey, inListOrder, useListOrder } from '../store/sortPrefsStore';
 import { ListOrderSelect } from './ListOrderSelect';
 
@@ -60,8 +58,6 @@ export function AnimeDetail() {
                 return episode.number;
             })
     );
-
-    useDetailBackdrop(useAnimeCoverUrl(selection?.result.title ?? ''));
 
     if (!selection) {
         return null;

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import { createTranslator } from '@shared/i18n';
-import { isJoined, JobMeta, JobProgress } from '@renderer/components/JobProgress';
-import { ZIP_CLOSE_MS, ZIP_SETTLE_MS, ZIP_SPLIT_MS } from '@renderer/hooks/useZipPhase';
+import { JobMeta, JobProgress } from '@renderer/components/JobProgress';
+import { isJoined } from '@renderer/components/jobStatus';
 import { useAppStore } from '@renderer/store/appStore';
 import type { DownloadPart } from '@shared/types';
 import { makeJob } from '../../helpers/mockApi';
@@ -35,13 +35,26 @@ describe('JobProgress', () => {
         expect(screen.getByRole('progressbar', { name: 'Recording a live stream' })).toHaveClass('progress--live');
     });
 
-    it('shows a bar that drains over the checking time while the end of a stream is checked', () => {
+    it('shows a bar as wide as the time left of the check while the end of a stream is checked, with no animation', () => {
         render(<JobProgress job={makeJob({ live: true, endCheck: END_CHECK })} phase="verifying" t={t} />);
         const bar = screen.getByRole('progressbar', { name: 'Checking whether the live stream really ended' });
         expect(bar).toHaveClass('progress', 'progress--verify');
         expect(bar).toHaveAttribute('aria-valuenow', '4');
+        expect(bar).toHaveAttribute('aria-valuemin', '0');
         expect(bar).toHaveAttribute('aria-valuemax', '10');
-        expect(bar.firstElementChild).toHaveStyle({ animationDuration: '10s' });
+        const fill = bar.firstElementChild as HTMLElement;
+        expect(fill.style.width).toBe('40%');
+        expect(fill.style.animationDuration).toBe('');
+    });
+
+    it.each([
+        [{ secondsLeft: 3, totalSeconds: 0 }, '0%'],
+        [{ secondsLeft: 15, totalSeconds: 10 }, '100%'],
+        [{ secondsLeft: -2, totalSeconds: 10 }, '0%']
+    ])('keeps the bar of the check %j between empty and full (%s)', (endCheck, width) => {
+        render(<JobProgress job={makeJob({ live: true, endCheck })} phase="verifying" t={t} />);
+        const fill = screen.getByRole('progressbar', { name: 'Checking whether the live stream really ended' }).firstElementChild as HTMLElement;
+        expect(fill.style.width).toBe(width);
     });
 
     it('falls back to the normal bar when it is verifying but there is no check data', () => {
@@ -117,19 +130,30 @@ describe('JobProgress', () => {
         expect(screen.queryByTestId('job-parts')).not.toBeInTheDocument();
     });
 
+    it('keeps the bars of the parts while the step after the download has not started yet', () => {
+        render(<JobProgress job={makeJob({ parts: PARTS, postProcess: null })} phase="processing" t={t} />);
+        expect(screen.getByTestId('parts-zipper').className).toBe('zipper');
+        expect(screen.getAllByRole('progressbar').map((bar) => {
+            return bar.getAttribute('aria-label');
+        })).toEqual(['Download progress: VIDEO', 'Download progress: AUDIO']);
+    });
+
+    it.each([
+        ['verifying', makeJob({ live: true, parts: PARTS, endCheck: END_CHECK }), 'Checking whether the live stream really ended'],
+        ['saving', makeJob({ parts: PARTS, saving: true }), 'Closing the recording and saving the file'],
+        ['merging', makeJob({ parts: PARTS, merging: true }), 'Joining the parts of the recording into one file']
+    ] as const)('shows the one bar of the %s phase over the bars of the parts', (phase, job, label) => {
+        render(<JobProgress job={job} phase={phase} t={t} />);
+        expect(screen.getAllByRole('progressbar').map((bar) => {
+            return bar.getAttribute('aria-label');
+        })).toEqual([label]);
+        expect(screen.queryByTestId('parts-zipper')).not.toBeInTheDocument();
+    });
+
     it('shows the striped bar of a recording over the bars of the parts', () => {
         render(<JobProgress job={makeJob({ live: true, parts: PARTS })} phase={null} t={t} />);
         expect(screen.getByRole('progressbar', { name: 'Recording a live stream' })).toHaveClass('progress--live');
         expect(screen.queryByTestId('job-parts')).not.toBeInTheDocument();
-    });
-
-    it('uses inline width instead of animationDuration for verifying countdown bars in performance mode', () => {
-        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, performanceMode: true } });
-        render(<JobProgress job={makeJob({ live: true, endCheck: END_CHECK })} phase="verifying" t={t} />);
-        const bar = screen.getByRole('progressbar', { name: 'Checking whether the live stream really ended' });
-        const fill = bar.firstElementChild as HTMLElement;
-        expect(fill.style.width).toBe('40%');
-        expect(fill.style.animationDuration).toBe('');
     });
 });
 
@@ -139,29 +163,9 @@ describe('JobProgress joining the bars of the parts (D-196)', () => {
         { kind: 'audio', percent: 100 }
     ];
 
-    function zipState(container: HTMLElement): string | null {
-        return container.querySelector('.zipper')?.getAttribute('data-zip') ?? null;
+    function zipper(container: HTMLElement): Element | null {
+        return container.querySelector('.zipper');
     }
-
-    function advance(ms: number): void {
-        act(() => {
-            vi.advanceTimersByTime(ms);
-        });
-    }
-
-    function runJoining(): void {
-        advance(ZIP_SPLIT_MS);
-        advance(ZIP_CLOSE_MS);
-        advance(ZIP_SETTLE_MS);
-    }
-
-    beforeEach(() => {
-        vi.useFakeTimers();
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
-    });
 
     it('takes a download as joined once a step after the download started or it is complete', () => {
         expect(isJoined({ postProcess: null, status: 'running' })).toBe(false);
@@ -172,45 +176,36 @@ describe('JobProgress joining the bars of the parts (D-196)', () => {
 
     it('keeps the bars of the parts apart, in the zipper, while they download', () => {
         const { container } = render(<JobProgress job={makeJob({ parts: PARTS })} phase={null} t={t} />);
-        expect(zipState(container)).toBe('parts');
+        expect(zipper(container)?.getAttribute('data-testid')).toBe('parts-zipper');
         expect(screen.getAllByTestId('job-part')).toHaveLength(2);
     });
 
-    it('zips the bars into one as the first step after the download starts, and then shows the bar of the step going on', () => {
+    it('goes at once from the bars of the parts to the bar of the step that starts after the download', () => {
         const job = makeJob({ parts: DOWNLOADED, percent: 100 });
         const { container, rerender } = render(<JobProgress job={job} phase={null} t={t} />);
+        expect(zipper(container)?.getAttribute('data-testid')).toBe('parts-zipper');
         const processing = { ...job, postProcess: 'Merger', postProcessSteps: ['Merger'], speed: '', eta: '' };
         rerender(<JobProgress job={processing} phase="processing" t={t} />);
-        expect(zipState(container)).toBe('split');
-        expect(screen.getAllByTestId('job-part')).toHaveLength(2);
-        expect(screen.queryByRole('progressbar', { name: 'Processing the downloaded file' })).not.toBeInTheDocument();
-        advance(ZIP_SPLIT_MS);
-        expect(zipState(container)).toBe('zip');
-        advance(ZIP_CLOSE_MS);
-        expect(zipState(container)).toBe('settle');
-        advance(ZIP_SETTLE_MS);
-        expect(zipState(container)).toBeNull();
+        expect(zipper(container)).toBeNull();
         expect(screen.queryByTestId('job-parts')).not.toBeInTheDocument();
         const bar = screen.getByRole('progressbar', { name: 'Processing the downloaded file' });
         expect(bar.className).toBe('progress progress--processing');
     });
 
-    it('zips the bars into one when the download completes with no step after it, and leaves one full bar', () => {
+    it('goes at once to one full bar when the download completes with no step after it', () => {
         const job = makeJob({ parts: DOWNLOADED, percent: 100 });
         const { container, rerender } = render(<JobProgress job={job} phase={null} t={t} />);
         rerender(<JobProgress job={{ ...job, status: 'done' }} phase={null} t={t} />);
-        expect(zipState(container)).toBe('split');
-        runJoining();
-        expect(zipState(container)).toBeNull();
+        expect(zipper(container)).toBeNull();
         const bar = screen.getByRole('progressbar', { name: 'Download progress' });
         expect(bar.className).toBe('progress');
         expect(bar).toHaveAttribute('aria-valuenow', '100');
         expect(bar.firstElementChild).toHaveStyle({ width: '100%' });
     });
 
-    it('shows one full bar at once for a download in parts that was already complete when it was shown', () => {
+    it('shows one full bar for a download in parts that was already complete when it was shown', () => {
         const { container } = render(<JobProgress job={makeJob({ status: 'done', parts: DOWNLOADED, percent: 100 })} phase={null} t={t} />);
-        expect(zipState(container)).toBeNull();
+        expect(zipper(container)).toBeNull();
         expect(screen.getByRole('progressbar', { name: 'Download progress' })).toHaveAttribute('aria-valuenow', '100');
     });
 
@@ -218,7 +213,7 @@ describe('JobProgress joining the bars of the parts (D-196)', () => {
         const joined = makeJob({ status: 'done', parts: DOWNLOADED, percent: 100 });
         const { container, rerender } = render(<JobProgress job={joined} phase={null} t={t} />);
         rerender(<JobProgress job={{ ...joined, status: 'running', percent: 5, parts: [{ kind: 'video', percent: 5 }, { kind: 'audio', percent: 0 }] }} phase={null} t={t} />);
-        expect(zipState(container)).toBe('parts');
+        expect(zipper(container)?.getAttribute('data-testid')).toBe('parts-zipper');
         expect(screen.getAllByRole('progressbar').map((bar) => {
             return bar.getAttribute('aria-valuenow');
         })).toEqual(['5', '0']);
@@ -226,15 +221,15 @@ describe('JobProgress joining the bars of the parts (D-196)', () => {
 
     it('keeps the bars of a failed download apart, as they were when it stopped', () => {
         const { container } = render(<JobProgress job={makeJob({ status: 'error', parts: PARTS })} phase={null} t={t} />);
-        expect(zipState(container)).toBe('parts');
+        expect(zipper(container)?.getAttribute('data-testid')).toBe('parts-zipper');
         expect(screen.getAllByTestId('job-part')).toHaveLength(2);
     });
 
-    it('never zips a download that comes in one piece: its bar goes on to the bar of the step going on', () => {
+    it('never shows the zipper for a download that comes in one piece: its bar goes on to the bar of the step going on', () => {
         const job = makeJob({ percent: 100 });
         const { container, rerender } = render(<JobProgress job={job} phase={null} t={t} />);
         rerender(<JobProgress job={{ ...job, postProcess: 'Metadata', postProcessSteps: ['Metadata'] }} phase="processing" t={t} />);
-        expect(zipState(container)).toBeNull();
+        expect(zipper(container)).toBeNull();
         expect(screen.getByRole('progressbar', { name: 'Processing the downloaded file' })).toHaveClass('progress--processing');
     });
 });

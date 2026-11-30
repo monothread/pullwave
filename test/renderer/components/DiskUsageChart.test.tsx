@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { DiskSibling, DiskUsage } from '@shared/types';
 import { DiskUsageChart } from '@renderer/components/DiskUsageChart';
-import { REVEAL_MILLISECONDS } from '@renderer/hooks/useRevealProgress';
 import { useAppStore } from '@renderer/store/appStore';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 
@@ -46,14 +45,10 @@ describe('DiskUsageChart', () => {
         expect(mock.api.getDiskUsage).toHaveBeenCalledWith('anime');
     });
 
-    it('starts the numbers at zero and counts them up to the real values', async () => {
+    it('shows the real numbers as soon as the disk is read, with no count from zero', async () => {
         render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
         expect(screen.getByTestId('disk-usage-anime')).toBeInTheDocument();
-        expect(screen.getByTestId('disk-percent')).toHaveTextContent('0%');
-        expect(screen.getByTestId('disk-folder')).toHaveTextContent('0 B');
-        expect(screen.getByTestId('disk-sibling')).toHaveTextContent('0 B');
-        await advance(REVEAL_MILLISECONDS + 100);
         expect(screen.getByTestId('disk-percent')).toHaveTextContent('60%');
         expect(screen.getByTestId('disk-folder')).toHaveTextContent('10.0 GiB');
         expect(screen.getByTestId('disk-sibling')).toHaveTextContent('20.0 GiB');
@@ -68,7 +63,6 @@ describe('DiskUsageChart', () => {
     it('draws the ring with the folder, the folder of the other section, the other files and the full length at the end', async () => {
         const { container } = render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         const folder = container.querySelector('.disk__segment--folder');
         const sibling = container.querySelector('.disk__segment--sibling');
         const others = container.querySelector('.disk__segment--others');
@@ -84,19 +78,25 @@ describe('DiskUsageChart', () => {
         );
     });
 
-    it('starts the parts of the ring empty and grows them together', async () => {
+    it('draws the parts of the ring at their full length as soon as the disk is read, with no growth from empty', async () => {
         const { container } = render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
-        expect(container.querySelector('.disk__segment--folder')).toHaveAttribute('stroke-dasharray', '0 100');
-        expect(container.querySelector('.disk__segment--sibling')).toHaveAttribute('stroke-dasharray', '0 100');
-        expect(container.querySelector('.disk__segment--others')).toHaveAttribute('stroke-dasharray', '0 100');
+        expect(container.querySelector('.disk__segment--folder')).toHaveAttribute('stroke-dasharray', '10 90');
+        expect(container.querySelector('.disk__segment--sibling')).toHaveAttribute('stroke-dasharray', '20 80');
+        expect(container.querySelector('.disk__segment--others')).toHaveAttribute('stroke-dasharray', '30 70');
+    });
+
+    it('rounds the share of the disk in use to a whole percent', async () => {
+        mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, totalBytes: 300 * GB, freeBytes: 99 * GB });
+        render(<DiskUsageChart section="anime" refreshKey="a" />);
+        await advance(0);
+        expect(screen.getByTestId('disk-percent')).toHaveTextContent('67%');
     });
 
     it('names the folder of the other section after the anime when the manga is the one open', async () => {
         mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, directory: '/media/manga', sibling: { ...SIBLING, section: 'anime', directory: '/media/anime' } });
         render(<DiskUsageChart section="manga" refreshKey="a" />);
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         expect(screen.getByText('Anime folder')).toBeInTheDocument();
         expect(screen.queryByText('Manga folder')).not.toBeInTheDocument();
         expect(screen.getByTestId('disk-sibling')).toHaveTextContent('20.0 GiB');
@@ -112,7 +112,6 @@ describe('DiskUsageChart', () => {
         mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, sibling: { ...SIBLING, placement: 'other-disk' } });
         const { container } = render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         expect(screen.getByTestId('disk-sibling-note')).toHaveTextContent('On another disk, so it is not part of the ring.');
         expect(screen.getByTestId('disk-sibling')).toHaveTextContent('20.0 GiB');
         expect(screen.getByTestId('disk-others')).toHaveTextContent('50.0 GiB');
@@ -125,7 +124,6 @@ describe('DiskUsageChart', () => {
         mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, sibling: { ...SIBLING, placement: 'overlap', bytes: 10 * GB } });
         const { container } = render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         expect(screen.getByTestId('disk-sibling-note')).toHaveTextContent('The folders overlap, so these files are counted only once.');
         expect(screen.getByTestId('disk-sibling')).toHaveTextContent('10.0 GiB');
         expect(screen.getByTestId('disk-others')).toHaveTextContent('50.0 GiB');
@@ -150,12 +148,10 @@ describe('DiskUsageChart', () => {
     it('shows it is loading again while the disk is read for a new key, then the new values', async () => {
         const { rerender } = render(<DiskUsageChart section="anime" refreshKey="a" />);
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, folderBytes: 20 * GB });
         rerender(<DiskUsageChart section="anime" refreshKey="b" />);
         expect(screen.getByText('Reading the disk…')).toBeInTheDocument();
         await advance(0);
-        await advance(REVEAL_MILLISECONDS + 100);
         expect(screen.getByTestId('disk-folder')).toHaveTextContent('20.0 GiB');
     });
 
@@ -223,7 +219,6 @@ describe('DiskUsageChart', () => {
         it('keeps what was shown, does not read again and turns REFRESH off while the move runs', async () => {
             const { rerender } = render(<DiskUsageChart section="anime" refreshKey="a" />);
             await advance(0);
-            await advance(REVEAL_MILLISECONDS + 100);
             rerender(<DiskUsageChart section="anime" refreshKey="a" busy />);
             await advance(0);
             expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(1);
@@ -234,12 +229,10 @@ describe('DiskUsageChart', () => {
         it('reads the disk again when the move ends, with the values of then', async () => {
             const { rerender } = render(<DiskUsageChart section="anime" refreshKey="a" />);
             await advance(0);
-            await advance(REVEAL_MILLISECONDS + 100);
             rerender(<DiskUsageChart section="anime" refreshKey="a" busy />);
             mock.api.getDiskUsage.mockResolvedValue({ ...USAGE, folderBytes: 30 * GB });
             rerender(<DiskUsageChart section="anime" refreshKey="a" busy={false} />);
             await advance(0);
-            await advance(REVEAL_MILLISECONDS + 100);
             expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(2);
             expect(screen.getByTestId('disk-folder')).toHaveTextContent('30.0 GiB');
         });

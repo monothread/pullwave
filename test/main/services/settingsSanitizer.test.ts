@@ -43,7 +43,6 @@ describe('sanitizeSettings', () => {
             waitForLive: true,
             themeMode: 'light',
             themeFamily: 'nord',
-            performanceMode: true,
             language: 'ja',
             timeZone: 'Asia/Tokyo',
             verifyLiveEnd: false,
@@ -79,15 +78,9 @@ describe('sanitizeSettings', () => {
         expect(sanitizeSettings({})).toMatchObject({ mangaDirectory: '', mangaFormat: 'cbz' });
     });
 
-    it('keeps performance mode off by default and accepts only booleans', () => {
-        expect(DEFAULT_SETTINGS.performanceMode).toBe(false);
-        expect(sanitizeSettings({}).performanceMode).toBe(false);
-        expect(sanitizeSettings({ performanceMode: true }).performanceMode).toBe(true);
-        expect(sanitizeSettings({ performanceMode: false }).performanceMode).toBe(false);
-    });
-
-    it.each(['yes', 1, null, [], {}])('falls back to performance mode off for invalid value %j', (performanceMode) => {
-        expect(sanitizeSettings({ performanceMode }).performanceMode).toBe(false);
+    it.each([true, false, 'yes'])('drops the old performance mode setting (%j) a settings file from an earlier version still carries', (performanceMode) => {
+        expect(sanitizeSettings({ performanceMode })).toEqual(DEFAULT_SETTINGS);
+        expect(sanitizeSettings({ performanceMode })).not.toHaveProperty('performanceMode');
     });
 
     it('follows the system time zone by default and validates explicit IANA zones', () => {

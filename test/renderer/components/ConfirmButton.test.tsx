@@ -33,7 +33,7 @@ describe('ConfirmButton', () => {
         const button = screen.getByRole('button', { name: 'REMOVE' });
         expect(button).toHaveClass('btn', 'btn--hot');
         expect(button).toHaveAttribute('type', 'button');
-        expect(button).toHaveAttribute('data-hold', 'confirm');
+        expect(button).not.toHaveAttribute('data-hold');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(onConfirm).not.toHaveBeenCalled();
     });

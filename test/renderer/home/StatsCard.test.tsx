@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '@shared/constants';
-
-vi.mock('@renderer/fx/CountUp', () => {
-    return {
-        CountUp: ({ value }: { value: number }) => {
-            return <span className="count-up">{value}</span>;
-        }
-    };
-});
 
 import { STAT_LINES, StatsCard } from '@renderer/home/StatsCard';
 import { useAnimeStore } from '@renderer/store/animeStore';
@@ -43,7 +35,7 @@ function numbers(): Record<string, string> {
     const card = screen.getByTestId('home-stats');
     return Object.fromEntries(
         Array.from(card.querySelectorAll('.stats__number')).map((item) => {
-            return [item.getAttribute('data-stat') as string, within(item as HTMLElement).getByText(/^\d+$/).textContent as string];
+            return [item.getAttribute('data-stat') as string, (item.querySelector('dd') as HTMLElement).textContent as string];
         })
     );
 }
@@ -51,6 +43,15 @@ function numbers(): Record<string, string> {
 describe('StatsCard', () => {
     it('has the lines of the week in order', () => {
         expect(STAT_LINES.map((line) => { return line.key; })).toEqual(['downloads', 'watched', 'read', 'streak']);
+    });
+
+    it('shows each number as it is, with no counting from zero', () => {
+        render(<StatsCard />);
+        const card = screen.getByTestId('home-stats');
+        expect(card.querySelector('.count-up')).toBeNull();
+        expect(Array.from(card.querySelectorAll('.stats__number dd')).map((value) => {
+            return [value.childElementCount, value.textContent];
+        })).toEqual([[0, '0'], [0, '0'], [0, '0'], [0, '0']]);
     });
 
     it('is a region named for the screen readers, with a greeting for the hour and the title of the period', () => {

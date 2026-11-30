@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, render, screen } from '@testing-library/react';
 import { DownloadHero, type DownloadHeroProps } from '@renderer/downloads/DownloadHero';
-import { ZIP_CLOSE_MS, ZIP_SETTLE_MS, ZIP_SPLIT_MS } from '@renderer/hooks/useZipPhase';
 import { GRAPH_HEIGHT, GRAPH_WIDTH, SpeedGraph } from '@renderer/downloads/SpeedGraph';
 
 const BASE: DownloadHeroProps = { id: 'job-1', title: 'A video', detail: null, percent: 42.4, speed: '2.00MiB/s', eta: '00:30', kind: 'downloads', cover: null, waiting: 2 };
@@ -77,13 +76,12 @@ describe('DownloadHero', () => {
         expect(hero.querySelector('.download-hero__next')).toHaveTextContent('UP NEXT: 2');
     });
 
-    it('makes the wave of the bar flow faster the faster the download goes', () => {
+    it('gives the bar only its width, whatever the speed', () => {
         const { rerender } = render(<DownloadHero {...BASE} />);
-        expect(document.querySelector('.download-hero__bar .progress__bar')).toHaveStyle({ animationDuration: '2.21s' });
+        const bar = (): HTMLElement => { return document.querySelector('.download-hero__bar .progress__bar') as HTMLElement; };
+        expect(bar().style.cssText).toMatch(/^width: [\d.]+%;$/);
         rerender(<DownloadHero {...BASE} speed="20.00MiB/s" />);
-        expect(document.querySelector('.download-hero__bar .progress__bar')).toHaveStyle({ animationDuration: '0.5s' });
-        rerender(<DownloadHero {...BASE} speed="" />);
-        expect(document.querySelector('.download-hero__bar .progress__bar')).toHaveStyle({ animationDuration: '1.4s' });
+        expect(bar().style.cssText).toMatch(/^width: [\d.]+%;$/);
     });
 
     it('shows the peak of the last minute once the speed was read', async () => {
@@ -131,8 +129,8 @@ describe('DownloadHero', () => {
                 return [bar.parentElement?.className, bar.style.width, bar.style.animationDuration];
             })
         ).toEqual([
-            ['progress download-hero__bar', '100%', '2.21s'],
-            ['progress download-hero__bar', '42.4%', '2.21s']
+            ['progress download-hero__bar', '100%', ''],
+            ['progress download-hero__bar', '42.4%', '']
         ]);
         expect(drawn(hero, '.job-part__name')).toEqual(['VIDEO', 'AUDIO']);
         expect(drawn(hero, '.job-part__percent')).toEqual(['100.0%', '42.4%']);
@@ -141,7 +139,7 @@ describe('DownloadHero', () => {
         expect(drawn(hero, '.download-hero__value')).toEqual(['2.00MiB/s', '00:30']);
     });
 
-    it('makes the flow of the bars of the parts follow the speed too', () => {
+    it('gives the bars of the parts no flow that follows the speed', () => {
         const parts = [
             { kind: 'video', percent: 30 },
             { kind: 'audio', percent: 0 }
@@ -151,7 +149,7 @@ describe('DownloadHero', () => {
             Array.from(document.querySelectorAll<HTMLElement>('.job-part .progress__bar')).map((bar) => {
                 return bar.style.animationDuration;
             })
-        ).toEqual(['0.5s', '0.5s']);
+        ).toEqual(['', '']);
     });
 
     it.each([
@@ -172,26 +170,20 @@ describe('DownloadHero joining the bars, the steps after the download and the en
         { kind: 'audio' as const, percent: 100 }
     ];
 
-    function advance(ms: number): void {
-        act(() => {
-            vi.advanceTimersByTime(ms);
-        });
-    }
-
     function heroBar(): HTMLElement {
         return heroElement().querySelector<HTMLElement>(':scope .download-hero__body > .download-hero__bar') as HTMLElement;
     }
 
-    it('zips the bars of the parts into one, in the look of the banner, as the first step starts, and then shows the bar of the step going on', () => {
+    it('goes at once from the bars of the parts, in the look of the banner, to the bar of the step that starts', () => {
         const { rerender } = render(<DownloadHero {...BASE} percent={100} parts={DOWNLOADED} />);
-        rerender(<DownloadHero {...BASE} percent={100} parts={DOWNLOADED} postProcess="Merger" steps={['Merger']} speed="" eta="" />);
         const hero = heroElement();
-        expect(hero.querySelector('.zipper')?.getAttribute('data-zip')).toBe('split');
-        expect(hero.querySelector('.zipper__joined')?.className).toBe('zipper__joined progress download-hero__bar');
-        advance(ZIP_SPLIT_MS);
-        advance(ZIP_CLOSE_MS);
-        advance(ZIP_SETTLE_MS);
+        expect(hero.querySelector('.zipper')?.getAttribute('data-testid')).toBe('parts-zipper');
+        expect(Array.from(hero.querySelectorAll('.job-part [role="progressbar"]')).map((bar) => {
+            return bar.className;
+        })).toEqual(['progress download-hero__bar', 'progress download-hero__bar']);
+        rerender(<DownloadHero {...BASE} percent={100} parts={DOWNLOADED} postProcess="Merger" steps={['Merger']} speed="" eta="" />);
         expect(hero.querySelector('.zipper')).toBeNull();
+        expect(hero.querySelector('.zipper__joined')).toBeNull();
         expect(heroBar().className).toBe('download-hero__bar progress progress--processing');
         expect((heroBar().firstElementChild as HTMLElement).style.width).toBe('100%');
     });
@@ -223,13 +215,10 @@ describe('DownloadHero joining the bars, the steps after the download and the en
         })).toEqual(['done', 'done', 'done']);
     });
 
-    it('zips the bars of a download in parts that ends with no step after it, and shows it green', () => {
+    it('goes at once to one green bar for a download in parts that ends with no step after it', () => {
         const { rerender } = render(<DownloadHero {...BASE} percent={100} parts={DOWNLOADED} />);
         rerender(<DownloadHero {...BASE} percent={100} parts={DOWNLOADED} done />);
-        expect(heroElement().querySelector('.zipper')?.getAttribute('data-zip')).toBe('split');
-        advance(ZIP_SPLIT_MS);
-        advance(ZIP_CLOSE_MS);
-        advance(ZIP_SETTLE_MS);
+        expect(heroElement().querySelector('.zipper')).toBeNull();
         expect(heroElement().className).toBe('download-hero download-hero--done');
         expect(heroBar().className).toBe('download-hero__bar progress');
     });

@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { isLogoFlurry } from './konami';
-import { useActivityLevel } from './useActivityLevel';
 import { useFxStore } from './fxStore';
 
 export const BRAND_WAVE_BARS = 5;
 export const DANCE_MS = 1400;
 
 export function BrandWave() {
-    const level = useActivityLevel();
     const dances = useFxStore((state) => {
         return state.dances;
     });
@@ -27,9 +25,9 @@ export function BrandWave() {
         };
     }, [dances]);
     const dancing = dances !== settled;
-    const classes = ['brand__wave', `brand__wave--${level}`, dancing ? 'brand__wave--dance' : '', rainbow ? 'brand__wave--rainbow' : ''].filter(Boolean).join(' ');
+    const classes = ['brand__wave', dancing ? 'brand__wave--dance' : '', rainbow ? 'brand__wave--rainbow' : ''].filter(Boolean).join(' ');
     return (
-        <span className={classes} aria-hidden="true" data-activity={level}>
+        <span className={classes} aria-hidden="true">
             {Array.from({ length: BRAND_WAVE_BARS }, (_, index) => {
                 return <span key={index} className="brand__bar" />;
             })}

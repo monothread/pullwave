@@ -3,21 +3,19 @@ import { useTranslator } from '../i18n/useTranslator';
 import { MangaCover } from './MangaCover';
 import { libraryEntriesByTitle, libraryEntry } from './mangaText';
 import { RowLink } from './RowLink';
-import { windowBack } from './WindowedList';
 
 interface MangaResultCardProps {
     item: MangaSummary;
     library: readonly LibraryManga[];
     onOpen: (item: MangaSummary) => void;
-    back?: boolean;
 }
 
-export function MangaResultCard({ item, library, onOpen, back = false }: MangaResultCardProps) {
+export function MangaResultCard({ item, library, onOpen }: MangaResultCardProps) {
     const t = useTranslator();
     const saved = libraryEntry(library, item.sourceId, item.remoteId);
     const inOtherSource = saved === null && libraryEntriesByTitle(library, item.title, item.sourceId).length > 0;
     return (
-        <li className="history__item cover-card row--link" {...windowBack(back)}>
+        <li className="history__item cover-card row--link">
             <MangaCover url={item.thumbnailUrl} />
             <div className="history__main">
                 <span className="history__title">

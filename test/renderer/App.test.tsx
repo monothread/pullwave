@@ -103,44 +103,30 @@ describe('App', () => {
         expect(screen.getByRole('button', { name: 'UPDATE TO 0.2.0' })).toBeInTheDocument();
     });
 
-    it('marks the page while the window is minimized, and unmarks it when it comes back', async () => {
-        render(<App />);
-        await openDownloader();
-        expect(document.documentElement.hasAttribute('data-window-minimized')).toBe(false);
-        act(() => {
-            mock.emitWindowMinimized(true);
+    it('changes the section at once, with no view transition, even where the browser offers one', async () => {
+        const start = vi.fn((update: () => void) => {
+            update();
+            return { finished: Promise.resolve() };
         });
-        expect(document.documentElement.getAttribute('data-window-minimized')).toBe('');
-        act(() => {
-            mock.emitWindowMinimized(false);
-        });
-        expect(document.documentElement.hasAttribute('data-window-minimized')).toBe(false);
-    });
-
-    it('applies and remembers performance mode when enabled in settings and clears it when turned off', async () => {
-        window.localStorage.clear();
-        document.documentElement.removeAttribute('data-performance-mode');
-        mock.api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, performanceMode: true });
-        render(<App />);
-        await screen.findByRole('region', { name: 'Home' });
-        await waitFor(() => {
-            expect(document.documentElement.hasAttribute('data-performance-mode')).toBe(true);
-        });
-        expect(window.localStorage.getItem('pullwave-performance-mode')).toBe('on');
-        act(() => {
-            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, performanceMode: false } });
-        });
-        await waitFor(() => {
-            expect(document.documentElement.hasAttribute('data-performance-mode')).toBe(false);
-        });
-        expect(window.localStorage.getItem('pullwave-performance-mode')).toBe('off');
+        Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start, writable: true });
+        try {
+            render(<App />);
+            await screen.findByRole('region', { name: 'Home' });
+            fireEvent.click(screen.getByRole('button', { name: 'SETTINGS (GLOBAL)' }));
+            expect(useAppStore.getState().tab).toBe('settings');
+            expect(screen.getByRole('button', { name: 'SETTINGS (GLOBAL)' })).toHaveAttribute('aria-current', 'page');
+            expect(start).not.toHaveBeenCalled();
+            expect(document.documentElement.classList.contains('vt-active')).toBe(false);
+        } finally {
+            Reflect.deleteProperty(document, 'startViewTransition');
+        }
     });
 
     it('unsubscribes from events on unmount', async () => {
         const { unmount } = render(<App />);
         await openDownloader();
         unmount();
-        expect(mock.unsubscribers).toHaveLength(7);
+        expect(mock.unsubscribers).toHaveLength(6);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -164,7 +150,7 @@ describe('App', () => {
         unmount();
         release();
         await waitFor(() => {
-            expect(mock.unsubscribers).toHaveLength(7);
+            expect(mock.unsubscribers).toHaveLength(6);
         });
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -186,10 +172,11 @@ describe('App: the playful layer', () => {
         expect(document.documentElement.dataset.section).toBe('downloads');
     });
 
-    it('has the halo of the focus and a pill behind the active section', async () => {
+    it('has a pill behind the active section and no halo that follows the focus', async () => {
         render(<App />);
         await screen.findByRole('region', { name: 'Home' });
-        expect(document.querySelector('.focus-halo')).toHaveAttribute('aria-hidden', 'true');
+        expect(document.querySelector('.focus-halo')).toBeNull();
+        expect(document.querySelector('.backdrop')).toBeNull();
         expect(screen.getByRole('button', { name: 'HOME' }).querySelector('.tab__pill')).not.toBeNull();
         expect(screen.getByRole('button', { name: 'VIDEO DOWNLOADER' }).querySelector('.tab__pill')).toBeNull();
         expect(screen.getByRole('button', { name: 'HOME' })).toHaveAttribute('data-section-id', 'home');
@@ -352,7 +339,7 @@ describe('App theme', () => {
         expect(rootTheme()).toEqual(['synthwave-light', 'neon', 'light']);
     });
 
-    it('opens a circle to change the theme when the browser can, and not for the first theme it applies', async () => {
+    it('changes the theme at once, with no circle, even when the browser can open one', async () => {
         const start = vi.fn((update: () => void) => {
             update();
             return { finished: Promise.resolve() };
@@ -360,18 +347,16 @@ describe('App theme', () => {
         Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start, writable: true });
         try {
             const user = await openGlobalSettings();
-            const pageChanges = start.mock.calls.length;
-            expect(document.documentElement.classList.contains('vt-theme')).toBe(false);
             await user.selectOptions(screen.getByLabelText('Light or dark mode'), 'dark');
             await waitFor(() => {
                 expect(document.documentElement.dataset.theme).toBe('dark');
             });
-            expect(start).toHaveBeenCalledTimes(pageChanges + 1);
             await user.selectOptions(screen.getByLabelText('Theme'), 'nord');
             await waitFor(() => {
                 expect(document.documentElement.dataset.theme).toBe('nord');
             });
-            expect(start).toHaveBeenCalledTimes(pageChanges + 2);
+            expect(start).not.toHaveBeenCalled();
+            expect(document.documentElement.classList.contains('vt-theme')).toBe(false);
         } finally {
             Reflect.deleteProperty(document, 'startViewTransition');
         }
@@ -386,13 +371,12 @@ describe('App theme', () => {
         Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start, writable: true });
         try {
             const user = await openGlobalSettings();
-            const pageChanges = start.mock.calls.length;
             await user.selectOptions(screen.getByLabelText('Light or dark mode'), 'dark');
             await waitFor(() => {
                 expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, themeMode: 'dark' });
             });
             expect(document.documentElement.dataset.theme).toBe('dark');
-            expect(start).toHaveBeenCalledTimes(pageChanges);
+            expect(start).not.toHaveBeenCalled();
         } finally {
             Reflect.deleteProperty(document, 'startViewTransition');
         }
@@ -584,7 +568,7 @@ describe('App anime section', () => {
         const { unmount } = render(<App />);
         await screen.findByRole('button', { name: 'ANIME' });
         unmount();
-        expect(mock.unsubscribers).toHaveLength(18);
+        expect(mock.unsubscribers).toHaveLength(17);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -673,7 +657,7 @@ describe('App manga section', () => {
         await screen.findByRole('button', { name: 'MANGA' });
         const before = mock.unsubscribers.length;
         unmount();
-        expect(before).toBe(17);
+        expect(before).toBe(16);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -715,7 +699,7 @@ describe('App console shell', () => {
             return child.className;
         })).toEqual(['topbar__button topbar__menu', 'brand']);
         const brand = header.querySelector('.brand') as HTMLElement;
-        expect(within(brand).getByRole('heading', { level: 1, name: 'PULLWAVE' })).toHaveAttribute('data-text', 'PULLWAVE');
+        expect(within(brand).getByRole('heading', { level: 1, name: 'PULLWAVE' })).not.toHaveAttribute('data-text');
         expect(brand.querySelector('.brand__wave')).toHaveAttribute('aria-hidden', 'true');
         expect(brand.querySelectorAll('.brand__bar')).toHaveLength(5);
         const end = header.querySelector('.topbar__end') as HTMLElement;

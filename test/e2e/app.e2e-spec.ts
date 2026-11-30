@@ -364,7 +364,7 @@ test('shows a bar for the video and one for the audio, both in sight from the st
     expect(banner).toEqual(['VIDEO', 'AUDIO']);
 });
 
-test('zips the bars of the video and the audio into one once both are downloaded, shows each step as it starts, and keeps the download green for five seconds before it leaves', async () => {
+test('goes at once from the bars of the video and the audio to one bar once both are downloaded, shows each step as it starts, and keeps the download green for five seconds before it leaves', async () => {
     const { page } = session;
     await page.evaluate(() => {
         const zips: string[] = [];
@@ -373,8 +373,9 @@ test('zips the bars of the video and the audio into one once both are downloaded
         store.zipStates = zips;
         store.trailStates = trails;
         new MutationObserver(() => {
-            const zip = document.querySelector('[data-testid="job-card"] .zipper')?.getAttribute('data-zip');
-            if (zip !== undefined && zip !== null && zips.at(-1) !== zip) {
+            const card = document.querySelector('[data-testid="job-card"]');
+            const zip = card === null ? null : card.querySelector('.zipper') === null ? 'one bar' : 'parts';
+            if (zip !== null && zips.at(-1) !== zip) {
                 zips.push(zip);
             }
             const trail = Array.from(document.querySelectorAll('[data-testid="job-card"] .steps__item'))
@@ -385,7 +386,7 @@ test('zips the bars of the video and the audio into one once both are downloaded
             if (trail.length > 0 && trails.at(-1) !== trail) {
                 trails.push(trail);
             }
-        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-zip', 'data-state'] });
+        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
     });
     await submitUrl(page, 'https://example.com/twoparts-steps');
     const card = page.getByTestId('job-card');
@@ -414,7 +415,7 @@ test('zips the bars of the video and the audio into one once both are downloaded
         const store = window as unknown as { zipStates: string[]; trailStates: string[] };
         return { zips: store.zipStates, trails: store.trailStates };
     });
-    expect(zips).toEqual(['parts', 'split', 'zip', 'settle']);
+    expect(zips.slice(zips.indexOf('parts'))).toEqual(['parts', 'one bar']);
     expect(trails).toEqual(['Download:done|Join:now', 'Download:done|Join:done|Move:now', 'Download:done|Join:done|Move:done']);
     await expectDownloadsComplete(page);
 });
@@ -598,7 +599,7 @@ async function cardAnimations(card: Locator): Promise<{ running: number; paused:
     });
 }
 
-test('pauses the animations of the cards out of sight and runs them again before a card comes into sight', async () => {
+test('runs no animation in the cards, in sight or out of it, while they download', async () => {
     const { page } = session;
     const cards = page.getByTestId('job-card');
     await page.evaluate(async () => {
@@ -610,16 +611,9 @@ test('pauses the animations of the cards out of sight and runs them again before
     await expect(cards).toHaveCount(12, { timeout: 15000 });
     const first = cards.first();
     const last = cards.last();
-    await expect(first).not.toHaveAttribute('data-offscreen');
-    await expect.poll(async () => {
-        return (await cardAnimations(first)).running;
-    }).toBeGreaterThan(0);
-    expect((await cardAnimations(first)).paused).toBe(0);
-    await expect(last).toHaveAttribute('data-offscreen', '');
-    await expect.poll(async () => {
-        return (await cardAnimations(last)).running;
-    }).toBe(0);
-    expect((await cardAnimations(last)).paused).toBeGreaterThan(0);
+    await expect(first.locator('.progress')).toBeVisible();
+    expect(await cardAnimations(first)).toEqual({ running: 0, paused: 0 });
+    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
 
     await page.locator('.app__main').evaluate((main, card) => {
         const bottom = main.getBoundingClientRect().bottom;
@@ -628,17 +622,10 @@ test('pauses the animations of the cards out of sight and runs them again before
     expect(await last.evaluate((card) => {
         return card.getBoundingClientRect().top - (document.querySelector('.app__main') as HTMLElement).getBoundingClientRect().bottom;
     })).toBeGreaterThan(50);
-    await expect(last).not.toHaveAttribute('data-offscreen');
-    await expect.poll(async () => {
-        return (await cardAnimations(last)).paused;
-    }).toBe(0);
+    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
 
     await last.scrollIntoViewIfNeeded();
-    await expect(last).not.toHaveAttribute('data-offscreen');
-    await expect.poll(async () => {
-        return (await cardAnimations(last)).paused;
-    }).toBe(0);
-    expect((await cardAnimations(last)).running).toBeGreaterThan(0);
+    expect(await cardAnimations(last)).toEqual({ running: 0, paused: 0 });
 });
 
 test('a paused download is still there when the app is opened again, and goes on from it when it is resumed', async () => {
@@ -1995,44 +1982,6 @@ test.describe('time zone', () => {
             return readSettings(userData).timeZone;
         }).toBe('device');
     });
-});
-
-test('@resize stops every animation while the window is minimized and runs them again when it comes back', async () => {
-    const { app, page } = session;
-    const running = async (): Promise<number> => {
-        return page.evaluate(() => {
-            return document.getAnimations().filter((animation) => {
-                return animation.playState === 'running';
-            }).length;
-        });
-    };
-    expect(await running()).toBeGreaterThan(0);
-    await expect(page.locator('html')).not.toHaveAttribute('data-window-minimized');
-    await app.evaluate(({ BrowserWindow }) => {
-        BrowserWindow.getAllWindows()[0]?.minimize();
-    });
-    const minimized = await expect
-        .poll(async () => {
-            return app.evaluate(({ BrowserWindow }) => {
-                return BrowserWindow.getAllWindows()[0]?.isMinimized() ?? false;
-            });
-        }, { timeout: 5000 })
-        .toBe(true)
-        .then(() => {
-            return true;
-        })
-        .catch(() => {
-            return false;
-        });
-    test.skip(!minimized, 'the window cannot be minimized without a window manager');
-    await expect(page.locator('html')).toHaveAttribute('data-window-minimized', '');
-    await expect.poll(running).toBe(0);
-
-    await app.evaluate(({ BrowserWindow }) => {
-        BrowserWindow.getAllWindows()[0]?.restore();
-    });
-    await expect(page.locator('html')).not.toHaveAttribute('data-window-minimized');
-    await expect.poll(running).toBeGreaterThan(0);
 });
 
 test.describe('settings layout @resize', () => {

@@ -55,23 +55,23 @@ src/
   preload/index.ts              # contextBridge with a typed API
   renderer/
     App.tsx, theme/cyberpunk.css, theme/themes.css, theme/responsive.css (width, magnification of the interface and columns by size of window and of page, D-153), theme/console.css (the console layer over every theme: shapes, focus, motion, D-126; see DESIGN.md)
-    navigation/ spatialNavigation (next control in a direction), gamepad (presses of the standard layout), sections (the next section, going round), viewTransition (changes of page animated with View Transitions, D-127), navigationBatch, searchShortcuts
+    navigation/ spatialNavigation (next control in a direction), gamepad (presses of the standard layout), sections (the next section, going round), navigationBatch, searchShortcuts
     home/ HomePanel, HomeWelcome, SectionCards (the blocks of the sections), StatsCard / statsData (the numbers of the week), homeData (what to go on with, the downloads going on), homeActions, searchData / searchActions (the search of the top bar)
-    spotlight/ Spotlight (the carousel of highlights), spotlightData (what is new in 7 days, the highlights filtered strictly to items currently in the library, filter and order of a library, D-210), spotlightActions, useSpotlightSlides (D-128), parallax
+    spotlight/ Spotlight (the carousel of highlights), spotlightData (what is new in 7 days, the highlights filtered strictly to items currently in the library, filter and order of a library, D-210), spotlightActions, useSpotlightSlides (D-128)
     library/ LibrarySpotlights, LibraryControls (the highlights and the chips over the grid of a library), LibraryCard (the card of the libraries, of UPDATES and of HISTORY, D-163)
     downloads/ DownloadHero, SpeedGraph, speed, VideoThumbnail (the download going on, as on a console)
-    fx/ FxLayer and the effects of bp-fun.css (FocusHalo, BrandWave, CountUp, FlipText, confetti, themeReveal, flyCover, konami, gamepadRumble, loopPause, the ripple, tilt and reveal hooks)
+    fx/ FxLayer and the light effects of bp-fun.css (BrandWave, FlipText, libraryAdd, konami, gamepadRumble, useSectionAccent)
     sound/ uiSound (the tones of the navigation, Web Audio)
-    theme/bp-shell.css, bp-home.css, bp-library.css, bp-downloads.css (the structure of D-127 and D-128; see DESIGN.md), bp-fun.css (the effects layer), performance.css (`:root[data-performance-mode]` lightweight overrides, loaded last, D-213), resolveTheme.ts, performanceMode.ts (`data-performance-mode` attribute and `localStorage` mirror)
+    theme/bp-shell.css, bp-home.css, bp-library.css, bp-downloads.css (the structure of D-127 and D-128; see DESIGN.md), bp-fun.css (the light effects layer, loaded last, D-214), resolveTheme.ts
     i18n/ language (system locale), catalogs, useTranslator (React hook)
     components/ DownloadsPanel (QUEUE / EXPLORER / HISTORY / TOOLS / SETTINGS of the video downloader), UrlInput, QueueList, JobCard, SettingsPanel (scope: global / downloads / anime), HistoryList, ErrorBanner, BinaryStatus,
                 Toast, UpdateBanner, UpdateActions, fields,
                 AnimePanel, AnimeSearch, AnimeDetail, AnimeJobs, AnimeLibrary, AnimeHistory, AnimePlayer, AnimeStreamPlayer, AnimeRemove,
-                MediaToolsPanel (TOOLS tab with CUT / CONVERT / MERGE mode switcher), CutPanel, ConvertPanel, MergePanel, mediaToolHelpers (shared file drop & smooth progress bar), ExplorerPanel / ExplorerMediaPlayer / explorerHelpers (EXPLORER tab), ErrorNotice / ErrorDetailsDialog (the window with the details of an error), MangaLanguageSetting,
-                TopBarClock / clockText (the clock of the top bar), dateFormat (cached date/time formatters and day labeler), SectionIcon (the pictures of the sections), TopBar, SideNav, GlobalSearch, DownloadsIndicator, SoundToggle, Backdrop, Drawn,
+                MediaToolsPanel (TOOLS tab with CUT / CONVERT / MERGE mode switcher), CutPanel, ConvertPanel, MergePanel, mediaToolHelpers (shared file drop & progress bar), ExplorerPanel / ExplorerMediaPlayer / explorerHelpers (EXPLORER tab), ErrorNotice / ErrorDetailsDialog (the window with the details of an error), MangaLanguageSetting,
+                TopBarClock / clockText (the clock of the top bar), dateFormat (cached date/time formatters and day labeler), SectionIcon (the pictures of the sections), TopBar, SideNav, GlobalSearch, DownloadsIndicator, SoundToggle, Drawn,
                 VideoControls (the player's own control bar), PlayerSettings (its gear), SubtitleManagerDialog / SubtitleSizeControl (the window of the subtitles and the size, D-165), subtitleChoice / subtitleScale (what the viewer chose), SeriesFields (series name and season)
-    hooks/ useSpatialNavigation (arrow keys move the focus), useGamepadNavigation (a gamepad drives the app), useClock (the time of the top bar), useAppTimeZone (resolves Settings.timeZone to an IANA zone), usePerformanceMode (reads `Settings.performanceMode` from `appStore`, D-213), useAutoSaveSettings (debounced settings auto-save), useMouseNavigation + navigationHistory + scrollRestoration (back/forward buttons of the mouse, with the scroll of each page), useFullscreenIdle (controls hide in fullscreen)
-    store/ (zustand): appStore, animeStore, mangaStore, cutStore, convertStore, mergeStore, explorerStore, programsStore, backdropStore, uiPrefsStore, sortPrefsStore, and their helpers (doneLinger, keyedRefresh, libraryEntryRefresh, subtitleActivity)
+    hooks/ useSpatialNavigation (arrow keys move the focus), useGamepadNavigation (a gamepad drives the app), useClock (the time of the top bar), useAppTimeZone (resolves Settings.timeZone to an IANA zone), useAutoSaveSettings (debounced settings auto-save), useMouseNavigation + navigationHistory + scrollRestoration (back/forward buttons of the mouse, with the scroll of each page), useFullscreenIdle (controls hide in fullscreen)
+    store/ (zustand): appStore, animeStore, mangaStore, cutStore, convertStore, mergeStore, explorerStore, programsStore, uiPrefsStore, sortPrefsStore, and their helpers (doneLinger, keyedRefresh, libraryEntryRefresh, subtitleActivity)
 test/            # unit tests mirroring src
 test/e2e/        # Playwright-Electron (fake yt-dlp via stub)
 scripts/         # fetch-binaries.mjs (per platform); screenshots/ (the script of docs/screenshots, `npm run screenshots`)
@@ -147,7 +147,7 @@ yt-dlp prints `CYBERINFO|<is_live>|<file>` before downloading → `QueueManager.
 English, Portuguese, Spanish, Chinese and Japanese (D-029). The catalogs are in `src/shared/i18n/` (`en.ts` defines the keys, the other four are typed against it, so a missing key fails `tsc`). The renderer reads them through `useTranslator()`; the main process through `translateMain` (`src/main/services/language.ts`), which follows the saved `language` setting.
 
 ## Theme
-19 theme families (`THEME_FAMILIES` in `src/shared/constants.ts`, D-202), each with Light and Dark variants (38 themes total) plus `device` (`themeMode: 'device' | 'dark' | 'light'`, following the system): 11 neon families (cyberpunk, synthwave, neon-tokyo… with mono font, scanlines, glitch on titles, glowing borders) and 8 flat families (default, nord, dracula, sakura…). Errors in neon red.
+19 theme families (`THEME_FAMILIES` in `src/shared/constants.ts`, D-202), each with Light and Dark variants (38 themes total) plus `device` (`themeMode: 'device' | 'dark' | 'light'`, following the system): 11 neon families (cyberpunk, synthwave, neon-tokyo… with mono font, scanlines, glowing borders) and 8 flat families (default, nord, dracula, sakura…). Errors in neon red.
 
 ## Tests
 - Unit: `test/main/**`, `test/renderer/**`, `test/shared/**` (CSS checks read `cyberpunk.css`, `themes.css` and `responsive.css` with `test/helpers/cssRules.ts`; `responsiveLayout.test.ts` covers the widths, the magnification and the columns); helpers in `test/helpers/` (`mockApi.ts`, `fakeChild.ts`, `tempDir.ts`).

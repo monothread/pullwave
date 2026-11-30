@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { DEFAULT_SETTINGS } from '@shared/constants';
-import { SPOTLIGHT_ROTATE_MS, SPOTLIGHT_SLIDE_MS, Spotlight, slideAfter, type SpotlightSlide } from '@renderer/spotlight/Spotlight';
-import { useAppStore } from '@renderer/store/appStore';
-import { useBackdropStore } from '@renderer/store/backdropStore';
+import { SPOTLIGHT_ROTATE_MS, Spotlight, slideAfter, type SpotlightSlide } from '@renderer/spotlight/Spotlight';
 
 let reduceMotion = false;
 
@@ -14,7 +11,6 @@ function slide(n: number, overrides: Partial<SpotlightSlide> = {}): SpotlightSli
         title: `Title ${String(n)}`,
         meta: `Episode ${String(n)}`,
         art: <img data-testid={`art-${String(n)}`} alt="" />,
-        imageUrl: `https://img/${String(n)}.jpg`,
         progress: 0.5,
         primary: { label: '▶ CONTINUE', ariaLabel: `▶ CONTINUE: Title ${String(n)}`, onClick: vi.fn() },
         ...overrides
@@ -30,8 +26,6 @@ beforeEach(() => {
             return { matches: query === '(prefers-reduced-motion: reduce)' && reduceMotion };
         }
     });
-    useBackdropStore.setState({ url: null });
-    useAppStore.setState({ settings: DEFAULT_SETTINGS });
 });
 
 afterEach(() => {
@@ -55,61 +49,41 @@ describe('slideAfter', () => {
 });
 
 describe('Spotlight', () => {
-    it('changes every five seconds, in a change of 0.7 s', () => {
+    it('changes every five seconds', () => {
         expect(SPOTLIGHT_ROTATE_MS).toBe(5000);
-        expect(SPOTLIGHT_SLIDE_MS).toBe(700);
     });
 
-    it('brings the next slide in from the right while the one shown leaves to the left, then takes the old one away', () => {
+    it('swaps the slide shown for the next one at once, with only one slide on the stage', () => {
         render(<Spotlight slides={[slide(1), slide(2), slide(3)]} label="Highlights" />);
-        fireEvent.click(screen.getByRole('button', { name: 'Next highlight' }));
         const stage = document.querySelector('.spotlight__stage') as HTMLElement;
-        const [leaving, entering] = Array.from(stage.children);
-        expect(leaving).toHaveClass('spotlight__slide', 'spotlight__slide--leaving', 'spotlight__slide--forward');
-        expect(leaving).toHaveAttribute('aria-hidden', 'true');
-        expect(leaving).toHaveAttribute('inert');
-        expect(leaving?.querySelector('.hero__title')).toHaveTextContent('Title 1');
-        expect(entering).toHaveClass('spotlight__slide', 'spotlight__slide--entering', 'spotlight__slide--forward');
-        expect(entering).toHaveAttribute('aria-label', '2 of 3');
-        expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
-        act(() => {
-            vi.advanceTimersByTime(SPOTLIGHT_SLIDE_MS);
-        });
+        const first = stage.firstElementChild;
+        fireEvent.click(screen.getByRole('button', { name: 'Next highlight' }));
         expect(stage.children).toHaveLength(1);
-        expect(stage.children[0]).not.toHaveClass('spotlight__slide--entering');
-    });
-
-    it('brings the slide before in from the left, and a dot before the one shown the same way', () => {
-        render(<Spotlight slides={[slide(1), slide(2), slide(3)]} label="Highlights" />);
-        fireEvent.click(screen.getByRole('button', { name: 'Previous highlight' }));
-        expect(document.querySelector('.spotlight__slide--entering')).toHaveClass('spotlight__slide--back');
-        expect(document.querySelector('.spotlight__slide--leaving')).toHaveClass('spotlight__slide--back');
-        act(() => {
-            vi.advanceTimersByTime(SPOTLIGHT_SLIDE_MS);
-        });
-        fireEvent.click(screen.getByRole('button', { name: 'Highlight 1 of 3' }));
-        expect(document.querySelector('.spotlight__slide--entering')).toHaveClass('spotlight__slide--back');
-        act(() => {
-            vi.advanceTimersByTime(SPOTLIGHT_SLIDE_MS);
-        });
-        fireEvent.click(screen.getByRole('button', { name: 'Highlight 3 of 3' }));
-        expect(document.querySelector('.spotlight__slide--entering')).toHaveClass('spotlight__slide--forward');
+        const shown = stage.firstElementChild as HTMLElement;
+        expect(shown).not.toBe(first);
+        expect(shown.className).toBe('spotlight__slide hero');
+        expect(shown).toHaveAttribute('aria-label', '2 of 3');
+        expect(shown).not.toHaveAttribute('aria-hidden');
+        expect(shown).not.toHaveAttribute('inert');
+        expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
+        expect(vi.getTimerCount()).toBe(1);
     });
 
     it('does nothing when the dot of the slide shown is pressed', () => {
         render(<Spotlight slides={[slide(1), slide(2)]} label="Highlights" />);
+        const stage = document.querySelector('.spotlight__stage') as HTMLElement;
+        const first = stage.firstElementChild;
         fireEvent.click(screen.getByRole('button', { name: 'Highlight 1 of 2' }));
-        expect(document.querySelector('.spotlight__slide--leaving')).toBeNull();
+        expect(stage.firstElementChild).toBe(first);
         expect(shownTitle()).toBe('Title 1');
     });
 
-    it('changes the slide with its soft change also when the system asks for less motion (D-130)', () => {
+    it('changes the slide the same way when the system asks for less motion (D-130)', () => {
         reduceMotion = true;
         render(<Spotlight slides={[slide(1), slide(2)]} label="Highlights" />);
         fireEvent.click(screen.getByRole('button', { name: 'Next highlight' }));
         expect(shownTitle()).toBe('Title 2');
-        expect(document.querySelector('.spotlight__slide--leaving')).not.toBeNull();
-        expect(document.querySelector('.spotlight__slide--entering')).not.toBeNull();
+        expect(document.querySelectorAll('.spotlight__slide')).toHaveLength(1);
     });
 
     it('keeps going by itself while the screen around is drawn again', () => {
@@ -138,7 +112,7 @@ describe('Spotlight', () => {
         const current = within(carousel).getByRole('group', { name: '1 of 2' });
         expect(current).toHaveAttribute('aria-roledescription', 'slide');
         expect(current).toHaveClass('spotlight__slide', 'hero');
-        expect(current.style.getPropertyValue('--hero-image')).toBe('url("https://img/1.jpg")');
+        expect(current).not.toHaveAttribute('style');
         expect(within(current).getByTestId('art-1')).toBeInTheDocument();
         expect(current.querySelector('.hero__eyebrow')).toHaveTextContent('CONTINUE WATCHING');
         expect(shownTitle()).toBe('Title 1');
@@ -156,11 +130,10 @@ describe('Spotlight', () => {
     });
 
     it('has no bar, no second button and no controls for a single slide with no progress', () => {
-        render(<Spotlight slides={[slide(1, { progress: null, imageUrl: null })]} label="Highlights" />);
+        render(<Spotlight slides={[slide(1, { progress: null })]} label="Highlights" />);
         const current = screen.getByRole('group', { name: '1 of 1' });
         expect(current.querySelector('.hero__progress')).toBeNull();
         expect(current.querySelectorAll('button')).toHaveLength(1);
-        expect(current.style.getPropertyValue('--hero-image')).toBe('');
         expect(screen.queryByRole('button', { name: 'Next highlight' })).not.toBeInTheDocument();
     });
 
@@ -230,13 +203,6 @@ describe('Spotlight', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('puts the cover of the slide shown behind the screen, and leaves it alone for a slide with none', () => {
-        render(<Spotlight slides={[slide(1), slide(2, { imageUrl: null })]} label="Highlights" />);
-        expect(useBackdropStore.getState().url).toBe('https://img/1.jpg');
-        fireEvent.click(screen.getByRole('button', { name: 'Next highlight' }));
-        expect(useBackdropStore.getState().url).toBe('https://img/1.jpg');
-    });
-
     it('shows the last slide when the list gets shorter than the slide shown', () => {
         const { rerender } = render(<Spotlight slides={[slide(1), slide(2), slide(3)]} label="Highlights" />);
         fireEvent.click(screen.getByRole('button', { name: 'Highlight 3 of 3' }));
@@ -252,40 +218,14 @@ describe('Spotlight', () => {
     });
 });
 
-describe('Spotlight: the parallax', () => {
-    it('gives the pointer to the style sheet, from -1 to 1 across the carousel, and puts it back at the middle when it leaves', () => {
+describe('Spotlight: no effect that follows the pointer', () => {
+    it('leaves the stage untouched while the pointer moves over it and leaves it', () => {
         render(<Spotlight slides={[slide(1), slide(2)]} label="Highlights" />);
         const stage = document.querySelector('.spotlight__stage') as HTMLElement;
-        stage.getBoundingClientRect = () => { return { left: 0, top: 0, width: 400, height: 200 } as DOMRect; };
         fireEvent.pointerMove(stage, { clientX: 300, clientY: 50 });
-        expect(stage.style.getPropertyValue('--px')).toBe('0.500');
-        expect(stage.style.getPropertyValue('--py')).toBe('-0.500');
+        expect(stage).not.toHaveAttribute('style');
         fireEvent.pointerLeave(stage);
-        expect(stage.style.getPropertyValue('--px')).toBe('0');
-        expect(stage.style.getPropertyValue('--py')).toBe('0');
-    });
-
-    it('skips slide overlap transitions, backdrop updates and parallax in performance mode and clears stale parallax on toggle', () => {
-        render(<Spotlight slides={[slide(1), slide(2)]} label="Highlights" />);
-        const stage = document.querySelector('.spotlight__stage') as HTMLElement;
-        stage.getBoundingClientRect = () => { return { left: 0, top: 0, width: 400, height: 200 } as DOMRect; };
-        fireEvent.pointerMove(stage, { clientX: 300, clientY: 50 });
-        expect(stage.style.getPropertyValue('--px')).toBe('0.500');
-        fireEvent.click(screen.getByRole('button', { name: 'Next highlight' }));
-        expect(document.querySelector('.spotlight__slide--leaving')).not.toBeNull();
-        act(() => {
-            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, performanceMode: true } });
-            useBackdropStore.setState({ url: null });
-        });
-        expect(document.querySelector('.spotlight__slide--leaving')).toBeNull();
-        expect(document.querySelector('.spotlight__slide--entering')).toBeNull();
-        expect(stage.style.getPropertyValue('--px')).toBe('');
-        expect(stage.style.getPropertyValue('--py')).toBe('');
-        fireEvent.pointerMove(stage, { clientX: 300, clientY: 50 });
-        expect(stage.style.getPropertyValue('--px')).toBe('');
-        fireEvent.click(screen.getByRole('button', { name: 'Previous highlight' }));
-        expect(shownTitle()).toBe('Title 1');
-        expect(document.querySelector('.spotlight__slide--leaving')).toBeNull();
-        expect(useBackdropStore.getState().url).toBeNull();
+        expect(stage).not.toHaveAttribute('style');
+        expect(document.querySelector('.backdrop')).toBeNull();
     });
 });

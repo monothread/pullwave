@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { columnsOf, layoutBox, layoutForColumns, MAX_CHAINED_UPDATES, scrollParentOf, useBlockWindow, WINDOW_KEEP_MARGIN, WINDOW_ROWS_PER_BLOCK, WINDOW_SCREENS_AROUND, windowSlots, withoutChangedBlocks, type BlockWindowSlot } from '@renderer/hooks/useBlockWindow';
 
 const VIEW_HEIGHT = 300;
@@ -182,7 +182,7 @@ function numbers(length: number): number[] {
 }
 
 function Probe({ items, listKey, rowsPerBlock, onDraw, screensAround = 1 }: { items: readonly number[]; listKey: string; rowsPerBlock?: number; onDraw?: () => void; screensAround?: number }) {
-    const { containerRef, slots, isBack } = useBlockWindow(items, listKey, rowsPerBlock, screensAround);
+    const { containerRef, slots } = useBlockWindow(items, listKey, rowsPerBlock, screensAround);
     onDraw?.();
     return (
         <div data-testid="root">
@@ -193,7 +193,7 @@ function Probe({ items, listKey, rowsPerBlock, onDraw, screensAround = 1 }: { it
                     }
                     return slot.items.map((item) => {
                         return (
-                            <div key={item} className="item" data-back={String(isBack(item))}>
+                            <div key={item} className="item">
                                 {item}
                             </div>
                         );
@@ -503,48 +503,11 @@ describe('useBlockWindow', () => {
         expect(renders - before).toBeLessThanOrEqual(MAX_CHAINED_UPDATES + 1);
     });
 
-    it('says an item is back when its block was drawn before and comes back, and keeps what it said while the item stays drawn', () => {
-        render(<Probe items={numbers(20)} listKey="back" rowsPerBlock={2} />);
-        const backOf = (): Array<[number, string | undefined]> => {
-            return Array.from(document.querySelectorAll<HTMLElement>('.item')).map((item) => {
-                return [Number(item.textContent), item.dataset['back']];
-            });
-        };
-        expect(backOf()).toEqual(range(1, 8).map((item) => {
-            return [item, 'false'];
-        }));
-        scrollTo(100);
-        expect(backOf().filter(([, back]) => {
-            return back === 'true';
-        })).toEqual([]);
-        scrollTo(1000);
-        expect(backOf()).toEqual([
-            [7, 'false'],
-            [8, 'false'],
-            ...range(9, 18).map((item): [number, string] => {
-                return [item, 'true'];
-            })
-        ]);
-        scrollTo(0);
-        expect(backOf()).toEqual([
-            ...range(1, 6).map((item): [number, string] => {
-                return [item, 'true'];
-            }),
-            [7, 'false'],
-            [8, 'false']
-        ]);
-    });
-
-    it('forgets the items it drew when the list is drawn again from the start (another visit of the page)', () => {
-        const first = render(<Probe items={numbers(20)} listKey="visit" rowsPerBlock={2} />);
-        scrollTo(1000);
-        scrollTo(0);
-        expect(document.querySelector<HTMLElement>('.item')?.dataset['back']).toBe('true');
-        first.unmount();
-        render(<Probe items={numbers(20)} listKey="visit" rowsPerBlock={2} />);
-        expect(Array.from(document.querySelectorAll<HTMLElement>('.item')).every((item) => {
-            return item.dataset['back'] === 'false';
-        })).toBe(true);
+    it('gives the list only its ref and its slots: it keeps no memory of the items it drew', () => {
+        const { result } = renderHook(() => {
+            return useBlockWindow(numbers(4), 'keys', 2);
+        });
+        expect(Object.keys(result.current).sort()).toEqual(['containerRef', 'slots']);
     });
 
     it('draws two screens around the one in view by default', () => {

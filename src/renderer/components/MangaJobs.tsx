@@ -8,12 +8,10 @@ import { memo, useState } from 'react';
 import { ConfirmButton } from './ConfirmButton';
 import { formatDuration, formatPercent } from './jobStatus';
 import { jobStatusKey } from './mangaText';
-import { useSmoothPercent } from '../hooks/useSmoothPercent';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { MangaCover } from './MangaCover';
 import { MangaManageDownloads } from './MangaManageDownloads';
 import { useShownJobs } from '../hooks/useShownManga';
-import { useOffscreenPause } from '../hooks/useOffscreenPause';
 
 const ORDER: Record<MangaJob['status'], number> = { running: 0, paused: 1, queued: 2, error: 3, cancelled: 4, done: 5 };
 
@@ -51,10 +49,9 @@ interface MangaJobBarProps {
 }
 
 function MangaJobBar({ percent, title }: MangaJobBarProps) {
-    const shown = useSmoothPercent(percent);
     return (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} aria-label={title}>
-            <div className="progress__bar progress__bar--smooth" style={{ width: `${shown}%` }} />
+            <div className="progress__bar" style={{ width: `${percent}%` }} />
         </div>
     );
 }
@@ -69,10 +66,9 @@ function etaText(job: MangaJob): string {
 
 const MangaJobRow = memo(function MangaJobRow({ job }: { job: MangaJob }) {
     const t = useTranslator();
-    const card = useOffscreenPause<HTMLElement>();
     const title = `${job.mangaTitle} · ${job.chapterName}`;
     return (
-        <article ref={card} className={`job job--${job.status}`} data-testid="manga-job">
+        <article className={`job job--${job.status}`} data-testid="manga-job">
             <header className="job__head">
                 <h3 className="job__title" title={title}>
                     {title}

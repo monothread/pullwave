@@ -3,7 +3,6 @@ import { SECTION_TABS } from '../components/SideNav';
 import { isEditable, openModal, sectionStepOf } from '../navigation/searchShortcuts';
 import { mainSectionAfter } from '../navigation/sections';
 import { arrowsAreOwned } from '../navigation/spatialNavigation';
-import { withViewTransition } from '../navigation/viewTransition';
 import { useAnimeStore } from '../store/animeStore';
 import { useAppStore, type Tab } from '../store/appStore';
 import { useMangaStore } from '../store/mangaStore';
@@ -32,9 +31,7 @@ export function useMainSectionShortcuts(): void {
             }
             event.preventDefault();
             if (next !== tab) {
-                withViewTransition(() => {
-                    setTab(next);
-                });
+                setTab(next);
             }
         };
         window.addEventListener('keydown', onKeyDown, true);

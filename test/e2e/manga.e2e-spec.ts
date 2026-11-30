@@ -854,7 +854,7 @@ test.describe('manga section', () => {
         const grid = session.page.locator('ul.cover-grid');
         expect(await grid.locator('.cover-card').first().evaluate((card) => {
             return getComputedStyle(card).animationName;
-        })).toBe('bp-rise');
+        })).toBe('none');
         await grid.hover();
         expect(await session.page.evaluate(() => {
             return getComputedStyle(document.documentElement).zoom;
@@ -1196,7 +1196,7 @@ test.describe('manga section', () => {
         const reader = session.page.getByRole('region', { name: 'Reader' });
         const bar = reader.getByRole('progressbar', { name: 'Reading progress' });
         await expect(bar).toHaveAttribute('aria-valuenow', '33');
-        await expect(bar.locator('.progress__bar')).toHaveCSS('filter', /^drop-shadow\(.*rgb/);
+        await expect(bar.locator('.progress__bar')).toHaveCSS('filter', 'none');
         await session.page.keyboard.press('ArrowRight');
         await expect(reader.getByText('2 / 3')).toBeVisible();
         await expect(bar).toHaveAttribute('aria-valuenow', '67');
@@ -1387,7 +1387,7 @@ test.describe('manga section', () => {
         expect(stopped).toBeGreaterThan(chapterTop);
     });
 
-    test('grows the bar of a download smoothly, with the neon of the app', async () => {
+    test('grows the bar of a download with each page, never back, with no transition, animation or filter', async () => {
         fake.imageDelayMs = 350;
         session = await launch();
         await openManga(session.page);
@@ -1397,11 +1397,12 @@ test.describe('manga section', () => {
         await session.page.getByRole('button', { name: /^DOWNLOADS \(\d+\)$/ }).click();
         const bar = session.page.getByTestId('manga-job').first().locator('.progress__bar');
         await expect(bar).toBeVisible();
-        await expect(bar).toHaveClass(/progress__bar--smooth/);
-        await expect(bar).toHaveCSS('animation-name', 'bar-wave-flow');
-        await expect(bar).toHaveCSS('filter', /^drop-shadow\(.*rgb.*drop-shadow\(.*rgb.*drop-shadow\(.*rgb/);
+        await expect(bar).not.toHaveClass(/progress__bar--smooth/);
+        await expect(bar).toHaveCSS('transition-duration', '0s');
+        await expect(bar).toHaveCSS('animation-name', 'none');
+        await expect(bar).toHaveCSS('filter', 'none');
         await expect(bar).toHaveCSS('box-shadow', 'none');
-        await expect(session.page.locator('.progress').first()).toHaveCSS('overflow', 'visible');
+        await expect(session.page.locator('.progress').first()).toHaveCSS('overflow', 'hidden');
 
         const widths = await session.page.evaluate(async () => {
             const element = document.querySelector('[data-testid="manga-job"] .progress__bar') as HTMLElement | null;
@@ -1428,7 +1429,10 @@ test.describe('manga section', () => {
                 return Math.round(width);
             })
         );
-        expect(distinct.size).toBeGreaterThan(8);
+        expect(distinct.size).toBeGreaterThan(1);
+        expect(widths.every((width, index) => {
+            return index === 0 || width >= widths[index - 1]! - 0.5;
+        })).toBe(true);
         await expect(session.page.locator('.toast').filter({ hasText: 'Download complete: ' }).first()).toBeVisible({ timeout: 20000 });
     });
 
@@ -4574,22 +4578,18 @@ test.describe('manga: the orders kept, the cover behind the page and what to go 
         await expect(reopenedOrder).toHaveValue('recent');
     });
 
-    test('puts the cover of the manga behind the screen again when the user comes back to its page from the settings', async () => {
+    test('puts no blurred cover behind the page of a manga, also when the user comes back to it from the settings', async () => {
         session = await launch();
         await openManga(session.page);
         await installExtension(session.page);
         await openOnePieceInLibrary(session.page);
-        const backdrop = session.page.locator('.backdrop');
-        await expect(backdrop).toHaveClass(/backdrop--shown/);
-        const cover = await backdrop.locator('.backdrop__image').last().getAttribute('src');
-        expect(cover).not.toBeNull();
+        await expect(session.page.locator('.manga__head.detail-hero .cover')).toBeVisible();
+        await expect(session.page.locator('.backdrop')).toHaveCount(0);
 
         await session.page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
-        await expect(backdrop).not.toHaveClass(/backdrop--shown/);
         await openManga(session.page);
         await expect(session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true })).toBeVisible();
-        await expect(backdrop).toHaveClass(/backdrop--shown/);
-        await expect(backdrop.locator('.backdrop__image').last()).toHaveAttribute('src', cover!);
+        await expect(session.page.locator('.backdrop')).toHaveCount(0);
     });
 
     test('offers the next chapter on the home screen once a chapter was read to its last page, and nothing to go on with once the last one was', async () => {

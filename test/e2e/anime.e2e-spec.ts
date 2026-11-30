@@ -718,7 +718,7 @@ test('the back and forward buttons of the mouse go through the series of the lib
 });
 
 for (const theme of PLAYER_THEMES) {
-test(`in fullscreen, in the ${theme} theme, the controls float over the video and go away when the mouse is still, and only the part of the timeline already watched has the wave and the glow @resize`, async () => {
+test(`in fullscreen, in the ${theme} theme, the controls float over the video and go away when the mouse is still, and the part of the timeline already watched is the still bar of a download @resize`, async () => {
     await session.app.close();
     session = await launch(join(workDir, 'user-data'), { ...themeChoiceOf(theme) });
     const { page } = session;
@@ -759,8 +759,9 @@ test(`in fullscreen, in the ${theme} theme, the controls float over the video an
                 barAnimationName: barStyle.animationName,
                 barAnimationDuration: barStyle.animationDuration,
                 barAnimationPlayState: barStyle.animationPlayState,
-                barHasGlow: barStyle.filter.startsWith('drop-shadow(') && barStyle.filter.includes('rgb'),
-                barBoxShadow: barStyle.boxShadow,
+                barFilter: barStyle.filter,
+                barBoxShadow: barStyle.boxShadow === 'none' ? 'none' : 'glow',
+                neon: document.documentElement.dataset.themeStyle === 'neon',
                 trackHeight: trackStyle.height,
                 trackBorder: trackStyle.borderTopWidth,
                 trackStyle: trackStyle.borderTopStyle,
@@ -775,12 +776,13 @@ test(`in fullscreen, in the ${theme} theme, the controls float over the video an
     const playing = await timeline('true');
     expect(playing).toEqual({
         barWidthRatio: 40,
-        barBackgroundSize: '160px 100%',
-        barAnimationName: 'bar-wave-flow',
-        barAnimationDuration: '1.4s',
+        barBackgroundSize: '100% 100%',
+        barAnimationName: 'none',
+        barAnimationDuration: '0s',
         barAnimationPlayState: 'running',
-        barHasGlow: true,
-        barBoxShadow: 'none',
+        barFilter: 'none',
+        barBoxShadow: playing.neon ? 'glow' : 'none',
+        neon: playing.neon,
         trackHeight: '14px',
         trackBorder: '1px',
         trackStyle: 'solid',
@@ -963,7 +965,7 @@ test('searches an anime, lists the results and reports when nothing is found', {
         return notFound.locator('.not-found__cross').evaluate((cross) => {
             return getComputedStyle(cross).transform;
         });
-    }).toBe('matrix(1, 0, 0, 1, 0, 0)');
+    }).toBe('none');
     await expect.poll(() => {
         return notFound.locator('.not-found__text').evaluate((text) => {
             return getComputedStyle(text).opacity;
@@ -971,7 +973,7 @@ test('searches an anime, lists the results and reports when nothing is found', {
     }).toBe('1');
     expect(await notFound.locator('.not-found__lens').evaluate((lens) => {
         return getComputedStyle(lens).animationName;
-    })).toBe('not-found-sweep, not-found-shake, not-found-float');
+    })).toBe('none');
     expect(calls()).toEqual(['sub | fake', 'sub | zzz']);
 });
 
@@ -1301,7 +1303,7 @@ test('shows a bar for the picture and one for the audio of an episode whose audi
     await waitForDownloaded(page);
 });
 
-test('zips the bars of the picture and the audio into one once both are downloaded, shows the joining as a step, and keeps the episode green for five seconds before it leaves', async () => {
+test('goes at once from the bars of the picture and the audio to one bar once both are downloaded, shows the joining as a step, and keeps the episode green for five seconds before it leaves', async () => {
     const { page } = session;
     await openAnimeTab(page);
     await search(page, 'split');
@@ -1312,11 +1314,12 @@ test('zips the bars of the picture and the audio into one once both are download
         const seen: string[] = [];
         (window as unknown as { zipStates: string[] }).zipStates = seen;
         new MutationObserver(() => {
-            const state = document.querySelector('[data-testid="anime-job"] .zipper')?.getAttribute('data-zip');
-            if (state !== undefined && state !== null && seen.at(-1) !== state) {
+            const job = document.querySelector('[data-testid="anime-job"]');
+            const state = job === null ? null : job.querySelector('.zipper') === null ? 'one bar' : 'parts';
+            if (state !== null && seen.at(-1) !== state) {
                 seen.push(state);
             }
-        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-zip'] });
+        }).observe(document.body, { subtree: true, childList: true });
     });
     const job = page.getByTestId('anime-job');
     await expect(job.getByRole('progressbar', { name: 'Download progress: AUDIO' })).toHaveAttribute('aria-valuenow', '30');
@@ -1331,9 +1334,10 @@ test('zips the bars of the picture and the audio into one once both are download
     })).toEqual(['done', 'now']);
     await expect(job.getByRole('progressbar', { name: 'Processing the downloaded file' })).toBeVisible();
     await expect(job.locator('.zipper')).toHaveCount(0);
-    expect(await page.evaluate(() => {
+    const zipStates = await page.evaluate(() => {
         return (window as unknown as { zipStates: string[] }).zipStates;
-    })).toEqual(['parts', 'split', 'zip', 'settle']);
+    });
+    expect(zipStates.slice(zipStates.indexOf('parts'))).toEqual(['parts', 'one bar']);
     const banner = page.getByTestId('download-hero');
     await expect(banner.locator('.download-hero__body > .download-hero__bar')).toHaveClass('download-hero__bar progress progress--processing');
 
@@ -3413,7 +3417,7 @@ test.describe('watching without downloading', () => {
             background: 'transparent',
             weight: '700',
             family: 'Verdana, "DejaVu Sans", "Open Sans", sans-serif',
-            shadowLayers: 33
+            shadowLayers: 17
         });
         await expect(dialog.locator('video')).toHaveCSS('--subtitle-scale', '1');
 

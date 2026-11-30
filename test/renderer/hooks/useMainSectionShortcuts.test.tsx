@@ -90,7 +90,7 @@ describe('Ctrl+End and Ctrl+Home', () => {
         expect(useAppStore.getState().tab).toBe('home');
     });
 
-    it('change the section with a slide where the window can, and without it where it cannot', () => {
+    it('change the section at once, with no slide, even where the window could make one', () => {
         enter('home');
         const start = vi.fn((update: () => void) => {
             update();
@@ -99,7 +99,7 @@ describe('Ctrl+End and Ctrl+Home', () => {
         Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start, writable: true });
         render(<Screen />);
         press('End');
-        expect(start).toHaveBeenCalledTimes(1);
+        expect(start).not.toHaveBeenCalled();
         expect(useAppStore.getState().tab).toBe('downloads');
     });
 

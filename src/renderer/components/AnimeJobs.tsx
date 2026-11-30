@@ -4,15 +4,13 @@ import type { AnimeJob } from '@shared/anime';
 import { DownloadHero } from '../downloads/DownloadHero';
 import { AnimeCover } from './AnimeCover';
 import { useTranslator } from '../i18n/useTranslator';
-import { useOffscreenPause } from '../hooks/useOffscreenPause';
 import { useAnimeStore } from '../store/animeStore';
 import { ConfirmButton } from './ConfirmButton';
 import { animeErrorReport, animeStatusKey } from './animeText';
-import { formatPercent, processingTextKey } from './jobStatus';
+import { formatPercent, isJoined, processingTextKey } from './jobStatus';
 import { hasParts } from './PartBars';
 import { PartsZipper } from './PartsZipper';
 import { StepTrail } from './StepTrail';
-import { useZipPhase } from '../hooks/useZipPhase';
 import { ErrorNotice } from './ErrorNotice';
 import { AnimeManageDownloads } from './AnimeManageDownloads';
 
@@ -52,9 +50,8 @@ function isProcessing(job: AnimeJob): boolean {
 
 function AnimeJobBar({ job }: { job: AnimeJob }) {
     const t = useTranslator();
-    const zip = useZipPhase(job.postProcess !== null || job.status === 'done');
-    if (hasParts(job.parts) && zip !== 'joined') {
-        return <PartsZipper parts={job.parts} phase={zip} t={t} />;
+    if (hasParts(job.parts) && !isJoined(job)) {
+        return <PartsZipper parts={job.parts} t={t} />;
     }
     if (isProcessing(job)) {
         return (
@@ -97,10 +94,9 @@ function AnimeJobMeta({ job }: { job: AnimeJob }) {
 
 const AnimeJobRow = memo(function AnimeJobRow({ job }: { job: AnimeJob }) {
     const t = useTranslator();
-    const card = useOffscreenPause<HTMLElement>();
     const title = t('anime.job.title', { title: job.animeTitle, episode: job.episode });
     return (
-        <article ref={card} className={`job job--${job.status}`} data-testid="anime-job">
+        <article className={`job job--${job.status}`} data-testid="anime-job">
             <header className="job__head">
                 <h3 className="job__title" title={title}>
                     {title}

@@ -124,7 +124,7 @@ function ProgramRow({ program, version, runs, customPath, info, result }: Progra
                 ) : null}
                 {isWorking(state) && !program.custom && (
                     <div className="progress" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(state.percent)}>
-                        <div className="progress__bar progress__bar--smooth" style={{ width: `${String(state.percent)}%` }} />
+                        <div className="progress__bar" style={{ width: `${String(state.percent)}%` }} />
                     </div>
                 )}
                 {!program.custom && state.status === 'error' && state.error && (
@@ -161,7 +161,7 @@ function ProgramRow({ program, version, runs, customPath, info, result }: Progra
                 {download !== undefined && program.id !== 'anicli' && (
                     <>
                         <div className="progress" role="progressbar" aria-label={t('tools.updateDownloading', { percent: Math.round(download.percent) })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(download.percent)}>
-                            <div className="progress__bar progress__bar--smooth" style={{ width: `${String(download.percent)}%` }} />
+                            <div className="progress__bar" style={{ width: `${String(download.percent)}%` }} />
                         </div>
                         {download.status === 'error' && download.error ? (
                             <span className="field__warning" role="alert">

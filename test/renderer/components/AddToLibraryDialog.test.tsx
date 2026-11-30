@@ -5,16 +5,16 @@ import type { SeriesChoice } from '@shared/series';
 import { AddToLibraryDialog } from '@renderer/components/AddToLibraryDialog';
 import { installMockApi } from '../../helpers/mockApi';
 
-const { flyMock } = vi.hoisted(() => {
-    return { flyMock: vi.fn() };
+const { celebrateMock } = vi.hoisted(() => {
+    return { celebrateMock: vi.fn() };
 });
-vi.mock('@renderer/fx/flyCover', () => {
-    return { flyCoverToLibrary: flyMock };
+vi.mock('@renderer/fx/libraryAdd', () => {
+    return { celebrateLibraryAdd: celebrateMock };
 });
 
 beforeEach(() => {
     installMockApi();
-    flyMock.mockClear();
+    celebrateMock.mockClear();
 });
 
 const USED: Record<string, number[]> = { frieren: [1, 3], naruto: [2], bleach: [1, 2, 3] };
@@ -358,27 +358,27 @@ describe('AddToLibraryDialog', () => {
     });
 });
 
-describe('AddToLibraryDialog: the cover that flies to the library', () => {
-    it('sends the cover to the anime of the menu once the anime was added, and then closes', async () => {
+describe('AddToLibraryDialog: the celebration of an anime added to the library', () => {
+    it('celebrates once the anime was added, and then closes', async () => {
         const user = userEvent.setup();
         const { dialog, onClose } = setup({ series: 'Cyberpunk', season: 1 });
         await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
-        expect(flyMock.mock.calls).toEqual([['anime']]);
+        expect(celebrateMock.mock.calls).toEqual([[]]);
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('does not fly when the anime was not added', async () => {
+    it('does not celebrate when the anime was not added', async () => {
         const user = userEvent.setup();
         const { dialog, onClose } = setup({ series: 'Cyberpunk', season: 1 }, { onConfirm: async () => { return false; } });
         await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
-        expect(flyMock).not.toHaveBeenCalled();
+        expect(celebrateMock).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
     });
 
-    it('does not fly when the window is only closed', async () => {
+    it('does not celebrate when the window is only closed', async () => {
         const user = userEvent.setup();
         const { dialog } = setup({ series: 'Cyberpunk', season: 1 });
         await user.click(dialog.getByRole('button', { name: 'CANCEL' }));
-        expect(flyMock).not.toHaveBeenCalled();
+        expect(celebrateMock).not.toHaveBeenCalled();
     });
 });

@@ -43,8 +43,7 @@ describe('the switch of the next episode and its panel', () => {
             padding: '16px 18px',
             background: 'color-mix(in srgb, var(--panel, var(--bg)) 92%, transparent)',
             border: '1px solid var(--cyan)',
-            'box-shadow': 'var(--glow)',
-            'backdrop-filter': 'blur(6px)'
+            'box-shadow': 'var(--glow)'
         });
         expect(styleOf(cyberpunk, '.player__auto-next-title')).toEqual({ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' });
         expect(styleOf(cyberpunk, '.player__auto-next-actions')).toEqual({ display: 'flex', gap: '8px', 'justify-content': 'flex-end' });

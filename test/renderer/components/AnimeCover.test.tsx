@@ -77,13 +77,12 @@ describe('AnimeCover with an address it was given', () => {
         expect(screen.queryByText('COVER NOT FOUND')).not.toBeInTheDocument();
     });
 
-    it('arrives blurred and comes into focus once the picture has loaded', () => {
+    it('shows the picture as it is, with no blur before or after it loads', () => {
         const { container } = render(<AnimeCover title="Naruto" url={COVER} />);
         const picture = image(container) as HTMLImageElement;
-        expect(picture).toHaveClass('cover', 'cover--loading');
+        expect(picture.className).toBe('cover');
         fireEvent.load(picture);
-        expect(picture).toHaveClass('cover');
-        expect(picture).not.toHaveClass('cover--loading');
+        expect(picture.className).toBe('cover');
     });
 
     it('does not look the cover up: it was given', () => {

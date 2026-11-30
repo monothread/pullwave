@@ -26,7 +26,7 @@ function ProgramProgress({ program, retrying, onRetry }: ProgramProgressProps) {
                 ) : (
                     <>
                         <div className="progress" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(state.percent)}>
-                            <div className="progress__bar progress__bar--smooth" style={{ width: `${String(state.status === 'ready' ? 100 : state.percent)}%` }} />
+                            <div className="progress__bar" style={{ width: `${String(state.status === 'ready' ? 100 : state.percent)}%` }} />
                         </div>
                         <span className="history__meta">
                             {state.status === 'ready'

@@ -64,7 +64,6 @@ import { TrayManager } from './services/trayManager';
 import { createMediaHandler, defaultMediaFileSystem } from './services/mediaProtocol';
 import { createQuitRequester, decideCloseAction, describePending } from './services/windowClose';
 import { runYtdlpLiveAware } from './services/liveHlsRunner';
-import { watchMinimized } from './services/windowMinimized';
 
 const APP_ID = 'dev.lucas.pullwave';
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5000;
@@ -214,14 +213,8 @@ function createWindow(options: { hidden: boolean }): BrowserWindow {
         maximizeUnlessTesting(window);
     }
     window.on('close', handleWindowClose);
-    const minimizedWatch = watchMinimized(window, (minimized) => {
-        if (!window.isDestroyed()) {
-            window.webContents.send(IPC.eventWindowMinimized, minimized);
-        }
-    });
     window.webContents.on('did-finish-load', () => {
         logWatchers?.stopAll();
-        minimizedWatch.resend();
     });
     if (diagnosticLog) {
         attachWindowDiagnostics(window.webContents, diagnosticLog, { onBridgeMissing: warnAboutMissingBridge });

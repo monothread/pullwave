@@ -29,13 +29,12 @@ describe('MangaCover', () => {
     });
 });
 
-describe('MangaCover coming into focus', () => {
-    it('arrives blurred and comes into focus once the picture has loaded', () => {
+describe('MangaCover showing its picture', () => {
+    it('shows the picture as it is, with no blur before or after it loads', () => {
         const { container } = render(<MangaCover url="http://127.0.0.1:4321/api/v1/manga/7/thumbnail" />);
         const image = container.querySelector('img.cover') as HTMLImageElement;
-        expect(image).toHaveClass('cover', 'cover--loading');
+        expect(image.className).toBe('cover');
         fireEvent.load(image);
-        expect(image).toHaveClass('cover');
-        expect(image).not.toHaveClass('cover--loading');
+        expect(image.className).toBe('cover');
     });
 });

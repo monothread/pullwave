@@ -17,32 +17,17 @@
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--bp-radius);
-    background: var(--panel);
+    background: radial-gradient(60% 120% at 85% 20%, color-mix(in srgb, var(--magenta) 24%, transparent) 0%, transparent 70%),
+        radial-gradient(50% 100% at 10% 100%, color-mix(in srgb, var(--cyan) 20%, transparent) 0%, transparent 70%),
+        var(--panel);
     box-shadow: var(--bp-shadow), var(--glow-inset);
 }
 
-.hero::before {
-    content: '';
-    position: absolute;
-    inset: -40px;
-    z-index: -2;
-    background: var(--hero-image, none) center / cover no-repeat;
-    filter: blur(26px) saturate(1.3);
-    opacity: 0.55;
-    animation: bp-hero-drift 24s ease-in-out infinite alternate;
-}
-
-.hero::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--panel) 92%, transparent) 0%, color-mix(in srgb, var(--panel) 55%, transparent) 60%, transparent 100%);
-}
-
-@keyframes bp-hero-drift {
-    from { transform: scale(1.05) translate(0, 0); }
-    to { transform: scale(1.15) translate(-2%, -3%); }
+:root[data-theme='high-contrast'] .hero,
+:root[data-theme='high-contrast-light'] .hero,
+:root[data-theme='amoled'] .hero,
+:root[data-theme='amoled-light'] .hero {
+    background: var(--panel);
 }
 
 .hero__art .cover {
@@ -50,7 +35,6 @@
     border: 0;
     border-radius: var(--bp-radius-small);
     box-shadow: 0 24px 48px -18px rgba(0, 0, 0, 0.8), 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
-    animation: bp-rise 0.6s var(--bp-ease-spring) backwards;
 }
 
 .hero__body {
@@ -123,15 +107,6 @@
 
 .hero--welcome {
     grid-template-columns: minmax(0, 1fr);
-    background:
-        radial-gradient(60% 120% at 85% 20%, color-mix(in srgb, var(--magenta) 30%, transparent) 0%, transparent 70%),
-        radial-gradient(50% 100% at 10% 100%, color-mix(in srgb, var(--cyan) 26%, transparent) 0%, transparent 70%),
-        var(--panel);
-}
-
-.hero--welcome::before,
-.hero--welcome::after {
-    content: none;
 }
 
 .spotlight {
@@ -149,35 +124,7 @@
 .spotlight__stage > .spotlight__slide {
     grid-area: 1 / 1;
     align-items: center;
-}
-
-.spotlight__slide--entering {
-    z-index: 1;
-    animation: bp-slide-in 0.7s var(--bp-ease-out) backwards;
-}
-
-.spotlight__slide--leaving {
-    z-index: 0;
-    pointer-events: none;
-    animation: bp-slide-out 0.7s var(--bp-ease-out) forwards;
-}
-
-.spotlight__slide--forward {
-    --slide-from: 48px;
-}
-
-.spotlight__slide--back {
-    --slide-from: -48px;
-}
-
-@keyframes bp-slide-in {
-    from { opacity: 0; transform: translateX(var(--slide-from, 48px)); }
-    to { opacity: 1; transform: none; }
-}
-
-@keyframes bp-slide-out {
-    from { opacity: 1; transform: none; }
-    to { opacity: 0; transform: translateX(calc(var(--slide-from, 48px) * -1)); }
+    animation: bp-fade-in 0.3s ease-out backwards;
 }
 
 .spotlight__controls {
@@ -263,11 +210,7 @@
         color-mix(in srgb, var(--panel) 90%, transparent);
     box-shadow: var(--bp-shadow), var(--glow-inset);
     transition: border-color 0.25s, box-shadow 0.3s var(--bp-ease-out);
-    animation: bp-rise 0.45s var(--bp-ease-out) backwards;
 }
-
-.section-card:nth-child(2) { animation-delay: 0.06s; }
-.section-card:nth-child(3) { animation-delay: 0.12s; }
 
 .section-card:hover,
 .section-card:focus-within {
@@ -300,7 +243,6 @@
     width: 30px;
     height: 30px;
     color: var(--cyan);
-    filter: drop-shadow(var(--text-glow));
 }
 
 .section-card__lines {

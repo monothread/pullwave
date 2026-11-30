@@ -1,22 +1,14 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react';
-import { WindowedList, windowBack } from '@renderer/components/WindowedList';
+import { WindowedList } from '@renderer/components/WindowedList';
 import * as blockWindow from '@renderer/hooks/useBlockWindow';
 
 afterEach(() => {
     vi.restoreAllMocks();
 });
 
-function renderItem(item: number, back: boolean) {
-    return (
-        <li key={item} {...windowBack(back)}>
-            {`item ${String(item)}`}
-        </li>
-    );
-}
-
-function notBack(): boolean {
-    return false;
+function renderItem(item: number) {
+    return <li key={item}>{`item ${String(item)}`}</li>;
 }
 
 describe('WindowedList', () => {
@@ -32,14 +24,14 @@ describe('WindowedList', () => {
 
     it('asks the hook for the items, the key and 4 rows a block by default, and puts its ref on the container', () => {
         const containerRef = vi.fn();
-        const hook = vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef, slots: [], isBack: notBack });
+        const hook = vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef, slots: [] });
         render(<WindowedList as="div" className="results" items={[1, 2]} listKey="search" renderItem={renderItem} />);
         expect(hook).toHaveBeenCalledWith([1, 2], 'search', 4);
         expect(containerRef).toHaveBeenCalledWith(document.querySelector('.results'));
     });
 
     it('passes the rows a block asked for', () => {
-        const hook = vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [], isBack: notBack });
+        const hook = vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [] });
         render(<WindowedList as="ul" items={[1]} listKey="search" rowsPerBlock={2} renderItem={renderItem} />);
         expect(hook).toHaveBeenCalledWith([1], 'search', 2);
     });
@@ -51,8 +43,7 @@ describe('WindowedList', () => {
                 { kind: 'spacer', block: 0, height: 320 },
                 { kind: 'items', block: 1, items: [5, 6] },
                 { kind: 'spacer', block: 2, height: 180.5 }
-            ],
-            isBack: notBack
+            ]
         });
         render(<WindowedList as="ul" items={[1, 2, 3, 4, 5, 6, 7]} listKey="list" renderItem={renderItem} />);
         const spacers = screen.getAllByTestId('list-window-spacer');
@@ -73,12 +64,11 @@ describe('WindowedList', () => {
             slots: [
                 { kind: 'items', block: 0, items: [1, 2] },
                 { kind: 'items', block: 1, items: [3, 4] }
-            ],
-            isBack: notBack
+            ]
         });
         const { rerender } = render(<WindowedList as="ul" items={[1, 2, 3, 4]} listKey="list" renderItem={renderItem} />);
         const third = screen.getByText('item 3');
-        hook.mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'items', block: 0, items: [1, 2, 3, 4] }], isBack: notBack });
+        hook.mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'items', block: 0, items: [1, 2, 3, 4] }] });
         rerender(<WindowedList as="ul" items={[1, 2, 3, 4]} listKey="list" renderItem={renderItem} />);
         expect(screen.getByText('item 3')).toBe(third);
         expect(screen.getAllByRole('listitem').map((item) => {
@@ -87,29 +77,16 @@ describe('WindowedList', () => {
     });
 
     it('makes the spacers boxes in a container that is a box', () => {
-        vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'spacer', block: 0, height: 90 }], isBack: notBack });
+        vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'spacer', block: 0, height: 90 }] });
         render(<WindowedList as="div" items={[1]} listKey="list" renderItem={renderItem} />);
         expect(screen.getByTestId('list-window-spacer').tagName).toBe('DIV');
     });
 
-    it('tells the items drawn again after their block left the screen, which get the attribute that skips their entrance', () => {
-        const isBack = vi.fn((item: unknown) => {
-            return item === 2;
-        });
-        vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'items', block: 0, items: [1, 2, 3] }], isBack });
+    it('draws each item with only the item, with no mark of whether it was drawn before', () => {
+        vi.spyOn(blockWindow, 'useBlockWindow').mockReturnValue({ containerRef: vi.fn(), slots: [{ kind: 'items', block: 0, items: [1, 2, 3] }] });
         render(<WindowedList as="ul" items={[1, 2, 3]} listKey="list" renderItem={renderItem} />);
-        expect(isBack.mock.calls.map((call) => {
-            return call[0];
-        })).toEqual([1, 2, 3]);
         expect(screen.getAllByRole('listitem').map((item) => {
-            return item.getAttribute('data-window-back');
-        })).toEqual([null, 'true', null]);
-    });
-});
-
-describe('windowBack', () => {
-    it('gives the attribute to an item drawn again, and nothing to the others', () => {
-        expect(windowBack(true)).toEqual({ 'data-window-back': true });
-        expect(windowBack(false)).toEqual({});
+            return [item.textContent, item.getAttribute('data-window-back')];
+        })).toEqual([['item 1', null], ['item 2', null], ['item 3', null]]);
     });
 });

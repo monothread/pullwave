@@ -50,6 +50,7 @@ Pullwave brings three workspaces together in a single desktop app:
 - **Full manga workflow:** install Mihon/Tachiyomi extension repositories, search across all installed sources at once, organize with custom groups, download as CBZ with `ComicInfo.xml`, and read in single-page, double-page, vertical scroll, or webtoon modes with auto-scroll.
 - **Responsive on every screen:** scales from a half-screen window up to **3440×1440 ultrawide** monitors and **1080×1920 vertical** displays, with keyboard and gamepad navigation.
 - **19 theme families & 5 languages:** 11 neon themes and 8 flat themes (each with Light and Dark variants plus System auto-switching), localized in **English, Português, Español, 中文, and 日本語**.
+- **Light on hardware:** one interface built to use as little CPU and GPU as possible — no blur, filter or endless animation, only short and cheap CSS effects.
 - **Self-contained:** downloads and updates its own bundled tools inside the app directory and checks for Pullwave updates automatically.
 
 ---
@@ -95,7 +96,7 @@ On ultrawide monitors (shown at **3440×1440**), the layout expands, scales clea
 - **Home:** opens with a 5-second spotlight carousel featuring items you are currently watching or reading, followed by anime and manga with new releases in the last 7 days (finished chapters automatically advance to the next unread chapter; up-to-date manga leave the carousel). Below it are live status cards and quick actions for **Video Downloader**, **Anime**, and **Manga**.
 - **Navigation rail:** switches between **Home**, **Video Downloader**, **Anime**, **Manga**, and global **⚙ Settings**. Toggle **☰** to expand labels; on narrow windows it collapses into a bottom dock.
 - **Top bar:** unified search across your libraries (or directly in Anime/Manga search), a global downloads indicator (**⬇**) tracking active downloads and subtitle jobs (clicking **TRANSLATING** opens the subtitle progress view), a UI sound toggle, and a clock.
-- **Libraries:** share the same spotlight carousel, quick filter chips (**ALL**, **NEW** for the last 7 days, plus **ONGOING** and **COMPLETE** in Anime), persistent sort orders (recently added, last watched/read, last episode/chapter added, A–Z, Z–A), and episode/chapter sort toggles. Detail views display full-bleed blurred cover backdrops.
+- **Libraries:** share the same spotlight carousel, quick filter chips (**ALL**, **NEW** for the last 7 days, plus **ONGOING** and **COMPLETE** in Anime), persistent sort orders (recently added, last watched/read, last episode/chapter added, A–Z, Z–A), and episode/chapter sort toggles. Detail views show the cover big in their hero.
 - **Keyboard, mouse & gamepad:** navigate controls with arrow keys (outside text inputs, the player, and the reader), use mouse back/forward buttons for screen history, or use a gamepad (D-pad / left stick to move, **A** to confirm, **B** to go back, **LB** / **RB** to switch sections).
 
 | Section | Tabs |
@@ -282,6 +283,8 @@ All settings save automatically. Open global **⚙ Settings** from the navigatio
 ## Development
 
 Further technical documentation lives in [`docs/`](docs/README.md), and release instructions are in [`docs/RELEASING.md`](docs/RELEASING.md).
+
+Every change, of any kind, must put performance and low use of hardware (CPU, GPU, memory, disk, network) first — see **Performance first** in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md).
 
 Requires **Node.js 26+**. Companion binaries are downloaded by the app at runtime rather than bundled in the repository; run `npm run fetch-binaries` to fetch real copies for local end-to-end tests.
 

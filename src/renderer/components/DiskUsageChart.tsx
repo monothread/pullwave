@@ -2,7 +2,6 @@ import { useEffect, useId, useState } from 'react';
 import type { MessageKey } from '@shared/i18n';
 import type { DiskSection, DiskSiblingPlacement, DiskUsage } from '@shared/types';
 import { useTranslator } from '../i18n/useTranslator';
-import { useRevealProgress } from '../hooks/useRevealProgress';
 import { diskShares } from './diskUsageShares';
 import { formatBytes } from './jobStatus';
 
@@ -87,7 +86,6 @@ export function DiskUsageChart({ section, refreshKey, busy = false }: DiskUsageC
     const current = reading?.key === readingKey ? reading : null;
     const status: LoadStatus = current === null ? 'loading' : current.usage === null ? 'error' : 'ready';
     const usage = current?.usage ?? null;
-    const progress = useRevealProgress(status === 'ready');
 
     useEffect(() => {
         if (busy) {
@@ -112,9 +110,6 @@ export function DiskUsageChart({ section, refreshKey, busy = false }: DiskUsageC
     }, [section, readingKey, busy]);
 
     const shares = usage ? diskShares(usage) : null;
-    const grown = (percent: number): number => {
-        return percent * progress;
-    };
     const summary =
         usage && shares
             ? t('settings.disk.summary', {
@@ -148,28 +143,28 @@ export function DiskUsageChart({ section, refreshKey, busy = false }: DiskUsageC
                                 </linearGradient>
                             </defs>
                             <circle className="disk__track" cx="60" cy="60" r={RING_RADIUS} />
-                            <RingSegment className="disk__segment--others" start={grown(shares.folderPercent + shares.siblingPercent)} length={grown(shares.othersPercent)} />
-                            <RingSegment className="disk__segment--sibling" start={grown(shares.folderPercent)} length={grown(shares.siblingPercent)} />
-                            <RingSegment className="disk__segment--folder" start={0} length={grown(shares.folderPercent)} stroke={`url(#${gradientId})`} />
+                            <RingSegment className="disk__segment--others" start={shares.folderPercent + shares.siblingPercent} length={shares.othersPercent} />
+                            <RingSegment className="disk__segment--sibling" start={shares.folderPercent} length={shares.siblingPercent} />
+                            <RingSegment className="disk__segment--folder" start={0} length={shares.folderPercent} stroke={`url(#${gradientId})`} />
                         </svg>
                         <div className="disk__center" aria-hidden="true">
                             <span className="disk__percent" data-testid="disk-percent">
-                                {Math.round(grown(shares.usedPercent))}%
+                                {Math.round(shares.usedPercent)}%
                             </span>
                             <span className="disk__percent-label">{t('settings.disk.used')}</span>
                         </div>
                     </div>
                     <ul className="disk__legend">
-                        <LegendItem kind="folder" label={t('settings.disk.folder')} value={formatBytes(usage.folderBytes * progress)} valueTestId="disk-folder" />
+                        <LegendItem kind="folder" label={t('settings.disk.folder')} value={formatBytes(usage.folderBytes)} valueTestId="disk-folder" />
                         <LegendItem
                             kind="sibling"
                             label={t(SIBLING_LABELS[usage.sibling.section])}
-                            value={formatBytes(usage.sibling.bytes * progress)}
+                            value={formatBytes(usage.sibling.bytes)}
                             valueTestId="disk-sibling"
                             note={usage.sibling.placement === 'same-disk' ? undefined : t(SIBLING_NOTES[usage.sibling.placement])}
                         />
-                        <LegendItem kind="others" label={t('settings.disk.others')} value={formatBytes(shares.othersBytes * progress)} valueTestId="disk-others" />
-                        <LegendItem kind="free" label={t('settings.disk.free')} value={formatBytes(usage.freeBytes * progress)} valueTestId="disk-free" />
+                        <LegendItem kind="others" label={t('settings.disk.others')} value={formatBytes(shares.othersBytes)} valueTestId="disk-others" />
+                        <LegendItem kind="free" label={t('settings.disk.free')} value={formatBytes(usage.freeBytes)} valueTestId="disk-free" />
                         <li className="disk__total">{formatBytes(usage.totalBytes)}</li>
                     </ul>
                 </div>

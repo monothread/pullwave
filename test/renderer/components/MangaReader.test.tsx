@@ -2117,13 +2117,15 @@ describe('MangaReader the zones between chapters', () => {
             expect(useFxStore.getState().celebrations).toBe(1);
         });
 
-        it('makes the bar of the zone shine once it is nearly full', () => {
+        it('fills the bar of the zone as the user goes through it, with no mark of a shine', () => {
             show();
             runFrames(5);
             bringEndIntoView(764 - 200);
-            expect(within(screen.getByTestId('reader-zone-end')).getByRole('progressbar')).toHaveAttribute('data-full', 'false');
+            const bar = within(screen.getByTestId('reader-zone-end')).getByRole('progressbar');
+            const before = Number(bar.getAttribute('aria-valuenow'));
             bringEndIntoView(764 - 450);
-            expect(within(screen.getByTestId('reader-zone-end')).getByRole('progressbar')).toHaveAttribute('data-full', 'true');
+            expect(Number(bar.getAttribute('aria-valuenow'))).toBeGreaterThan(before);
+            expect(bar).not.toHaveAttribute('data-full');
         });
 
         it.each(['vertical', 'webtoon'] as const)('is not stamped again at the start of the next chapter, in the %s mode, when the user goes on to it', async (mode) => {
@@ -2758,7 +2760,7 @@ describe('MangaReader: the pages turn', () => {
         expect(screen.getByTestId('reader-stage')).toHaveAttribute('data-turn', 'forward');
     });
 
-    it('makes a new element of the number of the page for each page, so its flip starts again', () => {
+    it('keeps the same element for the number of the page and only changes its text, since it has no flip to start again', () => {
         open();
         render(<MangaReader />);
         const before = document.querySelector('.reader__page-text') as HTMLElement;
@@ -2766,7 +2768,7 @@ describe('MangaReader: the pages turn', () => {
         fireEvent.keyDown(window, { key: 'ArrowRight' });
         const after = document.querySelector('.reader__page-text') as HTMLElement;
         expect(after).toHaveTextContent('2 / 3');
-        expect(after).not.toBe(before);
+        expect(after).toBe(before);
     });
 });
 

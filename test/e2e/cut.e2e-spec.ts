@@ -258,7 +258,7 @@ test('keeps the window alive while it cuts: the interface answers and the ring a
     const animation = await bar.evaluate((element) => {
         return getComputedStyle(element).animationName;
     });
-    expect(animation).toBe('bar-wave-flow');
+    expect(animation).toBe('none');
     await expect(page.getByText(/^Done: 1 file\(s\) saved\.$/)).toBeVisible({ timeout: 120000 });
 });
 

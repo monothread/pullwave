@@ -6,9 +6,8 @@ import { Drawn } from '../components/Drawn';
 import { hasParts } from '../components/PartBars';
 import { PartsZipper } from '../components/PartsZipper';
 import { StepTrail } from '../components/StepTrail';
-import { useZipPhase } from '../hooks/useZipPhase';
 import { SectionIcon, type SectionIconName } from '../components/SectionIcon';
-import { flowSeconds, formatSpeed, parseSpeed } from './speed';
+import { formatSpeed, parseSpeed } from './speed';
 import { SpeedGraph } from './SpeedGraph';
 
 export interface DownloadHeroProps {
@@ -51,11 +50,9 @@ function barClass(processing: boolean): string {
 
 export function DownloadHero({ id, title, detail, percent, parts = null, postProcess = null, steps = NO_STEPS, done = false, speed, eta, kind, cover, coverShape = 'poster', waiting }: DownloadHeroProps) {
     const t = useTranslator();
-    const zip = useZipPhase(postProcess !== null || done);
     const samples = useSpeedHistory(id, parseSpeed(speed), !done && speed !== '');
     const peak = samples.length > 0 ? Math.max(...samples) : 0;
     const shown = clampPercent(percent);
-    const flowDuration = `${String(flowSeconds(parseSpeed(speed)))}s`;
     return (
         <section className={heroClass(coverShape, done)} aria-hidden="true" data-testid="download-hero">
             <div className="download-hero__art">
@@ -69,11 +66,11 @@ export function DownloadHero({ id, title, detail, percent, parts = null, postPro
                 <span className="hero__eyebrow">{t(done ? 'downloads.hero.done' : 'downloads.hero.current')}</span>
                 <Drawn className="download-hero__title" text={title} />
                 {detail !== null && <Drawn className="download-hero__detail" text={detail} />}
-                {hasParts(parts) && zip !== 'joined' ? (
-                    <PartsZipper parts={parts} phase={zip} t={t} barClassName="download-hero__bar" flowDuration={flowDuration} drawn />
+                {hasParts(parts) && postProcess === null && !done ? (
+                    <PartsZipper parts={parts} t={t} barClassName="download-hero__bar" drawn />
                 ) : (
                     <div className={barClass(postProcess !== null && !done)} aria-hidden="true">
-                        <div className="progress__bar" style={{ width: `${String(shown)}%`, animationDuration: flowDuration }} />
+                        <div className="progress__bar" style={{ width: `${String(shown)}%` }} />
                     </div>
                 )}
                 <StepTrail steps={steps} status={done ? 'done' : 'running'} t={t} drawn />

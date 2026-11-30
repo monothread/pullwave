@@ -19,11 +19,6 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
     };
 }
 
-let windowMinimized = false;
-ipcRenderer.on(IPC.eventWindowMinimized, (_event: IpcRendererEvent, minimized: boolean) => {
-    windowMinimized = minimized;
-});
-
 const manga: CyberApi['manga'] = {
     status: () => {
         return ipcRenderer.invoke(IPC.mangaStatus);
@@ -727,12 +722,6 @@ const api: CyberApi = {
         return subscribe<undefined>(IPC.eventHistoryChanged, () => {
             listener();
         });
-    },
-    onWindowMinimized: (listener) => {
-        if (windowMinimized) {
-            listener(true);
-        }
-        return subscribe<boolean>(IPC.eventWindowMinimized, listener);
     }
 };
 

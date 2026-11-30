@@ -20,7 +20,7 @@
     border: 0;
     border-radius: var(--bp-radius-small);
     box-shadow: var(--bp-shadow);
-    transition: transform 0.35s var(--bp-ease-spring), box-shadow 0.3s, filter 0.3s;
+    transition: transform 0.35s var(--bp-ease-spring), box-shadow 0.3s;
 }
 
 .cover-grid > .cover-card:hover > .cover,
@@ -48,8 +48,7 @@
     align-items: start;
     padding: 26px 28px;
     border-left-width: 1px;
-    background: color-mix(in srgb, var(--panel) 82%, transparent);
-    backdrop-filter: blur(6px);
+    background: color-mix(in srgb, var(--panel) 96%, transparent);
 }
 
 .series.detail > .detail__art {
@@ -81,7 +80,6 @@
     border: 0;
     border-radius: var(--bp-radius-small);
     box-shadow: 0 24px 48px -18px rgba(0, 0, 0, 0.8), 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
-    animation: bp-rise 0.5s var(--bp-ease-spring) backwards;
 }
 
 .series.detail .series__title {
@@ -102,8 +100,7 @@
 .manga__head.detail-hero {
     gap: 26px;
     padding: 24px 26px;
-    background: color-mix(in srgb, var(--panel) 82%, transparent);
-    backdrop-filter: blur(6px);
+    background: color-mix(in srgb, var(--panel) 96%, transparent);
 }
 
 .manga__head.detail-hero .cover {
@@ -111,7 +108,6 @@
     border: 0;
     border-radius: var(--bp-radius-small);
     box-shadow: 0 24px 48px -18px rgba(0, 0, 0, 0.8);
-    animation: bp-rise 0.5s var(--bp-ease-spring) backwards;
 }
 
 .manga__head.detail-hero .history__title {

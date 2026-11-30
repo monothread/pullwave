@@ -29,15 +29,14 @@ describe('BrandWave', () => {
         expect(BRAND_WAVE_BARS).toBe(5);
         expect(container.querySelectorAll('.brand__bar')).toHaveLength(5);
         expect(wave(container).getAttribute('aria-hidden')).toBe('true');
-        expect(wave(container).className).toBe('brand__wave brand__wave--idle');
-        expect(wave(container).dataset.activity).toBe('idle');
+        expect(wave(container).className).toBe('brand__wave');
+        expect(wave(container).dataset.activity).toBeUndefined();
     });
 
-    it('rises with the downloads going on', () => {
+    it('stays the same with downloads going on: it reads nothing of them', () => {
         useAppStore.setState({ jobs: [makeJob({ id: 'a', status: 'running' })] });
         const { container } = render(<BrandWave />);
-        expect(wave(container).className).toBe('brand__wave brand__wave--busy');
-        expect(wave(container).dataset.activity).toBe('busy');
+        expect(wave(container).className).toBe('brand__wave');
     });
 
     it('dances for a moment when something finishes and then settles', () => {
@@ -45,11 +44,11 @@ describe('BrandWave', () => {
         act(() => {
             useFxStore.getState().celebrate();
         });
-        expect(wave(container).className).toBe('brand__wave brand__wave--idle brand__wave--dance');
+        expect(wave(container).className).toBe('brand__wave brand__wave--dance');
         act(() => {
             vi.advanceTimersByTime(DANCE_MS);
         });
-        expect(wave(container).className).toBe('brand__wave brand__wave--idle');
+        expect(wave(container).className).toBe('brand__wave');
     });
 
     it('runs through every colour in the secret mode', () => {
@@ -57,7 +56,7 @@ describe('BrandWave', () => {
         act(() => {
             useFxStore.getState().toggleRainbow();
         });
-        expect(wave(container).className).toBe('brand__wave brand__wave--idle brand__wave--rainbow');
+        expect(wave(container).className).toBe('brand__wave brand__wave--rainbow');
     });
 
     it('does not dance when it is drawn before anything happened', () => {

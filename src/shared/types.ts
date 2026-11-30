@@ -199,7 +199,6 @@ export interface Settings {
     verifyLiveEndSeconds: number;
     themeMode: ThemeMode;
     themeFamily: ThemeFamilyId;
-    performanceMode: boolean;
     language: LanguageSetting;
     timeZone: string;
     extraArgs: string;
@@ -522,5 +521,4 @@ export interface CyberApi {
     onJobRemoved: (listener: (id: string) => void) => () => void;
     onHistoryChanged: (listener: () => void) => () => void;
     onAppUpdateState: (listener: (state: AppUpdateState) => void) => () => void;
-    onWindowMinimized: (listener: (minimized: boolean) => void) => () => void;
 }

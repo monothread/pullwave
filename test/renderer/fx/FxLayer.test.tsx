@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from '@testing-library/react';
 
-const { burstConfettiMock, rumbleMock, playUiSoundMock } = vi.hoisted(() => {
-    return { burstConfettiMock: vi.fn(), rumbleMock: vi.fn(), playUiSoundMock: vi.fn() };
-});
-vi.mock('@renderer/fx/confetti', () => {
-    return { burstConfetti: burstConfettiMock };
+const { rumbleMock, playUiSoundMock } = vi.hoisted(() => {
+    return { rumbleMock: vi.fn(), playUiSoundMock: vi.fn() };
 });
 vi.mock('@renderer/fx/gamepadRumble', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@renderer/fx/gamepadRumble')>();
@@ -24,7 +21,6 @@ import { useAppStore } from '@renderer/store/appStore';
 import { useUiPrefsStore } from '@renderer/store/uiPrefsStore';
 
 beforeEach(() => {
-    burstConfettiMock.mockReset();
     rumbleMock.mockReset();
     playUiSoundMock.mockReset();
     useFxStore.setState({ celebrations: 0, failures: 0, dances: 0, rainbow: false });
@@ -39,39 +35,39 @@ function typeKonami(target: Window | Element = window): void {
 }
 
 describe('FxLayer', () => {
-    it('draws nothing of its own, neither at rest nor when something finishes: its effects are sounds, confetti and the rumble', () => {
+    it('draws nothing of its own, neither at rest nor when something finishes: its effects are sounds and the rumble', () => {
         const { container } = render(<FxLayer />);
         expect(container.innerHTML).toBe('');
         act(() => {
             useFxStore.getState().celebrate();
         });
         expect(container.innerHTML).toBe('');
+        expect(document.querySelector('canvas')).toBeNull();
     });
 
     it('does nothing at the start', () => {
         render(<FxLayer />);
-        expect(burstConfettiMock).not.toHaveBeenCalled();
         expect(rumbleMock).not.toHaveBeenCalled();
         expect(playUiSoundMock).not.toHaveBeenCalled();
     });
 
-    it('throws confetti, buzzes the gamepad and plays the chord when something finishes', () => {
+    it('buzzes the gamepad, plays the chord and makes the wave of the name dance when something finishes', () => {
         render(<FxLayer />);
         act(() => {
             useFxStore.getState().celebrate();
         });
-        expect(burstConfettiMock).toHaveBeenCalledTimes(1);
         expect(rumbleMock.mock.calls).toEqual([[RUMBLE_DONE]]);
         expect(playUiSoundMock.mock.calls).toEqual([['done']]);
+        expect(useFxStore.getState().dances).toBe(1);
     });
 
-    it('is quiet but still throws confetti while the sounds are off', () => {
+    it('is quiet but still buzzes the gamepad while the sounds are off', () => {
         useUiPrefsStore.setState({ sounds: false });
         render(<FxLayer />);
         act(() => {
             useFxStore.getState().celebrate();
         });
-        expect(burstConfettiMock).toHaveBeenCalledTimes(1);
+        expect(rumbleMock.mock.calls).toEqual([[RUMBLE_DONE]]);
         expect(playUiSoundMock).not.toHaveBeenCalled();
     });
 
@@ -88,23 +84,21 @@ describe('FxLayer', () => {
         expect(playUiSoundMock).toHaveBeenCalledTimes(1);
     });
 
-    it('turns the secret mode on with the Konami code, with a notice, a dance and a burst from the middle', () => {
+    it('turns the secret mode on with the Konami code, with a notice and a dance', () => {
         render(<FxLayer />);
         typeKonami();
         expect(useFxStore.getState().rainbow).toBe(true);
         expect(useFxStore.getState().dances).toBe(1);
         expect(useAppStore.getState().toasts.map((toast) => { return toast.message; })).toEqual(['Rainbow wave unlocked!']);
-        expect(burstConfettiMock.mock.calls).toEqual([[{ x: 0.5, y: 0.4 }]]);
     });
 
-    it('turns it off with a second code, without a notice or confetti', () => {
+    it('turns it off with a second code, with a dance and without a notice', () => {
         render(<FxLayer />);
         typeKonami();
-        burstConfettiMock.mockClear();
         typeKonami();
         expect(useFxStore.getState().rainbow).toBe(false);
+        expect(useFxStore.getState().dances).toBe(2);
         expect(useAppStore.getState().toasts).toHaveLength(1);
-        expect(burstConfettiMock).not.toHaveBeenCalled();
     });
 
     it('does not take the keys typed in a field for the code', () => {
@@ -135,19 +129,5 @@ describe('FxLayer', () => {
         unmount();
         typeKonami();
         expect(useFxStore.getState().rainbow).toBe(false);
-    });
-
-    it('skips confetti in performance mode on celebration and Konami while keeping sounds and rumble', () => {
-        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, performanceMode: true } });
-        render(<FxLayer />);
-        act(() => {
-            useFxStore.getState().celebrate();
-        });
-        expect(burstConfettiMock).not.toHaveBeenCalled();
-        expect(rumbleMock.mock.calls).toEqual([[RUMBLE_DONE]]);
-        expect(playUiSoundMock.mock.calls).toEqual([['done']]);
-        typeKonami();
-        expect(burstConfettiMock).not.toHaveBeenCalled();
-        expect(useFxStore.getState().rainbow).toBe(true);
     });
 });

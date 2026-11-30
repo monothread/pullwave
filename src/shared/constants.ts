@@ -235,8 +235,7 @@ export const IPC = {
     eventProgramUpdate: 'event:program-update',
     eventJobRemoved: 'event:job-removed',
     eventHistoryChanged: 'event:history-changed',
-    eventAppUpdateState: 'event:app-update-state',
-    eventWindowMinimized: 'event:window-minimized'
+    eventAppUpdateState: 'event:app-update-state'
 } as const;
 
 export const VIDEO_THUMBNAIL_SCHEME = 'pullwave-thumb';
@@ -389,7 +388,6 @@ export const DEFAULT_SETTINGS: Settings = {
     verifyLiveEndSeconds: 10,
     themeMode: 'device',
     themeFamily: 'default',
-    performanceMode: false,
     language: 'device',
     timeZone: 'device',
     extraArgs: '',

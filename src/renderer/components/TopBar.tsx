@@ -22,7 +22,7 @@ export function TopBar({ menuOpen, onToggleMenu }: TopBarProps) {
                 </button>
                 <div className="brand" onClick={onBrandClick}>
                     <BrandWave />
-                    <h1 className="logo" data-text="PULLWAVE">
+                    <h1 className="logo">
                         PULLWAVE
                     </h1>
                 </div>

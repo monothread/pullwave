@@ -684,7 +684,7 @@ export function MangaReader() {
                 <span className="reader__title history__title">{`${reader.mangaTitle} · ${chapterTitle(chapter.name, chapter.number)}`}</span>
                 {reader.status === 'ready' && total > 0 && (
                     <span className="reader__page" aria-live="polite">
-                        <span key={firstShown} className="reader__page-text">
+                        <span className="reader__page-text">
                             {`${view.length === 2 ? `${String(firstShown + 1)}–${String(lastShown + 1)}` : String(firstShown + 1)} / ${String(total)}`}
                         </span>
                     </span>

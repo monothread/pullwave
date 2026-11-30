@@ -1,5 +1,4 @@
-import { findCover, flyCoverToLibrary } from '../fx/flyCover';
-import { useDetailBackdrop } from '../hooks/useDetailBackdrop';
+import { celebrateLibraryAdd } from '../fx/libraryAdd';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { inListOrder, mangaListKey, useListOrder } from '../store/sortPrefsStore';
 import { ListOrderSelect } from './ListOrderSelect';
@@ -84,10 +83,9 @@ export function MangaDetail() {
     const addToLibrary = useMangaStore((state) => {
         return state.addToLibrary;
     });
-    const addAndFly = async (): Promise<void> => {
-        const cover = findCover();
+    const addAndCelebrate = async (): Promise<void> => {
         if (await addToLibrary()) {
-            flyCoverToLibrary('manga', cover);
+            celebrateLibraryAdd();
         }
     };
     const openReader = useMangaStore((state) => {
@@ -200,7 +198,6 @@ export function MangaDetail() {
     const orderKey = selection === null ? null : mangaListKey(selection.manga.sourceId, selection.manga.remoteId);
     const [chapterOrder] = useListOrder('chapters', orderKey);
 
-    useDetailBackdrop(selection?.manga.thumbnailUrl ?? null);
     if (selection === null) {
         return null;
     }
@@ -496,7 +493,7 @@ export function MangaDetail() {
                                                 setConfirmingDuplicate(true);
                                                 return;
                                             }
-                                            void addAndFly();
+                                            void addAndCelebrate();
                                         }}
                                     >
                                         {t('manga.detail.add')}
@@ -526,7 +523,7 @@ export function MangaDetail() {
                             cancelLabel={t('manga.detail.addDuplicate.cancel')}
                             onConfirm={() => {
                                 setConfirmingDuplicate(false);
-                                void addAndFly();
+                                void addAndCelebrate();
                             }}
                             onCancel={() => {
                                 setConfirmingDuplicate(false);

@@ -209,8 +209,8 @@ export function MangaBrowse() {
                         className="cover-grid"
                         items={items}
                         listKey={`manga-browse:${String(sourceId)}:${mode}`}
-                        renderItem={(item, back) => {
-                            return <MangaResultCard key={item.remoteId} item={item} library={library} onOpen={openFound} back={back} />;
+                        renderItem={(item) => {
+                            return <MangaResultCard key={item.remoteId} item={item} library={library} onOpen={openFound} />;
                         }}
                     />
                     {hasNextPage && (

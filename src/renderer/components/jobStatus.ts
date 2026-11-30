@@ -1,4 +1,5 @@
 import type { MessageKey, Translator } from '@shared/i18n';
+import type { AnimeJob } from '@shared/anime';
 import type { DownloadJob, JobStatus } from '@shared/types';
 
 export type LivePhase = 'verifying' | 'waiting' | 'merging' | 'saving' | 'processing';
@@ -110,4 +111,8 @@ export function formatBytes(bytes: number): string {
         unit += 1;
     }
     return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(1)} ${SIZE_UNITS[unit]}`;
+}
+
+export function isJoined(job: Pick<DownloadJob | AnimeJob, 'postProcess' | 'status'>): boolean {
+    return job.postProcess !== null || job.status === 'done';
 }

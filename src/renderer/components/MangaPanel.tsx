@@ -140,7 +140,7 @@ export function MangaPanel() {
                                     label={t(item.label)}
                                     icon={item.icon}
                                     active={view === item.id}
-                                    pillId="manga-tab-pill"
+                                    pill
                                     onClick={() => {
                                         setView(item.id);
                                     }}

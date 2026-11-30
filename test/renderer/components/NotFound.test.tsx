@@ -12,7 +12,7 @@ describe('NotFound', () => {
         expect(lens.querySelector('circle.not-found__glass')?.getAttribute('r')).toBe('20');
         expect(lens.querySelector('.not-found__cross')?.getAttribute('d')).toBe('M20 20 L34 34 M34 20 L20 34');
         expect(lens.querySelector('line.not-found__handle')?.getAttribute('x2')).toBe('58');
-        expect(container.querySelector('.not-found__burst')).not.toBeNull();
+        expect(container.querySelector('.not-found__stage')?.children).toHaveLength(2);
     });
 
     it.each(['screen', 'small', 'tiny'] as const)('is drawn at the size asked for (%s)', (size) => {

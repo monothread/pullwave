@@ -4,7 +4,7 @@ export function BridgeMissing() {
     const t = useTranslator();
     return (
         <div className="app">
-            <h1 className="logo" data-text="PULLWAVE">
+            <h1 className="logo">
                 PULLWAVE
             </h1>
             <div className="error-banner" role="alert">

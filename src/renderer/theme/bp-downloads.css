@@ -17,7 +17,6 @@
         radial-gradient(70% 140% at 100% 0%, color-mix(in srgb, var(--cyan) 14%, transparent) 0%, transparent 70%),
         color-mix(in srgb, var(--panel) 88%, transparent);
     box-shadow: var(--bp-shadow), var(--glow-inset);
-    animation: bp-fade-in 0.35s var(--bp-ease-out) backwards;
 }
 
 .download-hero__art {
@@ -88,11 +87,6 @@
 .download-hero--done .progress .progress__bar {
     --bar-glow: var(--green);
     background: var(--green);
-    animation: none;
-}
-
-.download-hero--done .progress__bar::after {
-    display: none;
 }
 
 .download-hero__stats {
@@ -162,7 +156,6 @@
     stroke: var(--cyan);
     stroke-width: 2;
     vector-effect: non-scaling-stroke;
-    filter: drop-shadow(0 0 4px var(--cyan));
 }
 
 .download-hero__peak,
@@ -231,7 +224,6 @@
     border-radius: var(--bp-radius-small);
     background: color-mix(in srgb, var(--panel) 80%, black);
     box-shadow: var(--bp-shadow);
-    animation: bp-rise 0.4s var(--bp-ease-spring) backwards;
 }
 
 .cut__thumb--empty {
@@ -246,12 +238,6 @@
     background:
         linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--cyan) 22%, transparent) 50%, transparent 70%) 0 0 / 200% 100%,
         color-mix(in srgb, var(--panel) 80%, black);
-    animation: bp-thumb-shine 1.2s linear infinite;
-}
-
-@keyframes bp-thumb-shine {
-    from { background-position: 100% 0, 0 0; }
-    to { background-position: -100% 0, 0 0; }
 }
 
 .cut__play {
@@ -597,7 +583,6 @@
     background:
         linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--cyan) 22%, transparent) 50%, transparent 70%) 0 0 / 200% 100%,
         color-mix(in srgb, var(--panel) 80%, black);
-    animation: bp-thumb-shine 1.2s linear infinite;
 }
 
 .explorer__kind-badge {

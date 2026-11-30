@@ -6,7 +6,6 @@ import { DEFAULT_SETTINGS } from '@shared/constants';
 import { AnimeLibrary } from '@renderer/components/AnimeLibrary';
 import { INITIAL_SEARCH, UNSUPPORTED_STATUS, useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
-import { useBackdropStore } from '@renderer/store/backdropStore';
 import { DEFAULT_SORT_PREFS, SORT_PREFS_STORAGE_KEY, useSortPrefsStore } from '@renderer/store/sortPrefsStore';
 import { makeAnime, makeEpisode } from '../../helpers/animeFixtures';
 import { makeAnimeHistory } from '../../helpers/homeFixtures';
@@ -220,7 +219,7 @@ describe('AnimeLibrary', () => {
                 expect((series as HTMLElement).querySelector('img')).toBeNull();
             });
 
-            it('puts the cover of the next season behind the screen of the series, with no cover in its hero', async () => {
+            it('shows the cover of the next season on its own card, with no cover in the hero of the series', async () => {
                 const user = userEvent.setup();
                 mock.api.findAnimeCover.mockImplementation(async (title: string) => {
                     return title === 'Frieren Season 2' ? FRIEREN_TWO : null;
@@ -231,16 +230,16 @@ describe('AnimeLibrary', () => {
                 await user.click(screen.getByRole('button', { name: 'OPEN SERIES: Frieren' }));
 
                 const view = screen.getByTestId('series-view');
+                const seasons = screen.getAllByTestId('anime-season-cover');
                 await waitFor(() => {
-                    expect(useBackdropStore.getState().url).toBe(FRIEREN_TWO);
+                    expect(seasons[1]!.querySelector('img.cover')).toHaveAttribute('src', FRIEREN_TWO);
                 });
                 expect(view.querySelector(':scope > .detail__art')).toBeNull();
-                const seasons = screen.getAllByTestId('anime-season-cover');
                 expect(seasons[0]!.querySelector('.cover--none')).toHaveTextContent('COVER NOT FOUND');
-                expect(seasons[1]!.querySelector('img.cover')).toHaveAttribute('src', FRIEREN_TWO);
+                expect(document.querySelector('.backdrop')).toBeNull();
             });
 
-            it('goes back to the first season for the backdrop when its cover turns up', async () => {
+            it('shows the cover of the first season on its card once it turns up', async () => {
                 const user = userEvent.setup();
                 mock.api.findAnimeCover.mockImplementation(async (title: string) => {
                     return title === 'Frieren Season 2' ? FRIEREN_TWO : null;
@@ -249,8 +248,9 @@ describe('AnimeLibrary', () => {
                 render(<AnimeLibrary />);
                 await user.click(screen.getByRole('button', { name: 'OPEN SERIES: Frieren' }));
                 const view = screen.getByTestId('series-view');
+                const seasons = screen.getAllByTestId('anime-season-cover');
                 await waitFor(() => {
-                    expect(useBackdropStore.getState().url).toBe(FRIEREN_TWO);
+                    expect(seasons[1]!.querySelector('img.cover')).toHaveAttribute('src', FRIEREN_TWO);
                 });
 
                 act(() => {
@@ -258,12 +258,12 @@ describe('AnimeLibrary', () => {
                 });
 
                 await waitFor(() => {
-                    expect(useBackdropStore.getState().url).toBe(FRIEREN_ONE);
+                    expect(seasons[0]!.querySelector('img.cover')).toHaveAttribute('src', FRIEREN_ONE);
                 });
                 expect(view.querySelector(':scope > .detail__art')).toBeNull();
             });
 
-            it('has no backdrop and no cover in the hero of the series when none of the seasons has one', async () => {
+            it('has no cover in the hero of the series when none of the seasons has one', async () => {
                 const user = userEvent.setup();
                 mock.api.findAnimeCover.mockResolvedValue(null);
                 useAnimeStore.setState({ library: SERIES_LIBRARY });
@@ -279,7 +279,6 @@ describe('AnimeLibrary', () => {
                 });
                 expect(view.querySelector(':scope > .detail__art')).toBeNull();
                 expect(view.querySelectorAll('.cover--none')).toHaveLength(2);
-                expect(useBackdropStore.getState().url).toBeNull();
             });
         });
 
@@ -2734,19 +2733,17 @@ describe('AnimeLibrary: the highlights, the filters and the order', () => {
         expect(cardNames()).toEqual(['Solo']);
     });
 
-    it('shows no cover in the hero of a series, the cover big on the screen of a season, and puts it behind the screen', async () => {
+    it('shows no cover in the hero of a series and the cover big on the screen of a season', async () => {
         useAnimeStore.setState({ covers: { saga: { status: 'found', url: 'https://img/saga.jpg' } }, librarySeries: 'series-saga' });
-        const { container, unmount } = render(<AnimeLibrary />);
+        const { container } = render(<AnimeLibrary />);
         const view = screen.getByTestId('series-view');
         expect(view).toHaveClass('job', 'series', 'detail', 'series--overview');
         expect(view.querySelector(':scope > .detail__art')).toBeNull();
-        expect(useBackdropStore.getState().url).toBe('https://img/saga.jpg');
         await userEvent.click(within(container).getAllByRole('button', { name: /^SHOW EPISODES/ })[0] as HTMLElement);
         const seasonView = screen.getByTestId('season-view');
         expect(seasonView.querySelector('.series.detail > .detail__art img.cover')).toHaveAttribute('src', 'https://img/saga.jpg');
         expect(seasonView.querySelector('.series.detail')).not.toHaveClass('series--overview');
-        unmount();
-        expect(useBackdropStore.getState().url).toBeNull();
+        expect(document.querySelector('.backdrop')).toBeNull();
     });
 });
 

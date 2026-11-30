@@ -1,4 +1,4 @@
-import { WindowedList, windowBack } from './WindowedList';
+import { WindowedList } from './WindowedList';
 import { useEffect } from 'react';
 import type { MangaSummary } from '@shared/manga';
 import { useMangaLanguage } from '../hooks/useMangaLanguage';
@@ -118,9 +118,9 @@ export function MangaSearch() {
                 className="manga__search-results"
                 items={search.results}
                 listKey={`manga-search:${search.searchedFor}`}
-                renderItem={(result, back) => {
+                renderItem={(result) => {
                     return (
-                        <div key={result.source.id} className="manga__source-group" data-testid="manga-search-source" {...windowBack(back)}>
+                        <div key={result.source.id} className="manga__source-group" data-testid="manga-search-source">
                             <h3 className="section-label">
                                 {`${result.source.name} (${sourceLanguageLabel(result.source.lang, t)})`} <span className={`badge ${BADGE_CLASSES[result.status]}`}>{t(STATUS_KEYS[result.status], { count: result.items.length })}</span>
                             </h3>

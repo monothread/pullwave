@@ -6,7 +6,6 @@ import type { MangaError } from '@shared/manga';
 import { MangaDetail } from '@renderer/components/MangaDetail';
 import { useAppStore } from '@renderer/store/appStore';
 import { useMangaStore, type MangaSelection } from '@renderer/store/mangaStore';
-import { useBackdropStore } from '@renderer/store/backdropStore';
 import { DEFAULT_SORT_PREFS, SORT_PREFS_STORAGE_KEY, useSortPrefsStore } from '@renderer/store/sortPrefsStore';
 import { progressKey, saveLastChapter, saveProgress } from '@renderer/components/readerPrefs';
 import { makeChapter, makeChapterRecord, makeDetails, makeLibraryManga, makeSource, makeSummary } from '../../helpers/mangaFixtures';
@@ -15,11 +14,11 @@ import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 import { openErrorDialog } from '../../helpers/errorDialog';
 import { seeEnd, stubIntersectionObserver, type ObservedEnd } from '../../helpers/intersectionObserver';
 
-const { flyMock, coverElement } = vi.hoisted(() => {
-    return { flyMock: vi.fn(), coverElement: { id: 'the-cover' } };
+const { celebrateMock } = vi.hoisted(() => {
+    return { celebrateMock: vi.fn() };
 });
-vi.mock('@renderer/fx/flyCover', () => {
-    return { flyCoverToLibrary: flyMock, findCover: () => { return coverElement; } };
+vi.mock('@renderer/fx/libraryAdd', () => {
+    return { celebrateLibraryAdd: celebrateMock };
 });
 
 let mock: MockApiHandle;
@@ -775,19 +774,19 @@ describe('MangaDetail in the page of the browse', () => {
         expect(mock.api.manga.addToLibrary).toHaveBeenCalledWith({ manga: makeSummary(), details: makeDetails(), chapters: CHAPTERS });
     });
 
-    it('sends the cover to the manga of the menu once it is in the library, and not when nothing was added', async () => {
+    it('celebrates the manga once it is in the library, and not when nothing was added', async () => {
         const user = userEvent.setup();
-        flyMock.mockClear();
+        celebrateMock.mockClear();
         mock.api.manga.addToLibrary.mockResolvedValueOnce(null);
         open();
         render(<MangaDetail />);
         await user.click(screen.getByRole('button', { name: 'ADD TO LIBRARY' }));
         expect(mock.api.manga.addToLibrary).toHaveBeenCalledTimes(1);
-        expect(flyMock).not.toHaveBeenCalled();
+        expect(celebrateMock).not.toHaveBeenCalled();
         mock.api.manga.addToLibrary.mockResolvedValueOnce(makeLibraryManga([]));
         await user.click(screen.getByRole('button', { name: 'ADD TO LIBRARY' }));
         await waitFor(() => {
-            expect(flyMock.mock.calls).toEqual([['manga', coverElement]]);
+            expect(celebrateMock.mock.calls).toEqual([[]]);
         });
     });
 
@@ -815,9 +814,13 @@ describe('MangaDetail in the page of the browse', () => {
             expect(mock.api.manga.addToLibrary).not.toHaveBeenCalled();
             const dialog = screen.getByRole('dialog', { name: 'ALREADY IN YOUR LIBRARY' });
             expect(dialog).toHaveTextContent('"One Piece" is already in your library from Site B. Add it from this source too?');
+            celebrateMock.mockClear();
             await user.click(within(dialog).getByRole('button', { name: 'ADD ANYWAY' }));
             expect(mock.api.manga.addToLibrary).toHaveBeenCalledWith({ manga: makeSummary(), details: makeDetails(), chapters: CHAPTERS });
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(celebrateMock.mock.calls).toEqual([[]]);
+            });
         });
 
         it('adds nothing when the question is cancelled', async () => {
@@ -1587,21 +1590,13 @@ describe('MangaDetail the cover of a manga of the library', () => {
 });
 
 describe('MangaDetail: the page of a manga as a hero', () => {
-    it('puts the cover of the manga behind the whole screen while its page is open, and makes its head the hero', () => {
+    it('makes the head of the page the hero, with the cover in it and no blurred cover behind the whole screen', () => {
         open({ manga: makeSummary({ thumbnailUrl: 'https://img/op.jpg' }) });
-        const { unmount, container } = render(<MangaDetail />);
-        expect(useBackdropStore.getState().url).toBe('https://img/op.jpg');
+        const { container } = render(<MangaDetail />);
         expect(container.querySelector('.manga__detail')).toHaveClass('detail-screen');
         expect(container.querySelector('.manga__head')).toHaveClass('history__item', 'manga__head', 'detail-hero');
-        unmount();
-        expect(useBackdropStore.getState().url).toBeNull();
-    });
-
-    it('leaves the backdrop alone for a manga with no cover', () => {
-        useBackdropStore.setState({ url: null });
-        open({ manga: makeSummary({ thumbnailUrl: null }) });
-        render(<MangaDetail />);
-        expect(useBackdropStore.getState().url).toBeNull();
+        expect(container.querySelector('.manga__head img.cover')?.getAttribute('src')).toBe('http://127.0.0.1:4321/api/v1/manga/7/thumbnail');
+        expect(document.querySelector('.backdrop')).toBeNull();
     });
 });
 

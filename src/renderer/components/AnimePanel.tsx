@@ -107,7 +107,7 @@ export function AnimePanel() {
                                     label={t(item.label)}
                                     icon={item.icon}
                                     active={view === item.id}
-                                    pillId="anime-tab-pill"
+                                    pill
                                     onClick={() => {
                                         setView(item.id);
                                     }}

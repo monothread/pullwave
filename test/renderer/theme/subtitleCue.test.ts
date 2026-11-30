@@ -6,7 +6,7 @@ const CYBERPUNK_CSS = readFileSync(resolve(THEME_DIRECTORY, 'cyberpunk.css'), 'u
 const THEME_FILES = ['cyberpunk.css', 'themes.css', 'responsive.css', 'console.css'];
 
 const OUTLINE_COLOR = '#0b1a4a';
-const OUTLINE_RINGS_EM = [0.12, 0.06];
+const OUTLINE_RADIUS_EM = 0.1;
 const OUTLINE_STEPS = 16;
 
 function readCueRule(): string {
@@ -34,12 +34,10 @@ function splitLayers(shadow: string): string[] {
 
 function expectedOutline(): string[] {
     const layers: string[] = [];
-    OUTLINE_RINGS_EM.forEach((radius) => {
-        for (let step = 0; step < OUTLINE_STEPS; step += 1) {
-            const angle = (2 * Math.PI * step) / OUTLINE_STEPS;
-            layers.push(`${(Math.cos(angle) * radius).toFixed(3)}em ${(Math.sin(angle) * radius).toFixed(3)}em 0 ${OUTLINE_COLOR}`);
-        }
-    });
+    for (let step = 0; step < OUTLINE_STEPS; step += 1) {
+        const angle = (2 * Math.PI * step) / OUTLINE_STEPS;
+        layers.push(`${(Math.cos(angle) * OUTLINE_RADIUS_EM).toFixed(3)}em ${(Math.sin(angle) * OUTLINE_RADIUS_EM).toFixed(3)}em 0 ${OUTLINE_COLOR}`);
+    }
     return layers;
 }
 
@@ -59,11 +57,18 @@ describe('the style of the subtitles (.player__video::cue)', () => {
         expect(Object.values(declarations).join(' ')).not.toMatch(/--subtitle-(color|background|font|weight|text-shadow)/);
     });
 
-    it('draws the navy outline with two rings of 16 shadows in em, then a soft drop shadow', () => {
+    it('draws a smooth navy outline with one ring of 16 sharp shadows in em, then one soft drop shadow', () => {
         const layers = splitLayers(shadow);
-        expect(layers).toHaveLength(OUTLINE_RINGS_EM.length * OUTLINE_STEPS + 1);
+        expect(layers).toHaveLength(OUTLINE_STEPS + 1);
         expect(layers.slice(0, -1)).toEqual(expectedOutline());
-        expect(layers[layers.length - 1]).toBe('0 0.08em 0.1em rgba(0, 0, 0, 0.6)');
+        expect(layers[layers.length - 1]).toBe('0 0.08em 0.14em rgba(0, 0, 0, 0.7)');
+    });
+
+    it('blurs only the drop shadow, so the outline stays cheap to paint', () => {
+        const blurred = splitLayers(shadow).filter((layer) => {
+            return !/^\S+ \S+ 0 /.test(layer);
+        });
+        expect(blurred).toEqual(['0 0.08em 0.14em rgba(0, 0, 0, 0.7)']);
     });
 
     it('is written once: no other style sheet changes the subtitles', () => {

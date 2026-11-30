@@ -1,4 +1,4 @@
-import { WindowedList, windowBack } from './WindowedList';
+import { WindowedList } from './WindowedList';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
@@ -78,12 +78,12 @@ export function AnimeSearch() {
                         className="cover-grid"
                         items={search.results}
                         listKey={`anime-search:${search.searchedQuery}`}
-                        renderItem={(result, back) => {
+                        renderItem={(result) => {
                             const saved = libraryEntry(library, result.title);
                             const joined = saved;
                             const inSeries = joined?.series != null && joined.season !== null;
                             return (
-                                <li key={result.index} className="history__item cover-card row--link" {...windowBack(back)}>
+                                <li key={result.index} className="history__item cover-card row--link">
                                     {result.unconfirmed === true ? <AnimeCover title={result.title} url={null} /> : <AnimeCover title={result.title} />}
                                     <div className="history__main">
                                         <span className="history__title">

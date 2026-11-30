@@ -54,16 +54,3 @@ export function graphPoints(samples: readonly number[], width: number, height: n
         })
         .join(' ');
 }
-
-export const FLOW_SLOWEST_SECONDS = 2.4;
-export const FLOW_FASTEST_SECONDS = 0.5;
-export const FLOW_NORMAL_SECONDS = 1.4;
-export const FLOW_TOP_BYTES_PER_SECOND = 20 * 1024 ** 2;
-
-export function flowSeconds(bytesPerSecond: number | null): number {
-    if (bytesPerSecond === null) {
-        return FLOW_NORMAL_SECONDS;
-    }
-    const share = Math.min(1, Math.max(0, bytesPerSecond / FLOW_TOP_BYTES_PER_SECOND));
-    return Number((FLOW_SLOWEST_SECONDS - share * (FLOW_SLOWEST_SECONDS - FLOW_FASTEST_SECONDS)).toFixed(2));
-}

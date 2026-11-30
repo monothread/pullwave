@@ -61,51 +61,21 @@ describe('MangaJobs', () => {
     });
 
     describe('the bar of a download', () => {
-        let frames: Array<(time: number) => void>;
-
-        beforeEach(() => {
-            frames = [];
-            vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => {
-                frames.push(callback);
-                return frames.length;
-            });
-            vi.stubGlobal('cancelAnimationFrame', (id: number) => {
-                frames[id - 1] = () => {
-                    return undefined;
-                };
-            });
-            vi.stubGlobal('matchMedia', () => {
-                return { matches: false };
-            });
-        });
-
-        afterEach(() => {
-            vi.unstubAllGlobals();
-        });
-
         function width(): number {
             const bar = screen.getByRole('progressbar').firstElementChild as HTMLElement;
             return parseFloat(bar.style.width);
         }
 
-        function frame(time: number): void {
-            const pending = frames.splice(0);
-            act(() => {
-                pending.forEach((callback) => {
-                    callback(time);
-                });
-            });
-        }
-
-        it('has the neon bar, which the screen moves itself', () => {
+        it('has the plain bar, with no class that changes how its width moves', () => {
             useMangaStore.setState({ jobs: [makeMangaJob({ percent: 10 })] });
             render(<MangaJobs />);
             const bar = screen.getByRole('progressbar');
             expect(bar).toHaveClass('progress');
-            expect(bar.firstElementChild).toHaveClass('progress__bar', 'progress__bar--smooth');
+            expect(bar.firstElementChild).toHaveClass('progress__bar');
+            expect(bar.firstElementChild).not.toHaveClass('progress__bar--smooth');
         });
 
-        it('glides to the next page instead of jumping to it, and says the real value to the screen readers', () => {
+        it('takes the new page at once and says the real value to the screen readers', () => {
             useMangaStore.setState({ jobs: [makeMangaJob({ percent: 10, pagesDone: 4, pageCount: 40 })] });
             render(<MangaJobs />);
             expect(width()).toBe(10);
@@ -114,16 +84,6 @@ describe('MangaJobs', () => {
             });
             expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '60');
             expect(screen.getByText('60.0%')).toBeInTheDocument();
-            expect(width()).toBe(10);
-            frame(0);
-            frame(100);
-            const first = width();
-            expect(first).toBeGreaterThan(10);
-            expect(first).toBeLessThan(60);
-            frame(200);
-            expect(width()).toBeGreaterThan(first);
-            expect(width()).toBeLessThan(60);
-            frame(10_000);
             expect(width()).toBe(60);
         });
     });
@@ -480,7 +440,7 @@ describe('MangaJobs cards out of sight', () => {
         vi.unstubAllGlobals();
     });
 
-    it('watches every card and marks only the ones out of sight, so their animations wait', () => {
+    it('watches no card, since no card has an animation that would have to wait while it is out of sight', () => {
         const watched = stubCardObserver();
         useMangaStore.setState({
             jobs: [makeMangaJob({ chapterId: 1, chapterName: 'Chapter 1', status: 'running' }), makeMangaJob({ chapterId: 2, chapterName: 'Chapter 2', status: 'queued' })]
@@ -489,9 +449,9 @@ describe('MangaJobs cards out of sight', () => {
         const cards = screen.getAllByTestId('manga-job');
         expect(watched.targets.filter((target) => {
             return cards.includes(target as HTMLElement);
-        })).toEqual(cards);
-        watched.report([[cards[0]!, true], [cards[1]!, false]]);
-        expect(cards[0]).not.toHaveAttribute('data-offscreen');
-        expect(cards[1]).toHaveAttribute('data-offscreen', '');
+        })).toEqual([]);
+        cards.forEach((card) => {
+            expect(card).not.toHaveAttribute('data-offscreen');
+        });
     });
 });

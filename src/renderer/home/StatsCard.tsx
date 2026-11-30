@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import type { MessageKey } from '@shared/i18n';
 import { zonedHour } from '@shared/timezone';
-import { CountUp } from '../fx/CountUp';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { useShownHistory } from '../hooks/useShownManga';
 import { useClock } from '../hooks/useClock';
@@ -54,9 +53,7 @@ export function StatsCard() {
                     return (
                         <div key={line.key} className="stats__number" data-stat={line.key}>
                             <dt>{t(line.label)}</dt>
-                            <dd>
-                                <CountUp value={stats[line.key]} />
-                            </dd>
+                            <dd>{stats[line.key]}</dd>
                         </div>
                     );
                 })}

@@ -1,16 +1,14 @@
 import { useEffect, useState, type DragEvent } from 'react';
-import { useSmoothPercent } from '../hooks/useSmoothPercent';
 
-export interface SmoothProgressBarProps {
+export interface PercentProgressBarProps {
     percent: number;
     label: string;
 }
 
-export function SmoothProgressBar({ percent, label }: SmoothProgressBarProps) {
-    const shown = useSmoothPercent(percent);
+export function PercentProgressBar({ percent, label }: PercentProgressBarProps) {
     return (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} aria-label={label}>
-            <div className="progress__bar progress__bar--smooth" style={{ width: `${shown}%` }} />
+            <div className="progress__bar" style={{ width: `${percent}%` }} />
         </div>
     );
 }

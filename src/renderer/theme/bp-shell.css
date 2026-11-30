@@ -35,7 +35,6 @@
     padding-top: var(--main-pad-top);
 }
 
-.app > .backdrop,
 .app > .sidenav__scrim,
 .app > .toasts {
     margin: 0;
@@ -49,8 +48,7 @@
     min-height: 64px;
     padding: 10px 24px 10px 18px;
     border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-    background: color-mix(in srgb, var(--bg) 55%, transparent);
-    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
     position: relative;
     z-index: 45;
 }
@@ -169,7 +167,6 @@
     border: 1px solid var(--cyan);
     border-radius: var(--bp-radius);
     box-shadow: var(--bp-shadow-hover), var(--glow);
-    animation: bp-pop 0.25s var(--bp-ease-spring) backwards;
 }
 
 .global-search__option {
@@ -216,17 +213,6 @@
     box-shadow: var(--glow);
 }
 
-.downloads-indicator__button--busy .downloads-indicator__arrow {
-    display: inline-block;
-    animation: bp-arrow-drop 1.4s var(--bp-ease-out) infinite;
-}
-
-@keyframes bp-arrow-drop {
-    0% { transform: translateY(-3px); opacity: 0.4; }
-    50% { transform: translateY(2px); opacity: 1; }
-    100% { transform: translateY(-3px); opacity: 0.4; }
-}
-
 .downloads-indicator__count {
     min-width: 20px;
     padding: 1px 6px;
@@ -251,7 +237,6 @@
     border: 1px solid var(--cyan);
     border-radius: var(--bp-radius);
     box-shadow: var(--bp-shadow-hover), var(--glow);
-    animation: bp-pop 0.25s var(--bp-ease-spring) backwards;
 }
 
 .downloads-indicator__row {
@@ -292,8 +277,7 @@
     padding: 14px 12px;
     border-bottom: 0;
     border-right: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-    background: color-mix(in srgb, var(--panel) 72%, transparent);
-    backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--panel) 96%, transparent);
     overflow: hidden;
     transition: width 0.35s var(--bp-ease-out), box-shadow 0.35s;
 }
@@ -353,10 +337,6 @@
     transform: translateY(-2px) rotate(-6deg);
 }
 
-.sidenav .tab--active .tab__decoration {
-    animation: bp-hop 0.55s var(--bp-ease-spring);
-}
-
 .sidenav:not(.sidenav--open) .tab__label {
     position: absolute;
     width: 1px;
@@ -395,82 +375,6 @@
     inset: 0;
     z-index: 55;
     background: rgba(0, 0, 0, 0.45);
-    animation: bp-fade-in 0.25s ease-out backwards;
-}
-
-.backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.backdrop__image {
-    position: absolute;
-    inset: -8%;
-    width: 116%;
-    height: 116%;
-    object-fit: cover;
-    filter: blur(42px) saturate(1.25);
-    opacity: 0.32;
-    animation: bp-backdrop-in 0.7s var(--bp-ease-out) backwards;
-}
-
-.backdrop--shown::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg) 70%, transparent) 70%, var(--bg) 100%);
-}
-
-@keyframes bp-backdrop-in {
-    from { opacity: 0; }
-    to { opacity: 0.32; }
-}
-
-:root[data-theme='high-contrast'] .backdrop,
-:root[data-theme='high-contrast-light'] .backdrop,
-:root[data-theme='amoled'] .backdrop,
-:root[data-theme='amoled-light'] .backdrop {
-    display: none;
-}
-
-:root[data-theme-scheme='light'] .backdrop__image {
-    opacity: 0.22;
-}
-
-.vt-active .app__main {
-    view-transition-name: bp-page;
-}
-
-.vt-cover,
-.vt-active .series.detail > .detail__art .cover,
-.vt-active .manga__head.detail-hero .cover,
-.vt-active .detail-screen .series__cover .cover {
-    view-transition-name: bp-cover;
-}
-
-::view-transition-old(bp-page) {
-    animation: bp-page-out 0.22s ease-in both;
-}
-
-::view-transition-new(bp-page) {
-    animation: bp-page-in 0.42s var(--bp-ease-out) both;
-}
-
-::view-transition-group(bp-cover) {
-    z-index: 10;
-    animation-duration: 0.5s;
-    animation-timing-function: var(--bp-ease-out);
-}
-
-@keyframes bp-page-out {
-    to { opacity: 0; transform: translateX(-28px); }
-}
-
-@keyframes bp-page-in {
-    from { opacity: 0; transform: translateX(36px); }
 }
 
 @media (max-width: 999px) {

@@ -9,7 +9,7 @@ import { CutPreviewPlayer } from './CutPreviewPlayer';
 import { checkRow, formatClock, problemKey, segmentsToCut } from './cutText';
 import { TextField, ToggleField } from './fields';
 import { LoadingMark } from './LoadingMark';
-import { SmoothProgressBar, useFileDrop } from './mediaToolHelpers';
+import { PercentProgressBar, useFileDrop } from './mediaToolHelpers';
 
 const STATUS_KEYS: Record<CutSegmentStatus, MessageKey> = {
     waiting: 'cut.status.waiting',
@@ -47,7 +47,7 @@ function PartRow({ state, number }: PartRowProps) {
                 <span className="cut__part-title">{title}</span>
                 <span className={`badge ${STATUS_BADGES[state.status]}`}>{t(STATUS_KEYS[state.status])}</span>
             </div>
-            {state.status === 'cutting' && <SmoothProgressBar percent={state.percent} label={t('cut.progressLabel', { number })} />}
+            {state.status === 'cutting' && <PercentProgressBar percent={state.percent} label={t('cut.progressLabel', { number })} />}
             {state.status === 'waiting' && (
                 <div className="progress progress--waiting" role="progressbar" aria-label={t('cut.waitingLabel', { number })}>
                     <div className="progress__bar" />

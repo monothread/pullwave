@@ -6,9 +6,7 @@ import { openedPlayerSettings } from '../../helpers/playerSettings';
 import { fakeTextTrackList, type FakeTextTrack } from '../../helpers/textTracks';
 import type { PlaybackRange } from '@renderer/components/playbackRange';
 import type { SubtitleManagerSetting } from '@renderer/components/PlayerSettings';
-import { DEFAULT_SETTINGS } from '@shared/constants';
 import { VideoControls, formatClock, type SubtitleOption } from '@renderer/components/VideoControls';
-import { useAppStore } from '@renderer/store/appStore';
 import type { SeekPreviewSource } from '@renderer/components/seekPreview';
 
 const seekPreview = vi.hoisted(() => {
@@ -1180,103 +1178,58 @@ describe('VideoControls on a part of the media', () => {
     });
 });
 
-describe('VideoControls following the time at every frame', () => {
-    let frames: Array<FrameRequestCallback | null>;
-
+describe('VideoControls following the time from the events of the video', () => {
     beforeEach(() => {
-        frames = [];
-        vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-            frames.push(callback);
-            return frames.length;
-        });
-        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
-            frames[id - 1] = null;
-        });
+        vi.spyOn(window, 'requestAnimationFrame');
     });
 
     afterEach(() => {
         cleanup();
-        useAppStore.setState({ settings: DEFAULT_SETTINGS });
         vi.restoreAllMocks();
     });
 
-    function nextFrame(): void {
-        const callback = frames.filter((frame) => { return frame !== null; }).pop();
+    function play(video: HTMLVideoElement): void {
+        Object.defineProperty(video, 'paused', { value: false, configurable: true });
         act(() => {
-            callback?.(performance.now());
+            fireEvent.play(video);
         });
     }
 
-    it('asks for no frame while the video is paused', () => {
-        setup();
+    it('asks for no frame, paused or playing', () => {
+        const { video } = setup();
+        expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+        play(video);
         expect(window.requestAnimationFrame).not.toHaveBeenCalled();
     });
 
-    it('moves the bar and the time with the video at each frame while it plays, between the events of the video', () => {
+    it('moves the bar and the time with the video at each timeupdate while it plays', () => {
         const { video } = setup();
-        Object.defineProperty(video, 'paused', { value: false, configurable: true });
-        act(() => {
-            fireEvent.play(video);
-        });
-        expect(window.requestAnimationFrame).toHaveBeenCalledTimes(1);
+        play(video);
         video.currentTime = 30.4;
-        nextFrame();
+        act(() => {
+            fireEvent.timeUpdate(video);
+        });
         expect(fill().style.width).toBe(`${(30.4 / 120) * 100}%`);
         expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('30.4');
         expect(screen.getByText('0:30')).toBeInTheDocument();
-        video.currentTime = 31;
-        nextFrame();
-        expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('31');
-        expect(window.requestAnimationFrame).toHaveBeenCalledTimes(3);
-    });
-
-    it('moves the bar of a part smoothly too, from 0 to its length', () => {
-        const { video } = setupRange({ start: 20, end: 30 });
-        Object.defineProperty(video, 'paused', { value: false, configurable: true, writable: true });
-        act(() => {
-            fireEvent.play(video);
-        });
-        video.currentTime = 22.5;
-        nextFrame();
-        expect(fill().style.width).toBe('25%');
-        expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('2.5');
-    });
-
-    it('stops following the frames when the video is paused or the bar goes away', () => {
-        const { video, unmount } = setup();
-        Object.defineProperty(video, 'paused', { value: false, configurable: true });
-        act(() => {
-            fireEvent.play(video);
-        });
-        Object.defineProperty(video, 'paused', { value: true, configurable: true });
-        act(() => {
-            fireEvent.pause(video);
-        });
-        expect(window.cancelAnimationFrame).toHaveBeenCalledTimes(1);
-        expect(window.cancelAnimationFrame).toHaveBeenCalledWith(1);
-        Object.defineProperty(video, 'paused', { value: false, configurable: true });
-        act(() => {
-            fireEvent.play(video);
-        });
-        unmount();
-        expect(window.cancelAnimationFrame).toHaveBeenCalledTimes(2);
-        expect(window.cancelAnimationFrame).toHaveBeenLastCalledWith(2);
-    });
-
-    it('skips the per-frame clock in performance mode and still updates from timeupdate', () => {
-        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, performanceMode: true } });
-        const { video } = setup();
-        Object.defineProperty(video, 'paused', { value: false, configurable: true });
-        act(() => {
-            fireEvent.play(video);
-        });
-        expect(window.requestAnimationFrame).not.toHaveBeenCalled();
         video.currentTime = 45;
         act(() => {
             fireEvent.timeUpdate(video);
         });
         expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('45');
         expect(screen.getByText('0:45')).toBeInTheDocument();
+        expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+    });
+
+    it('moves the bar of a part from 0 to its length', () => {
+        const { video } = setupRange({ start: 20, end: 30 });
+        play(video);
+        video.currentTime = 22.5;
+        act(() => {
+            fireEvent.timeUpdate(video);
+        });
+        expect(fill().style.width).toBe('25%');
+        expect(screen.getByRole('slider', { name: 'Seek' })).toHaveValue('2.5');
     });
 });
 

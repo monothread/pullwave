@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useFullscreenIdle } from '../hooks/useFullscreenIdle';
-import { usePerformanceMode } from '../hooks/usePerformanceMode';
 import { useSubtitleStyle } from '../hooks/useSubtitleStyle';
 import { useSeekPreview } from '../hooks/useSeekPreview';
 import { useVideoBuffer } from '../hooks/useVideoBuffer';
@@ -10,7 +9,7 @@ import { hasPlayerSettings, PlayerSettings, type AutoNextSetting, type SubtitleM
 import { SubtitleManagerDialog } from './SubtitleManagerDialog';
 import { clamp, SEEK_STEP_SECONDS, shortcutOf, skipFlashOf, VOLUME_STEP, type PlayerShortcut, type SkipFlashDirection } from './playerShortcuts';
 import { atRangeEnd, mediaTimeOf, outsideRange, rangeLength, timeInRange, type PlaybackRange } from './playbackRange';
-import { PlayerIcon } from './PlayerIcon';
+import { PlayerIcon, type PlayerIconName } from './PlayerIcon';
 import { previewSecondOf, type SeekPreviewSource } from './seekPreview';
 import { SeekPreviewThumb } from './SeekPreviewThumb';
 
@@ -67,6 +66,13 @@ interface SkipFlash extends SkipFlashDirection {
     id: number;
 }
 
+function volumeIconOf(silent: boolean, volume: number): PlayerIconName {
+    if (silent) {
+        return 'mute';
+    }
+    return volume < 0.5 ? 'volume-low' : 'volume';
+}
+
 function readState(element: HTMLVideoElement): PlaybackState {
     return {
         paused: element.paused,
@@ -75,24 +81,6 @@ function readState(element: HTMLVideoElement): PlaybackState {
         volume: element.volume,
         muted: element.muted
     };
-}
-
-function useFrameClock(video: RefObject<HTMLVideoElement | null>, playing: boolean, onTime: (seconds: number) => void): void {
-    useEffect(() => {
-        const element = video.current;
-        if (!element || !playing) {
-            return undefined;
-        }
-        let frame = 0;
-        const tick = (): void => {
-            onTime(element.currentTime);
-            frame = requestAnimationFrame(tick);
-        };
-        frame = requestAnimationFrame(tick);
-        return () => {
-            cancelAnimationFrame(frame);
-        };
-    }, [video, playing, onTime]);
 }
 
 function setCurrentTime(element: HTMLVideoElement, seconds: number): void {
@@ -205,7 +193,6 @@ function useRangeLimits(video: RefObject<HTMLVideoElement | null>, range: Playba
 
 export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, range, autoNext, subtitleManager, preview }: VideoControlsProps) {
     const t = useTranslator();
-    const performanceMode = usePerformanceMode();
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -218,12 +205,6 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const { loading, bufferedPercent } = useVideoBuffer(video);
     const hidden = useFullscreenIdle(video) && !settingsOpen;
     useRangeLimits(video, range);
-    const followTime = useCallback((seconds: number): void => {
-        setState((previous) => {
-            return previous.currentTime === seconds ? previous : { ...previous, currentTime: seconds };
-        });
-    }, []);
-    useFrameClock(video, !state.paused && !performanceMode, followTime);
 
     useEffect(() => {
         const element = video.current;
@@ -458,7 +439,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                     aria-label={state.paused ? t('anime.player.play') : t('anime.player.pause')}
                     onClick={togglePlay}
                 >
-                    {state.paused ? <PlayerIcon key="play" name="play" /> : <PlayerIcon key="pause" name="pause" />}
+                    <PlayerIcon name={state.paused ? 'play' : 'pause'} />
                 </button>
                 <span className="player__time">{formatClock(currentTime)}</span>
                 <div className="player__timeline">
@@ -498,7 +479,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                     aria-label={silent ? t('anime.player.unmute') : t('anime.player.mute')}
                     onClick={toggleMute}
                 >
-                    {silent ? <PlayerIcon key="mute" name="mute" /> : <PlayerIcon key={state.volume < 0.5 ? 'volume-low' : 'volume'} name={state.volume < 0.5 ? 'volume-low' : 'volume'} />}
+                    <PlayerIcon name={volumeIconOf(silent, state.volume)} />
                 </button>
                 <span className="player__volume-wrap">
                 {volumeBubble !== null && (

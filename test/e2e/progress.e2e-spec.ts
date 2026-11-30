@@ -37,35 +37,25 @@ test.afterEach(async () => {
 
 interface BarProbe {
     animation: string;
-    playState: string;
     moves: boolean;
-    layers: number;
-    glow: boolean;
+    filter: string;
     boxShadow: string;
+    glow: boolean;
     overflow: string;
     trackHeight: string;
     trackAnimation: string;
-    pulse: { masks: number; size: string; moves: boolean };
-    sweep: { animation: string; moves: boolean; inStep: boolean } | null;
+    masks: number;
+    layersOver: string[];
 }
 
 const BARS = ['plain', 'live', 'verify', 'waiting', 'processing', 'saving', 'merging', 'cloudflare', 'done', 'error'] as const;
 
-const PULSE = { masks: 2, size: '192px 100%, 100% 100%', moves: true };
-
 interface Probes {
-    plain: BarProbe;
-    live: BarProbe;
-    verify: BarProbe;
-    waiting: BarProbe;
-    processing: BarProbe;
-    saving: BarProbe;
-    merging: BarProbe;
-    cloudflare: BarProbe;
-    done: BarProbe;
-    error: BarProbe;
-    timeline: { layers: number; glow: boolean; sliderShadow: string; clip: string; buffered: { masks: number; height: number; trackInside: number } };
+    neon: boolean;
+    bars: Record<(typeof BARS)[number], BarProbe>;
+    timeline: { filter: string; sliderShadow: string; clip: string; animation: string; buffered: { height: number; trackInside: number } };
     volume: { layers: number; glow: boolean };
+    loops: number;
 }
 
 async function probeBars(target: Page): Promise<Probes> {
@@ -73,7 +63,7 @@ async function probeBars(target: Page): Promise<Probes> {
         const HTML: Record<string, string> = {
             plain: '<div class="progress"><div class="progress__bar" style="width: 40%"></div></div>',
             live: '<div class="progress progress--live"><div class="progress__bar"></div></div>',
-            verify: '<div class="progress progress--verify"><div class="progress__bar" style="animation-duration: 20s"></div></div>',
+            verify: '<div class="progress progress--verify"><div class="progress__bar" style="width: 40%"></div></div>',
             waiting: '<div class="progress progress--waiting"><div class="progress__bar"></div></div>',
             processing: '<div class="progress progress--processing"><div class="progress__bar"></div></div>',
             saving: '<div class="progress progress--saving"><div class="progress__bar"></div></div>',
@@ -82,9 +72,10 @@ async function probeBars(target: Page): Promise<Probes> {
             done: '<div class="job job--done"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div>',
             error: '<div class="job job--error"><div class="progress"><div class="progress__bar" style="width: 60%"></div></div></div>'
         };
-        const colourOf = (variable: string): string => {
+        const GLOW: Record<string, string> = { live: '--red', error: '--red', done: '--green', merging: '--green', verify: '--yellow', waiting: '--magenta', processing: '--magenta' };
+        const colourOf = (variable: string, share = 55): string => {
             const swatch = document.createElement('span');
-            swatch.style.color = `var(${variable})`;
+            swatch.style.color = share === 100 ? `var(${variable})` : `color-mix(in srgb, var(${variable}) ${String(share)}%, transparent)`;
             document.body.append(swatch);
             const colour = getComputedStyle(swatch).color;
             swatch.remove();
@@ -101,19 +92,9 @@ async function probeBars(target: Page): Promise<Probes> {
             }
             return layers;
         };
-        const dropShadowsOf = (filter: string): number => {
-            return (filter.match(/drop-shadow\(/g) ?? []).length;
-        };
-        const masksOf = (element: Element, pseudo: string | null): number => {
-            return layersOf(getComputedStyle(element, pseudo).maskImage);
-        };
-        const wait = (milliseconds: number): Promise<void> => {
-            return new Promise((resolve) => {
-                setTimeout(resolve, milliseconds);
-            });
-        };
-        const position = (element: Element, pseudo: string | null, property: string): string => {
-            return getComputedStyle(element, pseudo).getPropertyValue(property);
+        const drawn = (element: Element, pseudo: string): boolean => {
+            const content = getComputedStyle(element, pseudo).content;
+            return content !== 'none' && content !== 'normal';
         };
         const host = document.createElement('div');
         host.style.cssText = 'position: fixed; left: 20px; top: 20px; width: 400px; z-index: 9999; display: flex; flex-direction: column; gap: 20px';
@@ -125,73 +106,55 @@ async function probeBars(target: Page): Promise<Probes> {
             host.append(wrapper);
             mounted[kind] = { track: wrapper.querySelector('.progress')!, bar: wrapper.querySelector('.progress__bar')! };
         });
-        await new Promise((resolve) => {
-            requestAnimationFrame(() => {
-                requestAnimationFrame(resolve);
-            });
-        });
-        const MOVING: Record<string, string> = { plain: 'background-position-x', live: 'background-position-x', cloudflare: 'background-position-x' };
-        const before: Record<string, string> = {};
-        const sweepBefore: Record<string, string> = {};
-        const pulseBefore: Record<string, string> = {};
-        Object.entries(mounted).forEach(([kind, { track, bar }]) => {
-            before[kind] = position(bar, null, MOVING[kind] ?? 'width');
-            sweepBefore[kind] = position(track, '::after', 'background-position-x');
-            pulseBefore[kind] = position(bar, '::before', 'mask-position');
-        });
-        await wait(450);
-        const probes: Record<string, BarProbe> = {};
-        Object.entries(mounted).forEach(([kind, { track, bar }]) => {
+        const pictureOf = (bar: Element): string => {
             const style = getComputedStyle(bar);
-            const after = getComputedStyle(track, '::after');
-            const hasSweep = after.content !== 'none' && after.content !== 'normal';
-            const glowVariable = kind === 'live' || kind === 'error' ? '--red' : kind === 'done' || kind === 'merging' ? '--green' : kind === 'verify' ? '--yellow' : kind === 'waiting' || kind === 'processing' ? '--magenta' : '--cyan';
-            const fill = getComputedStyle(bar, '::before');
-            probes[kind] = {
+            return `${style.backgroundPosition}|${style.width}|${style.transform}`;
+        };
+        const before = Object.fromEntries(Object.entries(mounted).map(([kind, { bar }]) => { return [kind, pictureOf(bar)]; }));
+        await new Promise((resolve) => {
+            setTimeout(resolve, 450);
+        });
+        const bars = Object.fromEntries(Object.entries(mounted).map(([kind, { track, bar }]) => {
+            const style = getComputedStyle(bar);
+            return [kind, {
                 animation: style.animationName,
-                playState: style.animationPlayState,
-                moves: position(bar, null, MOVING[kind] ?? 'width') !== before[kind],
-                layers: dropShadowsOf(style.filter),
-                glow: style.filter.includes(colourOf(glowVariable)),
+                moves: pictureOf(bar) !== before[kind],
+                filter: style.filter,
                 boxShadow: style.boxShadow,
+                glow: style.boxShadow.includes(colourOf(GLOW[kind] ?? '--cyan')),
                 overflow: getComputedStyle(track).overflow,
                 trackHeight: getComputedStyle(track).height,
                 trackAnimation: getComputedStyle(track).animationName,
-                pulse: { masks: masksOf(bar, '::before'), size: fill.maskSize, moves: fill.maskPosition !== pulseBefore[kind] },
-                sweep: hasSweep
-                    ? {
-                        animation: after.animationName,
-                        moves: position(track, '::after', 'background-position-x') !== sweepBefore[kind],
-                        inStep: masksOf(track, '::after') === 2 && after.maskPosition === fill.maskPosition
-                    }
-                    : null
-            };
-        });
-        const range = (cssClass: string): { layers: number; glow: boolean } => {
-            const input = document.createElement('input');
-            input.type = 'range';
-            input.className = cssClass;
-            host.append(input);
-            const shadow = getComputedStyle(input).boxShadow;
-            return { layers: layersOf(shadow), glow: shadow.includes(colourOf('--cyan')) };
-        };
+                masks: layersOf(style.maskImage),
+                layersOver: [[bar, '::before'], [bar, '::after'], [track, '::before'], [track, '::after']].filter(([element, pseudo]) => {
+                    return drawn(element as Element, pseudo as string);
+                }).map(([, pseudo]) => { return pseudo as string; })
+            }];
+        }));
         const timelineBox = document.createElement('div');
         timelineBox.className = 'player__timeline';
         timelineBox.innerHTML = '<div class="progress"><div class="player__buffered" style="width: 70%"></div><div class="progress__bar" style="width: 40%"></div></div><input type="range" class="player__range player__seek">';
         host.append(timelineBox);
-        const timelineBar = timelineBox.querySelector('.progress__bar')!;
-        const timelineStyle = getComputedStyle(timelineBar);
+        const timelineStyle = getComputedStyle(timelineBox.querySelector('.progress__bar')!);
         const buffered = timelineBox.querySelector('.player__buffered')!;
         const timeline = {
-            layers: dropShadowsOf(timelineStyle.filter),
-            glow: timelineStyle.filter.includes(colourOf('--cyan')),
+            filter: timelineStyle.filter,
             sliderShadow: getComputedStyle(timelineBox.querySelector('.player__seek')!).boxShadow,
             clip: timelineStyle.clipPath,
-            buffered: { masks: masksOf(buffered, null), height: buffered.getBoundingClientRect().height, trackInside: timelineBox.querySelector('.progress')!.clientHeight }
+            animation: timelineStyle.animationName,
+            buffered: { height: buffered.getBoundingClientRect().height, trackInside: timelineBox.querySelector('.progress')!.clientHeight }
         };
-        const volume = range('player__range player__volume');
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'player__range player__volume';
+        host.append(input);
+        const volumeShadow = getComputedStyle(input).boxShadow;
+        const volume = { layers: layersOf(volumeShadow), glow: volumeShadow.includes(colourOf('--cyan', 100)) };
+        const loops = document.getAnimations().filter((animation) => {
+            return animation.effect?.getTiming().iterations === Infinity;
+        }).length;
         host.remove();
-        return { ...probes, timeline, volume } as unknown as Probes;
+        return { neon: document.documentElement.dataset.themeStyle === 'neon', bars, timeline, volume, loops } as unknown as Probes;
     });
 }
 
@@ -201,98 +164,44 @@ for (const theme of THEMES) {
             await launch(theme);
         });
 
-        test('every bar glows like neon, in the colour of its state, and the glow is not clipped by the track', async () => {
+        test('every bar stays still inside its track, filtered, masked and covered by nothing, and glows softly in the colour of its state only in a neon theme', async () => {
             const probes = await probeBars(page);
             BARS.forEach((kind) => {
-                expect(probes[kind].layers, `${kind} layers`).toBe(4);
-                expect(probes[kind].glow, `${kind} glow colour`).toBe(true);
-                expect(probes[kind].boxShadow, `${kind} box shadow`).toBe('none');
-                expect(probes[kind].overflow, `${kind} track`).toBe('visible');
-            });
-            expect(probes.timeline).toEqual({ layers: 4, glow: true, sliderShadow: 'none', clip: 'inset(-40px -40px -40px 0px)', buffered: { masks: 0, height: 12, trackInside: 12 } });
-            expect(probes.volume.layers).toBe(3);
-            expect(probes.volume.glow).toBe(true);
-        });
-
-        test('the neon moves inside the bars that have an end that is not known, and the lines sweep over the ones that work', async () => {
-            const probes = await probeBars(page);
-            expect(probes.plain).toMatchObject({ animation: 'bar-wave-flow', playState: 'running', moves: true, sweep: null });
-            expect(probes.live).toMatchObject({ animation: 'live-stripes', playState: 'running', moves: true, sweep: null });
-            expect(probes.cloudflare).toMatchObject({ animation: 'bar-wave-flow', playState: 'running', moves: true });
-            expect(probes.cloudflare.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.verify).toMatchObject({ animation: 'verify-drain', playState: 'running' });
-            expect(probes.verify.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.waiting.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.processing.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.saving.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.merging.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-        });
-
-        test('a train of pulses runs along every bar, over its thin band, in a track as tall as the pulses', async () => {
-            const probes = await probeBars(page);
-            BARS.forEach((kind) => {
-                expect(probes[kind].trackHeight, `${kind} track height`).toBe('14px');
-                expect(probes[kind].trackAnimation, `${kind} track animation`).toBe(kind === 'done' ? 'bp-bar-flash, bar-pulse, bar-pulse-count' : 'bar-pulse, bar-pulse-count');
-                expect(probes[kind].pulse, `${kind} pulse`).toEqual(PULSE);
-            });
-        });
-
-        test('the number of pulses of a bar changes from one round to the next', async () => {
-            const trains = await page.evaluate(async () => {
-                const wrapper = document.createElement('div');
-                wrapper.style.cssText = 'position: fixed; left: 20px; top: 20px; width: 400px; z-index: 9999';
-                wrapper.innerHTML = '<div class="progress"><div class="progress__bar" style="width: 60%"></div></div>';
-                document.body.append(wrapper);
-                const bar = wrapper.querySelector('.progress__bar')!;
-                const swellsOf = (): number => {
-                    const image = getComputedStyle(bar, '::before').maskImage;
-                    return [50, 100, 150, 200, 250, 300, 350].filter((x) => {
-                        const point = new RegExp(`L${String(x)} ([\\d.]+)L`).exec(image);
-                        return point !== null && Number(point[1]) < 30;
-                    }).length;
-                };
-                const wait = (milliseconds: number): Promise<void> => {
-                    return new Promise((resolve) => {
-                        setTimeout(resolve, milliseconds);
-                    });
-                };
-                await new Promise((resolve) => {
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(resolve);
-                    });
+                const bar = probes.bars[kind];
+                expect({ ...bar, boxShadow: '', glow: false }, kind).toEqual({
+                    animation: 'none',
+                    moves: false,
+                    filter: 'none',
+                    boxShadow: '',
+                    glow: false,
+                    overflow: 'hidden',
+                    trackHeight: '14px',
+                    trackAnimation: 'none',
+                    masks: 0,
+                    layersOver: []
                 });
-                await wait(800);
-                const first = swellsOf();
-                await wait(1600);
-                const second = swellsOf();
-                wrapper.remove();
-                return { first, second };
+                if (probes.neon) {
+                    expect(bar.glow, `${kind} glow`).toBe(true);
+                    expect(bar.boxShadow, `${kind} box shadow`).toMatch(/ 0px 0px 8px 0px$/);
+                } else {
+                    expect(bar.boxShadow, `${kind} box shadow`).toBe('none');
+                }
             });
-            expect([1, 2, 3, 4]).toContain(trains.first);
-            expect([1, 2, 3, 4]).toContain(trains.second);
-            expect(trains.second).not.toBe(trains.first);
+            expect(probes.loops).toBe(0);
         });
 
-        test('the bar of a finished download or of a failed one stands still', async () => {
+        test('the timeline of the player uses the still bar, and the volume keeps its still glow', async () => {
             const probes = await probeBars(page);
-            expect(probes.done).toMatchObject({ animation: 'none', moves: false });
-            expect(probes.error).toMatchObject({ animation: 'none', moves: false });
+            expect(probes.timeline).toEqual({ filter: 'none', sliderShadow: 'none', clip: 'inset(-40px -40px -40px 0px)', animation: 'none', buffered: { height: 12, trackInside: 12 } });
+            expect(probes.volume).toEqual({ layers: 3, glow: true });
         });
 
-        test('when the system asks for less motion every wave, stripe and sweep keeps moving: the animations are always on (D-130)', async () => {
+        test('the bars stay still when the system asks for less motion too (D-130)', async () => {
             await page.emulateMedia({ reducedMotion: 'reduce' });
             const probes = await probeBars(page);
-            expect(probes.plain).toMatchObject({ animation: 'bar-wave-flow', moves: true });
-            expect(probes.cloudflare).toMatchObject({ animation: 'bar-wave-flow', moves: true });
-            expect(probes.live).toMatchObject({ animation: 'live-stripes', moves: true });
-            expect(probes.verify.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.waiting.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.processing.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.saving.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.merging.sweep).toEqual({ animation: 'scan-sweep', moves: true, inStep: true });
-            expect(probes.plain.glow).toBe(true);
-            expect(probes.plain.layers).toBe(4);
-            expect(probes.plain.pulse).toEqual(PULSE);
+            BARS.forEach((kind) => {
+                expect([probes.bars[kind].animation, probes.bars[kind].moves], kind).toEqual(['none', false]);
+            });
         });
     });
 }

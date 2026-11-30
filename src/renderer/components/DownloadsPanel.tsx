@@ -41,7 +41,7 @@ export function DownloadsPanel() {
                             label={t(item.label)}
                             icon={item.icon}
                             active={view === item.id}
-                            pillId="downloads-tab-pill"
+                            pill
                             onClick={() => {
                                 setView(item.id);
                             }}

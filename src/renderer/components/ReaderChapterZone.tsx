@@ -14,7 +14,7 @@ export function ReaderChapterZone({ edge, title, progress, automatic, height, on
     const t = useTranslator();
     const label = edge === 'end' ? t('manga.reader.zone.next') : t('manga.reader.zone.previous');
     return (
-        <div ref={zoneRef} className={`reader__zone reader__zone--${edge}`} style={{ height: `${String(height)}px` }} data-testid={`reader-zone-${edge}`} aria-label={label} role="region">
+        <div ref={zoneRef} className="reader__zone" style={{ height: `${String(height)}px` }} data-testid={`reader-zone-${edge}`} aria-label={label} role="region">
             {title === null ? (
                 <p className="reader__zone-none">{edge === 'end' ? t('manga.reader.zone.noNext') : t('manga.reader.zone.noPrevious')}</p>
             ) : (
@@ -33,9 +33,8 @@ export function ReaderChapterZone({ edge, title, progress, automatic, height, on
                                 aria-valuemin={0}
                                 aria-valuemax={100}
                                 aria-valuenow={Math.round(progress * 100)}
-                                data-full={progress >= 0.95}
                             >
-                                <div className="progress__bar progress__bar--smooth" style={{ width: `${String(progress * 100)}%` }} />
+                                <div className="progress__bar" style={{ width: `${String(progress * 100)}%` }} />
                             </div>
                             <span className="reader__zone-hint">{edge === 'end' ? t('manga.reader.zone.keepNext') : t('manga.reader.zone.keepPrevious')}</span>
                         </>

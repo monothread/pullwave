@@ -14,7 +14,6 @@ export function NotFound({ text, size = 'screen' }: NotFoundProps) {
                     <span />
                     <span />
                 </div>
-                <div className="not-found__burst" />
                 <div className="not-found__lens">
                     <svg viewBox="0 0 64 64">
                         <circle className="not-found__glass" cx="27" cy="27" r="20" />

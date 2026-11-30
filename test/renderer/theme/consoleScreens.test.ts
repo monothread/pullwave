@@ -74,8 +74,18 @@ describe.each(SHEETS)('%s', (file) => {
         expect(sheet.text).not.toContain('--control-height');
     });
 
-    it('has animations to check', () => {
-        expect(animated.length).toBeGreaterThan(0);
+    it('has no animation that runs forever', () => {
+        animated.forEach(([selector, animation]) => {
+            expect(animation, selector).not.toContain('infinite');
+        });
+    });
+
+    it('blurs nothing, filters nothing and masks nothing', () => {
+        sheet.rules.forEach((rule) => {
+            ['backdrop-filter', '-webkit-backdrop-filter', 'filter', 'mask', 'mask-image', '-webkit-mask', '-webkit-mask-image'].forEach((property) => {
+                expect(rule.declarations[property], `${rule.selector} sets ${property}`).toBeUndefined();
+            });
+        });
     });
 
     it.each(animated)('defines the keyframes that %s uses', (_selector, animation) => {
@@ -177,53 +187,44 @@ describe('bp-shell.css', () => {
         expect(Number(styleOf(shell, '.topbar')['z-index'])).toBeLessThan(150);
     });
 
-    it('puts the cover behind everything, readable, and never in AMOLED or high contrast', () => {
-        expect(styleOf(shell, '.backdrop')).toMatchObject({ position: 'fixed', inset: '0', 'z-index': '-1', 'pointer-events': 'none' });
-        expect(styleOf(shell, '.backdrop__image')).toMatchObject({ filter: 'blur(42px) saturate(1.25)', opacity: '0.32' });
-        ['high-contrast', 'high-contrast-light', 'amoled', 'amoled-light'].forEach((theme) => {
-            expect(styleOf(shell, `:root[data-theme='${theme}'] .backdrop`), theme).toEqual({ display: 'none' });
-        });
+    it('has no blurred cover behind the screen', () => {
+        expect(shell.rules.filter((rule) => {
+            return /\.backdrop(?![-_\w])|\.backdrop__/.test(rule.selector);
+        })).toEqual([]);
     });
 
-    it('makes the cover behind the screen paler in every light theme, by its scheme and not by its name', () => {
-        expect(styleOf(shell, ":root[data-theme-scheme='light'] .backdrop__image")).toEqual({ opacity: '0.22' });
-        ['light', 'sakura', 'neon-tokyo-light'].forEach((theme) => {
-            expect(styleOf(shell, `:root[data-theme='${theme}'] .backdrop__image`), theme).toEqual({});
-        });
-    });
-
-    it('names the page and the covers for a change of page only while it is animated', () => {
-        expect(styleOf(shell, '.vt-active .app__main')).toEqual({ 'view-transition-name': 'bp-page' });
-        ['.vt-cover', '.vt-active .series.detail > .detail__art .cover', '.vt-active .manga__head.detail-hero .cover', '.vt-active .detail-screen .series__cover .cover'].forEach((selector) => {
-            expect(styleOf(shell, selector)).toEqual({ 'view-transition-name': 'bp-cover' });
-        });
-        expect(styleOf(shell, '::view-transition-old(bp-page)')).toEqual({ animation: 'bp-page-out 0.22s ease-in both' });
-        expect(styleOf(shell, '::view-transition-new(bp-page)')).toEqual({ animation: 'bp-page-in 0.42s var(--bp-ease-out) both' });
-        expect(shell.rules.some((rule) => {
-            return rule.selector === '.app__main' && rule.declarations['view-transition-name'] !== undefined;
-        })).toBe(false);
+    it('has no view transition between pages', () => {
+        expect(shell.rules.filter((rule) => {
+            return rule.selector.includes('view-transition') || rule.selector.includes('.vt-') || rule.declarations['view-transition-name'] !== undefined;
+        })).toEqual([]);
     });
 });
 
 describe('bp-home.css', () => {
-    it('blurs the cover behind a slide in its own layer', () => {
-        expect(styleOf(home, '.hero')).toMatchObject({ position: 'relative', isolation: 'isolate', overflow: 'hidden' });
-        expect(styleOf(home, '.hero::before')).toMatchObject({ background: 'var(--hero-image, none) center / cover no-repeat', filter: 'blur(26px) saturate(1.3)', 'z-index': '-2' });
-        expect(styleOf(home, '.hero--welcome::before')).toEqual({ content: 'none' });
+    it('paints the hero with still gradients of the theme in its own layer, with no picture blurred behind it', () => {
+        expect(styleOf(home, '.hero')).toMatchObject({
+            position: 'relative',
+            isolation: 'isolate',
+            overflow: 'hidden',
+            background:
+                'radial-gradient(60% 120% at 85% 20%, color-mix(in srgb, var(--magenta) 24%, transparent) 0%, transparent 70%), radial-gradient(50% 100% at 10% 100%, color-mix(in srgb, var(--cyan) 20%, transparent) 0%, transparent 70%), var(--panel)'
+        });
+        expect(styleOf(home, '.hero::before')).toEqual({});
+        expect(styleOf(home, '.hero::after')).toEqual({});
+        expect(styleOf(home, '.hero--welcome')).toEqual({ 'grid-template-columns': 'minmax(0, 1fr)' });
     });
 
-    it('puts the slide that leaves and the one that comes in one cell, the new one coming over the old one', () => {
+    it.each(['high-contrast', 'high-contrast-light', 'amoled', 'amoled-light'])('paints the hero plain in %s', (theme) => {
+        expect(styleOf(home, `:root[data-theme='${theme}'] .hero`)).toEqual({ background: 'var(--panel)' });
+    });
+
+    it('shows one slide in its cell and fades the new one in once, with no slide out of the old one', () => {
         expect(styleOf(home, '.spotlight__stage')).toEqual({ display: 'grid', 'overflow-x': 'clip' });
-        expect(styleOf(home, '.spotlight__stage > .spotlight__slide')).toEqual({ 'grid-area': '1 / 1', 'align-items': 'center' });
-        expect(styleOf(home, '.spotlight__slide--entering')).toEqual({ 'z-index': '1', animation: 'bp-slide-in 0.7s var(--bp-ease-out) backwards' });
-        expect(styleOf(home, '.spotlight__slide--leaving')).toEqual({ 'z-index': '0', 'pointer-events': 'none', animation: 'bp-slide-out 0.7s var(--bp-ease-out) forwards' });
-        expect(styleOf(home, '.spotlight__slide--forward')).toEqual({ '--slide-from': '48px' });
-        expect(styleOf(home, '.spotlight__slide--back')).toEqual({ '--slide-from': '-48px' });
-    });
-
-    it('ends the slide that comes with no transform, and the one that leaves out of sight', () => {
-        expect(keyframesOf(home, 'bp-slide-in')?.body.replace(/\s+/g, ' ')).toContain('to { opacity: 1; transform: none; }');
-        expect(keyframesOf(home, 'bp-slide-out')?.body.replace(/\s+/g, ' ')).toContain('to { opacity: 0;');
+        expect(styleOf(home, '.spotlight__stage > .spotlight__slide')).toEqual({ 'grid-area': '1 / 1', 'align-items': 'center', animation: 'bp-fade-in 0.3s ease-out backwards' });
+        ['.spotlight__slide--entering', '.spotlight__slide--leaving', '.spotlight__slide--forward', '.spotlight__slide--back'].forEach((selector) => {
+            expect(styleOf(home, selector)).toEqual({});
+        });
+        expect(keyframesOf(base, 'bp-fade-in')?.body.replace(/\s+/g, ' ')).toContain('from { opacity: 0; }');
     });
 
     it('draws the dot of the slide shown as a long pill', () => {
@@ -355,11 +356,13 @@ describe('the seal of what was watched or read (cyberpunk.css)', () => {
 });
 
 describe('bp-downloads.css', () => {
-    it('shows the picture of the file chosen in the cutter as a small 16:9 tile, a glow while it is made, and the mark of its kind without one', () => {
+    it('shows the picture of the file chosen in the cutter as a small 16:9 tile, a still glow while it is made, and the mark of its kind without one', () => {
         expect(styleOf(downloads, '.cut__thumb')).toMatchObject({ flex: 'none', width: '96px', 'aspect-ratio': '16 / 9', 'object-fit': 'cover', 'border-radius': 'var(--bp-radius-small)' });
         expect(styleOf(downloads, '.cut__thumb--empty')).toEqual({ display: 'grid', 'place-items': 'center', color: 'var(--cyan)', 'font-size': '28px', 'text-shadow': 'var(--text-glow)' });
-        expect(styleOf(downloads, '.cut__thumb--loading')).toMatchObject({ animation: 'bp-thumb-shine 1.2s linear infinite' });
-        expect(downloads.atRules.map((rule) => { return rule.prelude; })).toContain('@keyframes bp-thumb-shine');
+        expect(styleOf(downloads, '.cut__thumb--loading')).toEqual({
+            background: 'linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--cyan) 22%, transparent) 50%, transparent 70%) 0 0 / 200% 100%, color-mix(in srgb, var(--panel) 80%, black)'
+        });
+        expect(downloads.atRules.filter((rule) => { return rule.prelude.startsWith('@keyframes'); })).toEqual([]);
     });
 
     it('lets the play of a part grow under the mouse without changing its colours, so the glyph never melts into its background', () => {
@@ -392,6 +395,6 @@ describe('bp-downloads.css', () => {
     });
 
     it('draws the line of the graph in the colour of the theme, the same width at any size', () => {
-        expect(styleOf(downloads, '.speed-graph__line')).toEqual({ stroke: 'var(--cyan)', 'stroke-width': '2', 'vector-effect': 'non-scaling-stroke', filter: 'drop-shadow(0 0 4px var(--cyan))' });
+        expect(styleOf(downloads, '.speed-graph__line')).toEqual({ stroke: 'var(--cyan)', 'stroke-width': '2', 'vector-effect': 'non-scaling-stroke' });
     });
 });

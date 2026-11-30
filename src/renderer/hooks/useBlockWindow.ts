@@ -13,7 +13,6 @@ export type BlockWindowSlot<T> = { kind: 'items'; block: number; items: readonly
 export interface BlockWindow<T> {
     containerRef: (element: HTMLElement | null) => void;
     slots: readonly BlockWindowSlot<T>[];
-    isBack: (item: T) => boolean;
 }
 
 interface BlockRange {
@@ -251,11 +250,6 @@ export function useBlockWindow<T>(items: readonly T[], listKey: string, rowsPerB
     const current = state.key === listKey ? state : initialState(listKey);
     const slots = windowSlots(items, current.layout, current.range, rowsPerBlock);
     const drawn = useRef<DrawnWindow<T>>({ slots, state: current, items, measuredItems: items, rowsPerBlock });
-    const seen = useRef(new Set<T>());
-    const drawnBack = useRef(new Map<T, boolean>());
-    const isBack = useCallback((item: T): boolean => {
-        return drawnBack.current.get(item) ?? seen.current.has(item);
-    }, []);
     const scrollRoot = useRef<{ container: HTMLElement; root: HTMLElement | null } | null>(null);
 
     const rootOf = useCallback((element: HTMLElement): HTMLElement | null => {
@@ -290,18 +284,6 @@ export function useBlockWindow<T>(items: readonly T[], listKey: string, rowsPerB
 
     useLayoutEffect(() => {
         drawn.current = { ...drawn.current, slots, state: current, items, rowsPerBlock };
-        const back = new Map<T, boolean>();
-        slots.forEach((slot) => {
-            if (slot.kind === 'items') {
-                slot.items.forEach((item) => {
-                    back.set(item, isBack(item));
-                });
-            }
-        });
-        drawnBack.current = back;
-        back.forEach((_back, item) => {
-            seen.current.add(item);
-        });
         if (chained.current >= MAX_CHAINED_UPDATES) {
             chained.current = 0;
             cancelAnimationFrame(deferred.current);
@@ -347,5 +329,5 @@ export function useBlockWindow<T>(items: readonly T[], listKey: string, rowsPerB
         };
     }, [container, rootOf, update]);
 
-    return { containerRef: setContainer, slots, isBack };
+    return { containerRef: setContainer, slots };
 }

@@ -79,7 +79,6 @@ export interface MockApiHandle {
     emitJobRemoved: (id: string) => void;
     emitHistoryChanged: () => void;
     emitAppUpdateState: (state: AppUpdateState) => void;
-    emitWindowMinimized: (minimized: boolean) => void;
     emitAnimeJob: (job: AnimeJob) => void;
     emitAnimeQueueHeld: (held: boolean) => void;
     emitAnimeLibraryChanged: () => void;
@@ -101,7 +100,6 @@ export function createMockApi(): MockApiHandle {
     const removedListeners: Array<(id: string) => void> = [];
     const historyListeners: Array<() => void> = [];
     const appUpdateListeners: Array<(state: AppUpdateState) => void> = [];
-    const minimizedListeners: Array<(minimized: boolean) => void> = [];
     const animeJobListeners: Array<(job: AnimeJob) => void> = [];
     const animeQueueHeldListeners: Array<(held: boolean) => void> = [];
     const animeLibraryListeners: Array<() => void> = [];
@@ -815,9 +813,6 @@ export function createMockApi(): MockApiHandle {
         }),
         onHistoryChanged: vi.fn((listener: () => void) => {
             return subscribe(historyListeners, listener);
-        }),
-        onWindowMinimized: vi.fn((listener: (minimized: boolean) => void) => {
-            return subscribe(minimizedListeners, listener);
         })
     };
 
@@ -971,11 +966,6 @@ export function createMockApi(): MockApiHandle {
         emitAnimeLibraryChanged: () => {
             animeLibraryListeners.forEach((listener) => {
                 listener();
-            });
-        },
-        emitWindowMinimized: (minimized) => {
-            minimizedListeners.forEach((listener) => {
-                listener(minimized);
             });
         },
         emitAppUpdateState: (state) => {

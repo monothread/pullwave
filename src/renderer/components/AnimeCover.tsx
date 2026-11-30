@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useImageReveal } from '../fx/useImageReveal';
 import { useTranslator } from '../i18n/useTranslator';
 import { coverKey, useAnimeStore } from '../store/animeStore';
 
@@ -19,7 +18,6 @@ export function AnimeCover({ title, url, onBroken }: AnimeCoverProps) {
     });
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
     const lookUp = url === undefined;
-    const reveal = useImageReveal();
 
     useEffect(() => {
         if (lookUp) {
@@ -31,9 +29,8 @@ export function AnimeCover({ title, url, onBroken }: AnimeCoverProps) {
     if (typeof source === 'string' && source !== failedUrl) {
         return (
             <img
-                className={reveal.className('cover')}
+                className="cover"
                 src={source}
-                onLoad={reveal.onLoad}
                 alt=""
                 loading="lazy"
                 width={90}

@@ -39,9 +39,9 @@ design and the animations were not to change at all (D-200).
    whole library be read as before. `keyedRefresh` reads one manga at a time: requests that come while it is read make one more read after it.
    The anime library does the same (`onLibraryEntryChanged(animeId)` in `AnimeDownloadQueue`, `event:anime-library-entry`,
    `anime:library-entry`); both stores share `libraryEntryRefresh`.
-2. `watchMinimized` (main, `windowMinimized.ts`) tells the page `event:window-minimized` on minimize/restore/show/maximize/focus (`MINIMIZE_EVENTS`; each reads `isMinimized()`), and
+2. (Removed by D-214, with nothing left to pause.) `watchMinimized` (main, `windowMinimized.ts`) told the page `event:window-minimized` on minimize/restore/show/maximize/focus (`MINIMIZE_EVENTS`; each reads `isMinimized()`), and
    tells it again when the page is loaded; the preload keeps the last state for a page that subscribes late.
-3. and 4. `fx/loopPause.ts` pauses, through the animations themselves, **only the animations that loop forever**: all of them while the
+3. and 4. (Removed by D-214: the job cards have no endless animation any more.) `fx/loopPause.ts` paused, through the animations themselves, **only the animations that loop forever**: all of them while the
    window is minimized, and those of a card marked `data-offscreen` by one shared `IntersectionObserver` (`useOffscreenPause`, with a
    `scrollMargin` of 200 px because the lists scroll inside `.app__main`, so a card animates again before it is seen). An animation that
    starts later (`animationstart`) is settled as it starts. Animations that play once (the stamp of a finished download, the flash of its
@@ -52,20 +52,20 @@ design and the animations were not to change at all (D-200).
    code of the quick compiler did not show in the time of the chapters.
 
 ## Proved, not changed
-- **The neon bars that are on screen.** With the queue fixed, 3–4 bars in sight still keep the window at ~100% CPU and the GPU process at
+- **The neon bars that are on screen** (removed by D-214). With the queue fixed, 3–4 bars in sight still keep the window at ~100% CPU and the GPU process at
   ~80%: four chained `drop-shadow`s and a mask animated on the main thread at every frame, by design (D-192). Making them cheaper means
   building the effect another way; it is a proposal, not done.
-- **The light over the main button (`bp-sheen`).** It alone keeps the window redrawing (GPU process 44%, window 16% with nothing else
+- **The light over the main button (`bp-sheen`)** (removed by D-214). It alone keeps the window redrawing (GPU process 44%, window 16% with nothing else
   running). The same light moved with `transform` was measured and compared: up to 15/255 on the rounded corners in every frame and on
   thousands of pixels while it passes. Not identical, so it was reverted.
-- **Minimized while downloads end.** The notices (5 s drain synced with a JS timer), their sparks and the confetti of each finished
+- **Minimized while downloads end** (the drain, the sparks and the confetti were removed by D-214). The notices (5 s drain synced with a JS timer), their sparks and the confetti of each finished
   chapter still play (GPU process ~46%, window ~21% with 3 chapters running). They are one-shot animations tied to timers; pausing them
   showed a wrong state on restore.
 
 ## Not confirmed, not changed
 - **`-N 16` of yt-dlp:** 3 real episodes, alternated twice: same memory with 4 or 16 (peak ~270 MB), 4 not faster (39–57 s against 39–41 s).
 - **The anime and manga progress events:** ~8 per second and ~1 350 in a run, cheap; the cost was the library read that came with them.
-- **The bars that glide (`useSmoothPercent`):** their script is ~1% (0.011 s per s); the cost of each frame is the layout and paint of the
+- **The bars that glide (`useSmoothPercent`, removed by D-214):** their script is ~1% (0.011 s per s); the cost of each frame is the layout and paint of the
   bar, which a DOM write would not remove.
 - **The frame loops while minimized:** holding every `requestAnimationFrame` changed nothing.
 - **Unbounded output strings of yt-dlp/ani-cli, the reorder buffer of the HLS recorder:** the main process stayed at 240–415 MB through
@@ -99,4 +99,11 @@ is harmless). Not measured on Windows.
 The heavy visual hotspots previously left unchanged in Normal mode (neon progress bar chained `drop-shadow`/mask animations, `bp-sheen`, full-viewport aurora, `backdrop-filter` blurs, ambient `Backdrop` blur, and decorative JS/React `requestAnimationFrame` loops) are now addressable on demand through **Settings → General → Appearance & Window → Performance mode** (`Settings.performanceMode`, off by default).
 
 - **Measured in Electron (1920×1080, `cyberpunk` theme, `xvfb-run`):** Home idle CPU dropped from `133.1%` (`11` infinite animation loops) to `1.6%` (`0` loops); a screen with 6 finished progress bars dropped from `284.6%` (`23` loops) to `1.6%` (`0` loops).
-- **Mandatory rule going forward:** every future design or UI feature must be implemented in **both Normal mode and Performance mode** (`src/renderer/theme/performance.css` and `usePerformanceMode()` / `isPerformanceModeActive()`), keeping Normal mode visually complete while ensuring Performance mode adds zero heavy GPU/CPU loops, blurs, or filters (see `CONVENTIONS.md` and `DESIGN.md`).
+- Superseded by D-214: Normal mode was removed and the light interface is the only one (see below).
+
+## One light interface (2026-11-29, D-214)
+Normal mode was removed and the light interface became the only one: the Performance mode switch, `Settings.performanceMode`, `performance.css`, `performanceMode.ts` and every JS/React guard are gone, and the heavy rules were taken out of the style sheets themselves (not overridden), together with the components, hooks and packages that only fed them (`Backdrop`, `FocusHalo`, `CountUp`, confetti, the ripple, tilt and image reveal hooks, `themeReveal`, `viewTransition`, `useSmoothPercent`, `useZipPhase`, `useRevealProgress`, `parallax`, `backdropStore`, `motion`, `canvas-confetti`).
+
+- **Checked in Electron (`xvfb-run`, 6 themes × 5 sections):** the computed styles of every element and pseudo-element of the new build were compared with the ones of the old build with Performance mode on; the only differences are the light effects added on purpose (a fade of a new section, the short trick of the icon of the active section) and the removed counter wrapper. No section has an infinite animation, a `filter` or a `backdrop-filter` (`test/e2e/lightweight-ui.e2e-spec.ts`).
+- **Rule:** every implementation must put performance and low use of hardware first (see **Performance first** in `CONVENTIONS.md`).
+
