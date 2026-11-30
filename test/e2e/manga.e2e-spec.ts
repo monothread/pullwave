@@ -1599,7 +1599,7 @@ test.describe('manga section', () => {
 
         const file = join(mangaFolder(), 'One Piece', 'Chapter 1.cbz');
         await expect.poll(() => {return existsSync(file)}).toBe(true);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         const entries = readZipEntries(readFileSync(file));
         expect(entries.map((entry) => {return entry.name})).toEqual(['001.jpg', '002.jpg', '003.jpg', 'ComicInfo.xml']);
         expect([...entries[0]!.data]).toEqual([...JPEG]);
@@ -1609,7 +1609,7 @@ test.describe('manga section', () => {
         expect(info).toContain('<Number>1</Number>');
         expect(info).toContain('<Writer>Oda</Writer>');
         expect(info).toContain('<PageCount>3</PageCount>');
-        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
 
         const pages = fake.graphqlRequests('fetchChapterPages');
         expect(pages).toHaveLength(2);
@@ -1636,7 +1636,7 @@ test.describe('manga section', () => {
         await expect(session.page.locator('.toast').filter({ hasText: '1 chapter(s) queued.' })).toBeVisible();
         await expect(second.getByText('Downloaded')).toBeVisible({ timeout: 20000 });
         await expect(second.getByRole('button', { name: /^DOWNLOAD:/ })).toHaveCount(0);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 2.cbz', 'pullwave.json']);
         expect(
             fake.graphqlRequests('fetchChapterPages').map((item) => {
                 return item.variables?.['chapterId'];
@@ -1646,7 +1646,7 @@ test.describe('manga section', () => {
         await expect(first.getByRole('button', { name: 'DOWNLOAD: Romance Dawn' })).toBeVisible();
 
         await downloadSeason(session.page);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         await expect(session.page.getByRole('button', { name: /^DOWNLOAD:/ })).toHaveCount(0);
     });
 
@@ -1742,7 +1742,7 @@ test.describe('manga section', () => {
         await expect(session.page.getByText('2 of 2 downloaded')).toBeVisible({ timeout: 30000 });
         const order = fake.graphqlRequests('fetchChapterPages').map((item) => {return item.variables?.['chapterId']});
         expect(order).toEqual([101, 102]);
-        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('opens the page of a manga on the site of its source', async () => {
@@ -1808,7 +1808,7 @@ test.describe('manga section', () => {
         await expect.poll(() => {return existsSync(newFile)}).toBe(false);
         await downloadSeason(session.page);
         await waitForDownloaded(session.page);
-        await expect.poll(() => {return readdirSync(join(target, 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(target, 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('looks for new chapters by itself and adds them to the library without downloading them', async () => {
@@ -2174,7 +2174,7 @@ test.describe('manga section', () => {
         await session.page.getByRole('button', { name: 'Open: One Piece', exact: true }).click();
         await downloadSeason(session.page);
         await waitForDownloaded(session.page);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz', 'pullwave.json']);
         expect(fake.graphqlRequests('fetchChapterPages').map((item) => {return item.variables?.['chapterId']})).toEqual([101, 102, 703]);
     });
 
@@ -2208,11 +2208,11 @@ test.describe('manga section', () => {
         });
         expect(readKeys).toEqual(['New Title|701']);
         expect(readdirSync(mangaFolder())).toEqual(['New Title']);
-        expect(readdirSync(join(mangaFolder(), 'New Title')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'New Title')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
 
         await downloadSeason(session.page, 'New Title');
         await waitForDownloaded(session.page);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'New Title')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'New Title')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz', 'pullwave.json']);
         expect(readdirSync(mangaFolder())).toEqual(['New Title']);
         await session.page.getByRole('button', { name: '← BACK' }).click();
         await expect(session.page.getByTestId('manga-entry').getByRole('heading', { name: 'Open: New Title' })).toBeVisible();
@@ -2226,7 +2226,7 @@ test.describe('manga section', () => {
         await openOnePieceInLibrary(session.page);
         await downloadSeason(session.page);
         await waitForDownloaded(session.page);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         await session.page.evaluate(() => {
             window.localStorage.setItem('pullwave.manga.read', JSON.stringify(['One Piece|101', 'New Title|101', 'New Title|102']));
         });
@@ -2249,7 +2249,7 @@ test.describe('manga section', () => {
             })
             .toEqual(['New Title|101', 'New Title|102']);
         await expect.poll(() => {return readdirSync(mangaFolder())}).toEqual(['New Title']);
-        expect(readdirSync(join(mangaFolder(), 'New Title')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'New Title')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         await session.page.getByRole('button', { name: '← BACK' }).click();
         await expect(session.page.getByTestId('manga-entry').getByRole('heading', { name: 'Open: New Title' })).toBeVisible();
         await expect(session.page.getByText('2 of 2 downloaded')).toBeVisible();
@@ -2465,7 +2465,7 @@ test.describe('manga section', () => {
         expect(existsSync(join(mangaFolder(), 'One Piece', 'Chapter 1.cbz'))).toBe(false);
         await session.page.getByRole('button', { name: 'RESUME ALL' }).click();
         await expect(session.page.locator('.toast').filter({ hasText: 'Download complete: ' }).first()).toBeVisible({ timeout: 20000 });
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('downloads three chapters of a source at once, and PAUSE ALL keeps the one that waits waiting until RESUME ALL', async () => {
@@ -2489,7 +2489,7 @@ test.describe('manga section', () => {
 
         await session.page.getByRole('button', { name: 'RESUME ALL' }).click();
         await expect(session.page.getByText(/The downloads are paused/)).toHaveCount(0);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz', 'Chapter 4.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'Chapter 3.cbz', 'Chapter 4.cbz', 'pullwave.json']);
     });
 
     test('pauses and resumes the downloads of a manga picked in the window of MANAGE, without holding the queue', async () => {
@@ -2524,7 +2524,7 @@ test.describe('manga section', () => {
         await manage.getByRole('button', { name: 'RESUME SELECTED' }).click();
         await manage.getByRole('button', { name: 'CLOSE' }).click();
         await expect(session.page.locator('.toast').filter({ hasText: 'Download complete: ' }).first()).toBeVisible({ timeout: 20000 });
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('cancels the downloads of the mangas picked in the window of MANAGE after asking, deleting their pages', async () => {
@@ -2620,7 +2620,7 @@ test.describe('manga section', () => {
         await job.getByRole('button', { name: 'RESUME' }).click();
         await expect(session.page.locator('.toast').filter({ hasText: 'Download complete: ' }).first()).toBeVisible({ timeout: 20000 });
         await expect.poll(() => {return existsSync(join(mangaFolder(), 'One Piece', 'Chapter 1.cbz'))}).toBe(true);
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('keeps the paused chapters when the app is closed, and goes on with them at the same place', async () => {
@@ -2644,7 +2644,7 @@ test.describe('manga section', () => {
         await expect(jobs.getByRole('button', { name: 'CANCEL' })).toHaveCount(2);
         await session.page.getByRole('button', { name: 'RESUME ALL' }).click();
         await expect(session.page.locator('.toast').filter({ hasText: 'Download complete: ' }).first()).toBeVisible({ timeout: 20000 });
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}, { timeout: 20000 }).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('cancels from the library a chapter that was paused when the app was closed, deleting its pages', async () => {
@@ -4236,7 +4236,7 @@ test.describe('manga chapters that lack pages', () => {
             })
         ).toHaveLength(1);
         const file = join(mangaFolder(), 'One Piece', 'Chapter 1.cbz');
-        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        await expect.poll(() => {return readdirSync(join(mangaFolder(), 'One Piece')).sort()}).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         const entries = readZipEntries(readFileSync(file));
         expect(entries.map((entry) => {return entry.name})).toEqual(['001.jpg', '003.jpg', 'ComicInfo.xml']);
         expect(entries[2]!.data.toString('utf-8')).toContain('<PageCount>2</PageCount>');
@@ -4268,7 +4268,7 @@ test.describe('manga chapters that lack pages', () => {
         expect(repaired.map((entry) => {return entry.name})).toEqual(['001.jpg', '002.jpg', '003.jpg', 'ComicInfo.xml']);
         expect([...repaired[1]!.data]).toEqual([...JPEG]);
         expect(repaired[3]!.data.toString('utf-8')).toContain('<PageCount>3</PageCount>');
-        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
     });
 
     test('warns at the missing page of the reader and downloads it from there', async () => {
@@ -4332,7 +4332,7 @@ test.describe('manga chapters that lack pages', () => {
         await expect(first.getByText('Incomplete', { exact: true })).toHaveCount(0);
         const file = join(mangaFolder(), 'One Piece', 'Chapter 1.cbz');
         expect(readZipEntries(readFileSync(file)).map((entry) => {return entry.name})).toEqual(['001.jpg', '002.jpg', '003.jpg', 'ComicInfo.xml']);
-        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz']);
+        expect(readdirSync(join(mangaFolder(), 'One Piece')).sort()).toEqual(['Chapter 1.cbz', 'Chapter 2.cbz', 'pullwave.json']);
         expect(pageRequests('/api/v1/chapter/102/page/0')).toBe(1);
     });
 });

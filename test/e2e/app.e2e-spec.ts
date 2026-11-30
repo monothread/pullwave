@@ -1520,6 +1520,7 @@ test.describe('themes', () => {
             'Acid Rain (lime)',
             'Amber City (orange and teal)',
             'Ultraviolet (violet)',
+            'Ultramagenta (magenta)',
             'Pink Noir (pink)',
             'Cyber Gold (yellow)',
             'Ice Neon (icy cyan)',
