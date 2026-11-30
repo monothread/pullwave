@@ -100,3 +100,9 @@ describe('cyberpunk.css: the titles of the blocks of the settings', () => {
         expect(styleOf(cyberpunk, '.settings > .panel')).toEqual({ 'break-inside': 'avoid', margin: '0 0 18px' });
     });
 });
+
+describe('cyberpunk.css: the address of a manga store', () => {
+    it('breaks the address anywhere, so a long one stays inside its line of the settings', () => {
+        expect(styleOf(readStylesheet('cyberpunk.css'), '.manga-store__url')).toEqual({ 'overflow-wrap': 'anywhere' });
+    });
+});

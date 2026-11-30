@@ -583,6 +583,7 @@ body::after {
 .history__item > .btn, .history__item > .anime__actions { flex: none; white-space: nowrap; }
 .history__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history__meta { color: var(--muted); font-size: 12px; }
+.manga-store__url { overflow-wrap: anywhere; }
 
 .update-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
 .update-steps__item--done { color: var(--green); }

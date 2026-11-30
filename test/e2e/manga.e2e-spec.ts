@@ -561,6 +561,29 @@ test.describe('manga section', () => {
         expect(fake.graphqlRequests('removeExtensionStore')[0]?.variables).toEqual({ indexUrl: STORE_URL });
     });
 
+    test('keeps the long address of a store inside its line of the settings, at any width of the window', async () => {
+        const longUrl = 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json?a-very-long-query-that-has-no-place-to-break-at-all';
+        fake.stores = [{ name: 'Fake Store', indexUrl: longUrl }];
+        session = await launch();
+        await openManga(session.page);
+        await session.page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
+        const store = session.page.getByTestId('manga-store');
+        await expect(store).toContainText(longUrl);
+        for (const width of [480, 1366]) {
+            await session.page.setViewportSize({ width, height: 900 });
+            const fit = await store.evaluate((item) => {
+                const meta = item.querySelector('.history__meta') as HTMLElement;
+                const box = item.getBoundingClientRect();
+                return {
+                    itemOverflows: item.scrollWidth > item.clientWidth,
+                    metaInside: meta.getBoundingClientRect().right <= box.right + 0.5,
+                    pageOverflows: document.documentElement.scrollWidth > window.innerWidth
+                };
+            });
+            expect(fit, String(width)).toEqual({ itemOverflows: false, metaInside: true, pageOverflows: false });
+        }
+    });
+
     test('says in the settings how the server is doing, and offers no update when the app runs no helper', async () => {
         session = await launch();
         await openManga(session.page);

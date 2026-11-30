@@ -88,6 +88,13 @@ describe('MangaStoreSettings', () => {
     const TITLE = 'Remove the store "My store"?';
     const MESSAGE = 'The store leaves the list and its extensions are not offered any more. You can add its address again later.';
 
+    it('shows the name and the whole address of each store, the address in a line that can break anywhere', async () => {
+        render(<MangaStoreSettings />);
+        const row = (await screen.findByTestId('manga-store')) as HTMLElement;
+        expect(within(row).getByText('My store').className).toBe('history__title');
+        expect(within(row).getByText(STORE.indexUrl).className).toBe('history__meta manga-store__url');
+    });
+
     it('asks before removing a store, naming it and saying what happens, with the focus on KEEP', async () => {
         const user = userEvent.setup();
         render(<MangaStoreSettings />);

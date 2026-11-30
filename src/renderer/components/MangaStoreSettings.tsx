@@ -46,7 +46,7 @@ export function MangaStoreSettings() {
                         <li key={store.indexUrl} className="history__item" data-testid="manga-store">
                             <div className="history__main">
                                 <span className="history__title">{store.name}</span>
-                                <span className="history__meta">{store.indexUrl}</span>
+                                <span className="history__meta manga-store__url">{store.indexUrl}</span>
                             </div>
                             <MangaRemove
                                 label={t('manga.ext.removeStore')}
