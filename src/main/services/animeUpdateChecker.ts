@@ -142,6 +142,7 @@ export class AnimeUpdateChecker {
     }
 
     async checkAnime(animeId: number): Promise<AnimeCheckResponse> {
+        this.deps.sourceProvider?.();
         const anime = this.deps.db.getLibraryAnime(animeId);
         if (anime === null) {
             return { ok: false, error: { code: 'NOT_FOUND', message: 'The anime is not in the library.' } };
@@ -175,6 +176,7 @@ export class AnimeUpdateChecker {
                     return undefined;
                 });
             }
+            this.deps.sourceProvider?.();
             const library = this.deps.db.list().filter((anime) => {
                 return !anime.airing.complete;
             });
@@ -236,8 +238,8 @@ export class AnimeUpdateChecker {
             this.deps.db.updateSearchIndex(anime.id, matched.index);
         }
         const provider = this.deps.sourceProvider?.() ?? null;
-        if (matched.sourceId && (anime.sourceId !== matched.sourceId || provider !== null)) {
-            this.deps.db.updateSourceIdentity?.(anime.id, matched.sourceId, provider);
+        if (matched.sourceId || provider !== null) {
+            this.deps.db.updateSourceIdentity?.(anime.id, matched.sourceId ?? null, provider);
         }
         const listed = answerOf(await this.deps.episodes(anime.query, matched.index));
         if (!listed.ok) {

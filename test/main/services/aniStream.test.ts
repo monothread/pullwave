@@ -1,27 +1,40 @@
 import { execFileSync } from 'node:child_process';
 import { buildStreamArgs, DEBUG_REFERER_NEEDS, parseStreamOutput, parseSubtitleList, patchDebugReferer } from '@main/services/aniStream';
+import { DEBUG_PART, HLS_LINE, VIDEO_LINK_LINE } from '../../helpers/aniCliScripts';
 
 const ORIGINAL = [
+    'miruro_media() {',
+    HLS_LINE,
+    '}',
+    'select_quality() {',
+    VIDEO_LINK_LINE,
+    '}',
     'case "$player_function" in',
-    '        debug) printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" ;;',
+    DEBUG_PART,
     '        android_mpv) android_mpv ;;',
     'esac'
 ].join('\n');
+
 const PATCHED_BRANCH = [
     '        debug)',
-    '            [ -n "$audio_link" ] && video_link="$_m3u8_master"',
-    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "${pullwave_all_subs:-}"',
+    '            [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"',
+    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "${pullwave_all_subs:-}"',
     '            ;;'
 ].join('\n');
 
 describe('patchDebugReferer', () => {
-    it('adds the referer and the list of the subtitles to what the debug player prints, and the master when the audio is a track of its own', () => {
-        expect(patchDebugReferer(ORIGINAL)).toBe(['case "$player_function" in', PATCHED_BRANCH, '        android_mpv) android_mpv ;;', 'esac'].join('\n'));
+    it('carries the master playlist through hls and adds referer, origin, and subtitle list to debug output', () => {
+        const patched = patchDebugReferer(ORIGINAL) as string;
+        expect(patched).toContain('_me_hls="1\t$_me_url"');
+        expect(patched).toContain('master_link="${hls#*"$_pw_tab"}"');
+        expect(patched).toContain(PATCHED_BRANCH);
     });
 
     it('gives null for a script it does not know', () => {
         expect(patchDebugReferer('nothing here')).toBeNull();
         expect(patchDebugReferer(ORIGINAL.replace('Subtitles', 'Subs'))).toBeNull();
+        expect(patchDebugReferer(ORIGINAL.replace(HLS_LINE, ''))).toBeNull();
+        expect(patchDebugReferer(ORIGINAL.replace(VIDEO_LINK_LINE, ''))).toBeNull();
     });
 
     it('gives null for the debug output of ani-cli before it printed the audio track (5.1.4)', () => {
@@ -29,7 +42,7 @@ describe('patchDebugReferer', () => {
     });
 
     it('says what its code reads from the script', () => {
-        expect(DEBUG_REFERER_NEEDS).toEqual(['links', 'video_link', 'audio_link', 'sub_link', 'refr', '_m3u8_master']);
+        expect(DEBUG_REFERER_NEEDS).toEqual(['links', 'video_link', 'audio_link', 'sub_link', 'refr', 'origin', 'hls', '_me_url']);
     });
 });
 
@@ -46,20 +59,28 @@ describe('buildStreamArgs', () => {
 describe('parseStreamOutput', () => {
     const LINK = 'https://hls.example.top/v/abc/1080/index.m3u8';
 
-    it('reads the address, the subtitles and the referer', () => {
+    it('reads the address, the subtitles, the referer, and the origin', () => {
         const output = [
             'Checking dependencies...',
-            'hianime.at links fetched',
+            'miruro links fetched',
             'All links:',
-            `1080 >${LINK}`,
+            `1080p Vid >${LINK}`,
             'Selected link:',
             LINK,
             'Subtitles:',
             'https://hls.example.top/v/abc/subs/pt.vtt',
             'Referer:',
-            'https://embed.example/'
+            'https://embed.example/',
+            'Origin:',
+            'https://origin.example'
         ].join('\n');
-        expect(parseStreamOutput(output)).toEqual({ url: LINK, subtitleUrl: 'https://hls.example.top/v/abc/subs/pt.vtt', referer: 'https://embed.example/', subtitles: [] });
+        expect(parseStreamOutput(output)).toEqual({
+            url: LINK,
+            subtitleUrl: 'https://hls.example.top/v/abc/subs/pt.vtt',
+            referer: 'https://embed.example/',
+            origin: 'https://origin.example',
+            subtitles: []
+        });
     });
 
     it('reads a stream without subtitles, which are not printed at all', () => {
@@ -84,6 +105,8 @@ describe('parseStreamOutput', () => {
             'https://s.example/en.vtt',
             'Referer:',
             'https://embed.example/',
+            'Origin:',
+            'https://embed.example',
             'Subtitle list:',
             '{"lang":"en","label":"Arabic","default":false,"src":"https://s.example/ar.vtt"}',
             '{"lang":"en","label":"English","default":true,"src":"https://s.example/en.vtt"}',
@@ -93,6 +116,7 @@ describe('parseStreamOutput', () => {
             url: LINK,
             subtitleUrl: 'https://s.example/en.vtt',
             referer: 'https://embed.example/',
+            origin: 'https://embed.example',
             subtitles: [
                 { label: 'Arabic', src: 'https://s.example/ar.vtt' },
                 { label: 'English', src: 'https://s.example/en.vtt' },
@@ -121,7 +145,8 @@ describe('parseStreamOutput', () => {
 describe('patchDebugReferer and the subtitles of the source', () => {
     it('prints the list of the subtitles last, and an empty one when the script did not keep it', () => {
         const patched = patchDebugReferer(ORIGINAL) as string;
-        expect(patched.indexOf('Referer:')).toBeLessThan(patched.indexOf('Subtitle list:'));
+        expect(patched.indexOf('Referer:')).toBeLessThan(patched.indexOf('Origin:'));
+        expect(patched.indexOf('Origin:')).toBeLessThan(patched.indexOf('Subtitle list:'));
         expect(patched).toContain('"${pullwave_all_subs:-}"');
     });
 });
@@ -134,32 +159,51 @@ describe.skipIf(process.platform === 'win32')('patchDebugReferer and the audio o
     const printedWith = (audioLink: string): string => {
         const patched = patchDebugReferer(ORIGINAL) as string;
         const script = [
-            'player_function=debug',
-            `links="1080 >${VARIANT}"`,
-            `video_link="${VARIANT}"`,
+            patched.replace('case "$player_function" in', 'run_debug() {\ncase "$player_function" in').replace(/\besac$/, 'esac\n}'),
+            `player_function=debug`,
+            `_me_url="${MASTER}"`,
+            'miruro_media',
+            `_result="1080p Vid >${VARIANT}"`,
+            `links="1080p Vid >${VARIANT}"`,
+            `hls="$_me_hls"`,
             `audio_link="${audioLink}"`,
-            `_m3u8_master="${MASTER}"`,
             'sub_link=""',
             'refr="https://embed.example/"',
-            patched
+            'origin="https://embed.example"',
+            'select_quality',
+            'run_debug'
         ].join('\n');
         return execFileSync('sh', ['-c', script], { encoding: 'utf-8' });
     };
 
     it('hands the player the master when the audio is a track of its own, so the audio comes with the picture', () => {
-        expect(parseStreamOutput(printedWith(AUDIO))).toEqual({ url: MASTER, subtitleUrl: null, referer: 'https://embed.example/', subtitles: [] });
+        expect(parseStreamOutput(printedWith(AUDIO))).toEqual({
+            url: MASTER,
+            subtitleUrl: null,
+            referer: 'https://embed.example/',
+            origin: 'https://embed.example',
+            subtitles: []
+        });
     });
 
-    it('still prints the audio track where ani-cli prints it', () => {
-        expect(printedWith(AUDIO)).toBe(`All links:\n1080 >${VARIANT}\nSelected link:\n${MASTER}\nAudio:\n${AUDIO}\nSubtitles:\n\nReferer:\nhttps://embed.example/\nSubtitle list:\n\n`);
+    it('still prints the audio track where ani-cli prints it and restores hls to 1', () => {
+        expect(printedWith(AUDIO)).toBe(
+            `All links:\n1080p Vid >${VARIANT}\nSelected link:\n${MASTER}\nAudio:\n${AUDIO}\nSubtitles:\n\nReferer:\nhttps://embed.example/\nOrigin:\nhttps://embed.example\nSubtitle list:\n\n`
+        );
     });
 
     it('hands the player the selected link when the audio comes with the picture', () => {
-        expect(parseStreamOutput(printedWith(''))).toEqual({ url: VARIANT, subtitleUrl: null, referer: 'https://embed.example/', subtitles: [] });
+        expect(parseStreamOutput(printedWith(''))).toEqual({
+            url: VARIANT,
+            subtitleUrl: null,
+            referer: 'https://embed.example/',
+            origin: 'https://embed.example',
+            subtitles: []
+        });
     });
 
     it('keeps the variant in the list of all links, which is what the quality choice reads', () => {
-        expect(printedWith(AUDIO)).toContain(`All links:\n1080 >${VARIANT}\n`);
+        expect(printedWith(AUDIO)).toContain(`All links:\n1080p Vid >${VARIANT}\n`);
     });
 });
 
@@ -171,13 +215,22 @@ describe('parseSubtitleList', () => {
         return ['All links:', `1080 >${LINK}`, 'Selected link:', LINK, 'Subtitles:', 'https://s.example/en.vtt', 'Referer:', 'https://embed.example/', 'Subtitle list:', ...subtitles].join('\n');
     };
 
-    it('reads every subtitle the source offers, with the referer', () => {
+    it('reads every subtitle the source offers, with the referer and optional origin', () => {
         expect(parseSubtitleList(printed(ENGLISH, PORTUGUESE))).toEqual({
             referer: 'https://embed.example/',
             subtitles: [
                 { label: 'English', src: 'https://s.example/en.vtt' },
                 { label: 'Portuguese - Brazil', src: 'https://s.example/pt.vtt' }
             ]
+        });
+        expect(
+            parseSubtitleList(
+                ['Selected link:', LINK, 'Referer:', 'https://embed.example/', 'Origin:', 'https://origin.example', 'Subtitle list:', ENGLISH].join('\n')
+            )
+        ).toEqual({
+            referer: 'https://embed.example/',
+            origin: 'https://origin.example',
+            subtitles: [{ label: 'English', src: 'https://s.example/en.vtt' }]
         });
     });
 
@@ -206,9 +259,8 @@ describe('parseSubtitleList', () => {
     });
 
     it('does not mistake the list for a referer when the referer is empty', () => {
-        const output = ['Selected link:', LINK, 'Subtitles:', 'Referer:', 'Subtitle list:', ENGLISH].join('\n');
+        const output = ['Selected link:', LINK, 'Subtitles:', 'Referer:', 'Origin:', 'Subtitle list:', ENGLISH].join('\n');
         expect(parseSubtitleList(output)).toEqual({ referer: null, subtitles: [{ label: 'English', src: 'https://s.example/en.vtt' }] });
         expect(parseStreamOutput(output)).toEqual({ url: LINK, subtitleUrl: null, referer: null, subtitles: [{ label: 'English', src: 'https://s.example/en.vtt' }] });
     });
 });
-

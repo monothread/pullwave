@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { AniDownloadProgress, AniRunResult, AnimeAddRequest, AnimeDownloadRequest, AnimeJob } from '@shared/anime';
+import type { AniDownloadProgress, AniRunResult, AnimeAddRequest, AnimeDownloadRequest, AnimeJob, AnimeSearchResult } from '@shared/anime';
 import { ANIME_JOIN_STEP } from '@shared/anime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
@@ -24,7 +24,7 @@ function setup(
     settings: Partial<Settings> & { maxConcurrent?: number } = {},
     files: Record<string, number> = {},
     system: { platform?: NodeJS.Platform; downloads?: string; directories?: string[] } = {},
-    site: { provider: string | null } = { provider: null },
+    site: { provider: string | null; search?: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>> } = { provider: null },
     audio: {
         hasAudio?: (path: string) => Promise<boolean | null>;
         repairVideo?: (path: string) => Promise<RepairResult>;
@@ -74,6 +74,7 @@ function setup(
         sourceProvider: () => {
             return site.provider;
         },
+        search: site.search,
         ensureDirectory,
         removeDirectory,
         removeFile: audio.withoutRemoveFile ? undefined : removeFile,
@@ -2570,7 +2571,7 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(ANIME_MAX_TRIES).toBe(3);
     });
 
-    it.each(['NETWORK', 'BLOCKED', 'UNKNOWN'] as const)('queues the episode again, in the same place, when the run fails with %s', async (code) => {
+    it.each(['NETWORK', 'UNKNOWN'] as const)('queues the episode again, in the same place, when the run fails with %s', async (code) => {
         const { queue, downloads, db, updates } = setup({ maxConcurrent: 1 });
         queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
 
@@ -2622,6 +2623,40 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code, raw: 'Nothing to do.' } });
         expect(downloads).toHaveLength(2);
         expect(downloads[1]?.options.episode).toBe('2');
+    });
+
+    it('fails immediately on BLOCKED and holds remaining queued episodes without retrying', async () => {
+        const { queue, downloads, db, heldChanges } = setup({ maxConcurrent: 1 });
+        queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
+
+        downloads[0]?.finish({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        await settleResults();
+
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        expect(downloads).toHaveLength(1);
+        expect(queue.isHeld()).toBe(true);
+        expect(heldChanges).toEqual([true]);
+        expect(queue.list().map((job) => {
+            return [job.episode, job.status];
+        })).toEqual([['1', 'error'], ['2', 'queued']]);
+
+        queue.resumeAll();
+        expect(queue.isHeld()).toBe(false);
+        expect(heldChanges).toEqual([true, false]);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.episode).toBe('2');
+    });
+
+    it('does not hold the queue on BLOCKED when no other episodes are waiting', async () => {
+        const { queue, downloads, db } = setup({ maxConcurrent: 1 });
+        queue.enqueue({ ...REQUEST, episodes: ['1'] });
+
+        downloads[0]?.finish({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        await settleResults();
+
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        expect(downloads).toHaveLength(1);
+        expect(queue.isHeld()).toBe(false);
     });
 
     it('gives an episode three new tries when it is retried by hand, after it used its tries', async () => {
@@ -3018,6 +3053,103 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
 
             expect(queue.list()).toEqual(before);
             expect(downloads[0]?.cancel).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('resolving an anime whose searchIndex was reset after a provider switch', () => {
+        it('searches by query, updates searchIndex and source identity, and downloads the matched result', async () => {
+            const search = vi.fn(async () => {
+                return {
+                    status: 'done' as const,
+                    value: [
+                        { index: 1, title: 'Other Anime', sourceId: '1:other:1' },
+                        { index: 4, title: 'Naruto', sourceId: '20:miruro:20' }
+                    ]
+                };
+            });
+            const { queue, db, downloads } = setup(
+                {},
+                { [join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1', 'Naruto Episode 1.mp4')]: 100 },
+                {},
+                { provider: 'miruro.cx', search }
+            );
+            const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 2, sourceId: 'naruto-1', sourceProvider: 'hianime.at' });
+            db.invalidateOtherProvider('miruro.cx');
+            expect(db.getAnime(anime.id)?.searchIndex).toBe(0);
+
+            queue.downloadEpisodes(anime.id, ['1']);
+            await settleResults();
+
+            expect(search).toHaveBeenCalledWith('naruto');
+            expect(downloads).toHaveLength(1);
+            expect(downloads[0]?.options.index).toBe(4);
+            expect(db.getAnime(anime.id)).toMatchObject({ searchIndex: 4, sourceId: '20:miruro:20' });
+
+            downloads[0]?.finish(doneAt(join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1', 'Naruto Episode 1.mp4')));
+            await settleResults();
+            expect(db.getEpisode(1)?.status).toBe('done');
+        });
+
+        it('fails with NO_RESULTS when the anime cannot be matched on the new provider', async () => {
+            const search = vi.fn(async () => {
+                return {
+                    status: 'done' as const,
+                    value: [
+                        { index: 1, title: 'Bleach', sourceId: '269:b:269' },
+                        { index: 2, title: 'One Piece', sourceId: '21:op:21' }
+                    ]
+                };
+            });
+            const { queue, db, downloads } = setup({}, {}, {}, { provider: 'miruro.cx', search });
+            const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 0 });
+
+            queue.downloadEpisodes(anime.id, ['1']);
+            await settleResults();
+
+            expect(downloads).toHaveLength(0);
+            expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' } });
+        });
+
+        it('propagates search errors, supports cancelling before or after search resolves, and persists provider even without sourceId', async () => {
+            const failingSearch = vi.fn(async () => {
+                return { status: 'error' as const, error: { code: 'NO_SOURCES' as const, raw: 'no sources' } };
+            });
+            const failed = setup({}, {}, {}, { provider: 'miruro.cx', search: failingSearch });
+            const failedAnime = failed.db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 0 });
+            failed.queue.downloadEpisodes(failedAnime.id, ['1']);
+            await settleResults();
+            expect(failed.db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_SOURCES', raw: 'no sources' } });
+
+            let finishSearch: (result: AniRunResult<AnimeSearchResult[]>) => void = () => {
+                return undefined;
+            };
+            const pendingSearch = vi.fn(() => {
+                return new Promise<AniRunResult<AnimeSearchResult[]>>((resolve) => {
+                    finishSearch = resolve;
+                });
+            });
+            const cancelling = setup({}, {}, {}, { provider: 'miruro.cx', search: pendingSearch });
+            const cancellingAnime = cancelling.db.upsertAnime({ title: 'Bleach', query: 'bleach', searchIndex: 0 });
+            cancelling.queue.downloadEpisodes(cancellingAnime.id, ['1']);
+            cancelling.queue.cancel(1);
+            finishSearch({ status: 'done', value: [{ index: 1, title: 'Bleach', sourceId: '269:b:269' }] });
+            await settleResults();
+            expect(cancelling.downloads).toHaveLength(0);
+            expect(cancelling.db.getEpisode(1)?.status).toBe('cancelled');
+
+            const noIdSearch = vi.fn(async () => {
+                return { status: 'done' as const, value: [{ index: 3, title: 'One Piece' }] };
+            });
+            const innerCancel = setup({}, {}, {}, { provider: 'miruro.cx', search: noIdSearch });
+            const opAnime = innerCancel.db.upsertAnime({ title: 'One Piece', query: 'one piece', searchIndex: 0 });
+            innerCancel.queue.downloadEpisodes(opAnime.id, ['1']);
+            await settleResults();
+            expect(innerCancel.downloads).toHaveLength(1);
+            innerCancel.db.invalidateOtherProvider('miruro.cx');
+            expect(innerCancel.db.getAnime(opAnime.id)?.searchIndex).toBe(3);
+
+            innerCancel.queue.cancel(1);
+            expect(innerCancel.downloads[0]?.cancel).toHaveBeenCalledTimes(1);
         });
     });
 });

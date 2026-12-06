@@ -14,6 +14,11 @@ describe('sourceIdNumber', () => {
     it('gives the whole id when it has no number at its end', () => {
         expect(sourceIdNumber('nisekoi')).toBe('nisekoi');
     });
+
+    it('gives the leading AniList number for composite Miruro ids', () => {
+        expect(sourceIdNumber('120377:CvquRGxFyQReHEu9xcgFmybYAC1Wxf8j:42310')).toBe('120377');
+        expect(sourceIdNumber('21:o8FU9Se7l1zWPEIo28kel7S1tthb6ldF:')).toBe('21');
+    });
 });
 
 describe('sourceQualifier', () => {
@@ -37,6 +42,10 @@ describe('sourceQualifier', () => {
     it('is all the words of the id for an empty title', () => {
         expect(sourceQualifier('', '603')).toBe('603');
         expect(sourceQualifier('', 'one-piece-12')).toBe('one piece');
+    });
+
+    it('is null for composite Miruro ids so raw opaque ids are not shown as qualifiers', () => {
+        expect(sourceQualifier('Cyberpunk: Edgerunners', '120377:CvquRGxFyQReHEu9xcgFmybYAC1Wxf8j:42310')).toBeNull();
     });
 });
 
@@ -89,6 +98,18 @@ describe('tellResultsApart', () => {
     it('keeps the order and the positions', () => {
         const results = [result(5, 'A', 'a-season-3-9'), result(7, 'A', 'a-1')];
         expect(tellResultsApart(results).map((entry) => { return [entry.index, entry.title]; })).toEqual([[5, 'A (season 3)'], [7, 'A']]);
+    });
+
+    it('disambiguates duplicate titles with composite Miruro ids using the AniList id number', () => {
+        const results = [
+            result(1, 'Same Show', '101921:abc123:37999'),
+            result(2, 'Same Show', '112641:def456:40591')
+        ];
+        expect(
+            tellResultsApart(results).map((entry) => {
+                return entry.title;
+            })
+        ).toEqual(['Same Show (101921)', 'Same Show (112641)']);
     });
 
     it('is empty for an empty list', () => {

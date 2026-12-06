@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_SUBTITLE_BYTES } from '@shared/anime';
 import {
+    assToWebVtt,
     defaultSubtitleFileSystem,
     DEFAULT_SUBTITLE_LABEL,
     deleteTranslatedSubtitle,
@@ -12,10 +13,12 @@ import {
     importSubtitle,
     listSubtitleFiles,
     listSubtitleTracks,
+    normalizeDownloadedSubtitles,
     resolveSubtitlePath,
     sourceLabelKey,
     sourceLabelOf,
     sourceSubtitlePath,
+    sourceSubtitleToWebVtt,
     subtitleFilesOf,
     toWebVtt,
     translatedSubtitlePath,
@@ -364,6 +367,7 @@ describe('toWebVtt', () => {
 
     it('converts SubRip: the comma of the times becomes a dot and the milliseconds have three digits', () => {
         expect(toWebVtt(SRT)).toBe('WEBVTT\n\n1\n00:00:01.500 --> 00:00:03.000\nHello\n\n2\n00:00:04.500 --> 00:00:06.250\nBye\n');
+        expect(toWebVtt('1\n1:02:03.5 --> 1:02:04,25\nShort\n')).toBe('WEBVTT\n\n1\n01:02:03.500 --> 01:02:04.250\nShort\n');
     });
 
     it('does not touch commas in the text of a cue', () => {
@@ -568,6 +572,81 @@ describe('deleteTranslatedSubtitle', () => {
             }
         };
         expect(deleteTranslatedSubtitle(VIDEO, 'translated-Spanish', files)).toEqual({ ok: false, reason: 'unreadable' });
+    });
+});
+
+describe('assToWebVtt, sourceSubtitleToWebVtt, and normalizeDownloadedSubtitles', () => {
+    const ASS = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        '',
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,{\\pos(960,980)\\i1}Hello, world\\NLine 2{\\i0}',
+        'Dialogue: 0,0:00:04.00,0:00:05.00,Sign,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}',
+        'Dialogue: 0,0:01:02.05,0:01:05.99,Default,,0,0,0,,Spaces\\hkept'
+    ].join('\r\n');
+
+    it('converts ASS/SSA events to WebVTT, preserving commas, converting line breaks and stripping override tags and drawings', () => {
+        expect(assToWebVtt(ASS)).toBe('WEBVTT\n\n00:00:01.250 --> 00:00:03.500\nHello, world\nLine 2\n\n00:01:02.050 --> 00:01:05.990\nSpaces kept\n');
+    });
+
+    it('returns null for invalid or empty ASS input', () => {
+        expect(assToWebVtt('not ass')).toBeNull();
+        expect(assToWebVtt('[Script Info]\nDialogue: 0,0:00:01.00,0:00:02.00')).toBeNull();
+    });
+
+    it('converts VTT, SRT, and ASS via sourceSubtitleToWebVtt', () => {
+        expect(sourceSubtitleToWebVtt('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n')).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n');
+        expect(sourceSubtitleToWebVtt('1\n00:00:01,000 --> 00:00:02,000\nHi\n')).toBe('WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nHi\n');
+        expect(sourceSubtitleToWebVtt(ASS)).toBe('WEBVTT\n\n00:00:01.250 --> 00:00:03.500\nHello, world\nLine 2\n\n00:01:02.050 --> 00:01:05.990\nSpaces kept\n');
+        expect(sourceSubtitleToWebVtt('garbage')).toBeNull();
+    });
+
+    it('normalizes downloaded ASS and SRT files on disk to WebVTT while leaving existing WebVTT, garbage, unreadable, and oversized files untouched', () => {
+        const defaultVtt = join(DIR, 'Naruto Episode 1.vtt');
+        const assTrack = join(DIR, 'Naruto Episode 1.subtitle-English.vtt');
+        const srtTrack = join(DIR, 'Naruto Episode 1.subtitle-Spanish.vtt');
+        const vttTrack = join(DIR, 'Naruto Episode 1.subtitle-Portuguese.vtt');
+        const badTrack = join(DIR, 'Naruto Episode 1.subtitle-French.vtt');
+        const hugeTrack = join(DIR, 'Naruto Episode 1.subtitle-German.vtt');
+        const missingTrack = join(DIR, 'Naruto Episode 1.subtitle-Italian.vtt');
+        const baseFiles = memory({
+            [VIDEO]: 'v',
+            [defaultVtt]: ASS,
+            [assTrack]: ASS,
+            [srtTrack]: SRT,
+            [vttTrack]: 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOi\n',
+            [badTrack]: '<html>403 Forbidden</html>',
+            [hugeTrack]: `${ASS}${'a'.repeat(MAX_SUBTITLE_BYTES)}`,
+            [missingTrack]: ASS
+        });
+        const readSpy = vi.fn((path: string) => {
+            return path === missingTrack ? null : baseFiles.read(path);
+        });
+        const files: SubtitleFileSystem & { written: Record<string, string> } = { ...baseFiles, read: readSpy };
+
+        normalizeDownloadedSubtitles(VIDEO, files);
+
+        expect(files.written[defaultVtt]).toBe('WEBVTT\n\n00:00:01.250 --> 00:00:03.500\nHello, world\nLine 2\n\n00:01:02.050 --> 00:01:05.990\nSpaces kept\n');
+        expect(files.written[assTrack]).toBe('WEBVTT\n\n00:00:01.250 --> 00:00:03.500\nHello, world\nLine 2\n\n00:01:02.050 --> 00:01:05.990\nSpaces kept\n');
+        expect(files.written[srtTrack]).toBe('WEBVTT\n\n1\n00:00:01.500 --> 00:00:03.000\nHello\n\n2\n00:00:04.500 --> 00:00:06.250\nBye\n');
+        expect(files.written[vttTrack]).toBeUndefined();
+        expect(files.written[badTrack]).toBeUndefined();
+        expect(files.written[hugeTrack]).toBeUndefined();
+        expect(files.written[missingTrack]).toBeUndefined();
+        expect(readSpy).not.toHaveBeenCalledWith(hugeTrack);
+    });
+
+    it('handles ASS edge cases: blank line collapse, HTML escaping, case-insensitive headers, custom Format order, 3-digit ms, and invalid timestamps', () => {
+        const edge = [
+            '  [EVENTS]',
+            'format: Text, Start, End, Layer',
+            'dialogue: <sigh> & A\\N\\N  \\NB,0:00:01.125,0:00:02.50,0',
+            'dialogue: bad,invalid,0:00:03.00,0',
+            'dialogue: {\\an8},0:00:03.00,0:00:04.00,0'
+        ].join('\n');
+        expect(assToWebVtt(edge)).toBe('WEBVTT\n\n00:00:01.125 --> 00:00:02.500\n&lt;sigh> &amp; A\nB\n');
     });
 });
 

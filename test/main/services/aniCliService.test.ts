@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { patchAniCli } from '@main/services/aniPatches';
+import { SELECTION_LINES } from '../../helpers/aniCliScripts';
 import { MAX_SEARCH_RESULTS, type AniRunResult } from '@shared/anime';
 import { AniCliLocator, type AniLocations, type AniPrograms, type AniTools, type AniToolsFs } from '@main/services/aniCliLocator';
 import { AniCliService, type AniDownloadOptions } from '@main/services/aniCliService';
@@ -136,12 +137,7 @@ function setup(results: Array<AniRunResult<AniRunOutcome>>, scriptExists: Array<
 }
 
 describe('AniCliService subtitles', () => {
-    const PATCHABLE = [
-        '# header',
-        'hianime_m3u8() {',
-        `    sub_link="$(printf "%s" "$_json" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g' | grep -m 1 '"default":true' | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"`,
-        '}'
-    ].join('\n');
+    const PATCHABLE = ['# header', 'miruro_media() {', SELECTION_LINES, '}'].join('\n');
 
     it('passes the languages to try to ani-cli', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0 }))], [true], { subtitleLabels: () => { return ['Portuguese', 'English']; } });

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { MAX_SEARCH_RESULTS, type AniRunResult, type AnimeAudioCheckResponse, type AnimeRepairResponse, type AnimeCheckResponse, type AnimeCheckState, type AnimeImportResponse, type AnimeMigrationResponse, type AnimeScheduleResponse, type AnimeSearchListing, type AnimeSubtitleCheckResponse, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack, type LibraryAnime, type SubtitleEstimateResponse, type SubtitleGenerateEstimateResponse, type SubtitleGenerateResponse, type SubtitleJobs, type SubtitleTranslatableResponse, type SubtitleTranslateResponse } from '@shared/anime';
 import type { ResolvedStream } from '@main/services/aniStream';
 import { IPC } from '@shared/constants';
-import { MAX_EPISODES_PER_REQUEST, MAX_SCHEDULE_SPAN_SECONDS, MAX_TEXT_LENGTH, parseDownloadRequest, parseHistoryRequest, parseProgress, parseScheduleRequest, registerAnimeHandlers, type AnimeHandlerDependencies } from '@main/ipc/registerAnimeHandlers';
+import { asSourceId, MAX_EPISODES_PER_REQUEST, MAX_SCHEDULE_SPAN_SECONDS, MAX_TEXT_LENGTH, parseDownloadRequest, parseHistoryRequest, parseProgress, parseScheduleRequest, registerAnimeHandlers, type AnimeHandlerDependencies } from '@main/ipc/registerAnimeHandlers';
 import type { IpcMainLike } from '@main/ipc/registerHandlers';
 import { AnimeDb } from '@main/services/animeDb';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
@@ -2370,5 +2370,75 @@ describe('parseHistoryRequest', () => {
         expect(parseHistoryRequest({ ...valid, index: '1' })).toBeNull();
         expect(parseHistoryRequest({ ...valid, episode: 'x' })).toBeNull();
         expect(parseHistoryRequest({ ...valid, episode: 3 })).toBeNull();
+    });
+});
+
+describe('asSourceId and provider synchronization', () => {
+    it('accepts Miruro composite IDs and legacy IDs while rejecting unsafe or malformed values', () => {
+        expect(asSourceId('120377:594f4d862712c6b5d0247a30:42310')).toBe('120377:594f4d862712c6b5d0247a30:42310');
+        expect(asSourceId('21:abc:')).toBe('21:abc:');
+        expect(asSourceId('one-piece-100')).toBe('one-piece-100');
+        expect(asSourceId(':leading')).toBeNull();
+        expect(asSourceId('../escape')).toBeNull();
+        expect(asSourceId('has space')).toBeNull();
+        expect(asSourceId('')).toBeNull();
+        expect(asSourceId('a'.repeat(202))).toBeNull();
+        expect(asSourceId(123)).toBeNull();
+    });
+
+    it('preserves Miruro composite sourceId in parseDownloadRequest', () => {
+        expect(
+            parseDownloadRequest({
+                title: 'Cyberpunk: Edgerunners',
+                query: 'cyberpunk',
+                index: 1,
+                episodes: ['1'],
+                sourceId: '120377:594f4d862712c6b5d0247a30:42310'
+            })
+        ).toEqual({
+            title: 'Cyberpunk: Edgerunners',
+            query: 'cyberpunk',
+            index: 1,
+            episodes: ['1'],
+            sourceId: '120377:594f4d862712c6b5d0247a30:42310'
+        });
+    });
+
+    it('synchronizes sourceProvider on status, library, entry, history, and download season checks', () => {
+        const ipc = makeIpc();
+        const db = new AnimeDb(':memory:', () => {
+            return 5;
+        });
+        const old = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 3, sourceId: 'naruto-1', sourceProvider: 'hianime.at' });
+        db.setSeries(old.id, 'Naruto', 1);
+        const sourceProvider = vi.fn(() => {
+            return 'miruro.cx';
+        });
+        const base = setup();
+        registerAnimeHandlers(ipc.ipcMain, {
+            ...base.deps,
+            db,
+            sourceProvider
+        });
+
+        ipc.call(IPC.animeStatus);
+        ipc.call(IPC.animeLibrary);
+        ipc.call(IPC.animeLibraryEntry, old.id);
+        ipc.call(IPC.animeHistoryList);
+        ipc.call(IPC.animeHistoryRecord, { title: 'Naruto', query: 'naruto', index: 2, episode: '1' });
+        const downloadRes = ipc.call(IPC.animeDownload, {
+            title: 'Naruto',
+            query: 'naruto',
+            index: 1,
+            episodes: ['2'],
+            sourceId: '20:miruro:20',
+            series: 'Naruto',
+            season: 1
+        });
+
+        expect(sourceProvider).toHaveBeenCalledTimes(6);
+        expect(downloadRes).toMatchObject({ ok: true });
+        expect(db.listHistory()).toEqual([{ id: 1, title: 'Naruto', query: 'naruto', searchIndex: 2, episode: '1', openedAt: 5, watchedAt: 5 }]);
+        db.close();
     });
 });

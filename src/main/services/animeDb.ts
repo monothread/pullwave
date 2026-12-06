@@ -105,7 +105,8 @@ const MIGRATIONS: readonly string[] = [
     ALTER TABLE anime ADD COLUMN source_provider TEXT;
     CREATE INDEX anime_source_id ON anime (source_id, audio);`,
     `ALTER TABLE anime_history ADD COLUMN watched_at INTEGER;`,
-    `ALTER TABLE episode ADD COLUMN no_audio INTEGER;`
+    `ALTER TABLE episode ADD COLUMN no_audio INTEGER;`,
+    `ALTER TABLE anime_history ADD COLUMN source_provider TEXT;`
 ];
 
 export const MAX_HISTORY_ENTRIES = 50;
@@ -321,11 +322,18 @@ export class AnimeDb {
         if (input.sourceId !== undefined && input.sourceId !== null && input.sourceId !== '') {
             return this.upsertBySourceId(input, input.sourceId);
         }
+        const provider = input.sourceProvider ?? null;
         const known = this.byTitle(input.title);
         if (known !== null) {
-            return this.updateAnime(known, 'query = ?, search_index = ?', input.query, input.searchIndex);
+            return this.updateAnime(
+                known,
+                'query = ?, search_index = ?, source_provider = COALESCE(?, source_provider)',
+                input.query,
+                input.searchIndex,
+                provider
+            );
         }
-        return this.insertAnime(input.title, input.query, input.searchIndex);
+        return this.insertAnime(input.title, input.query, input.searchIndex, null, provider);
     }
 
     private byTitle(title: string): Row | null {
@@ -362,13 +370,17 @@ export class AnimeDb {
         if (known) {
             return this.updateAnime(known, 'query = ?, search_index = ?, source_provider = COALESCE(source_provider, ?)', input.query, input.searchIndex, provider);
         }
-        const legacy = this.one(`SELECT * FROM anime WHERE title = ? AND source_id IS NULL AND search_index = ? ORDER BY ${SUBTITLED_FIRST} LIMIT 1`, input.title, input.searchIndex);
+        const legacy = this.one(
+            `SELECT * FROM anime WHERE title = ? AND source_id IS NULL AND (search_index = ? OR search_index = 0) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
+            input.title,
+            input.searchIndex
+        );
         if (legacy) {
-            return this.updateAnime(legacy, 'source_id = ?, source_provider = ?, query = ?', sourceId, provider, input.query);
+            return this.updateAnime(legacy, 'source_id = ?, source_provider = ?, query = ?, search_index = ?', sourceId, provider, input.query, input.searchIndex);
         }
         if (provider !== null) {
             const moved = this.one(
-                `SELECT * FROM anime WHERE title = ? AND source_provider IS NOT NULL AND source_provider != ? ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
+                `SELECT * FROM anime WHERE title = ? AND ((source_provider IS NOT NULL AND source_provider != ?) OR (source_provider IS NULL AND search_index = 0)) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
                 input.title,
                 provider
             );
@@ -546,28 +558,36 @@ export class AnimeDb {
         this.run('UPDATE anime SET search_index = ? WHERE id = ?', searchIndex, animeId);
     }
 
-    updateSourceIdentity(animeId: number, sourceId: string, sourceProvider: string | null): void {
+    invalidateOtherProvider(provider: string): void {
+        this.run('UPDATE anime SET search_index = 0 WHERE search_index > 0 AND (source_provider IS NULL OR source_provider != ?)', provider);
+        this.run('UPDATE anime_history SET search_index = 0 WHERE search_index > 0 AND (source_provider IS NULL OR source_provider != ?)', provider);
+    }
+
+    updateSourceIdentity(animeId: number, sourceId: string | null, sourceProvider: string | null): void {
         const current = this.one('SELECT source_id, source_provider FROM anime WHERE id = ?', animeId);
         if (current === null) {
             return;
         }
         const currentId = nullableText(current, 'source_id');
         const currentProvider = nullableText(current, 'source_provider');
+        const nextId = sourceId ?? currentId;
         const nextProvider = sourceProvider ?? currentProvider;
-        if (currentId === sourceId && currentProvider === nextProvider) {
+        if (currentId === nextId && currentProvider === nextProvider) {
             return;
         }
-        const conflict = this.one(
-            'SELECT id FROM anime WHERE id != ? AND source_id = ? AND (source_provider IS NULL OR ? IS NULL OR source_provider = ?) LIMIT 1',
-            animeId,
-            sourceId,
-            nextProvider,
-            nextProvider
-        );
-        if (conflict !== null) {
-            return;
+        if (nextId !== null) {
+            const conflict = this.one(
+                'SELECT id FROM anime WHERE id != ? AND source_id = ? AND (source_provider IS NULL OR ? IS NULL OR source_provider = ?) LIMIT 1',
+                animeId,
+                nextId,
+                nextProvider,
+                nextProvider
+            );
+            if (conflict !== null) {
+                return;
+            }
         }
-        this.run('UPDATE anime SET source_id = ?, source_provider = ? WHERE id = ?', sourceId, nextProvider, animeId);
+        this.run('UPDATE anime SET source_id = ?, source_provider = ? WHERE id = ?', nextId, nextProvider, animeId);
     }
 
     updates(limit = 200): AnimeUpdateEntry[] {
@@ -664,7 +684,7 @@ export class AnimeDb {
                 `SELECT * FROM anime WHERE (
                     (source_id = ? AND (source_provider IS NULL OR ? IS NULL OR source_provider = ?))
                     OR (title = ? AND source_id IS NULL)
-                    OR (title = ? AND ? IS NOT NULL AND source_provider IS NOT NULL AND source_provider != ?)
+                    OR (title = ? AND ? IS NOT NULL AND ((source_provider IS NOT NULL AND source_provider != ?) OR (source_provider IS NULL AND search_index = 0)))
                  ) ORDER BY (source_id = ?) DESC, ${SUBTITLED_FIRST} LIMIT 1`,
                 sourceId,
                 provider,
@@ -773,31 +793,33 @@ export class AnimeDb {
         );
     }
 
-    recordHistory(request: AnimeHistoryRequest): void {
+    recordHistory(request: AnimeHistoryRequest, sourceProvider: string | null = null): void {
         const now = this.now();
         const watchedAt = request.episode === null ? null : now;
         const known = this.one(`SELECT id FROM anime_history WHERE title = ? ORDER BY ${SUBTITLED_FIRST} LIMIT 1`, request.title);
         if (known === null) {
             this.run(
-                'INSERT INTO anime_history (title, query, search_index, audio, episode, opened_at, watched_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO anime_history (title, query, search_index, audio, episode, opened_at, watched_at, source_provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 request.title,
                 request.query,
                 request.index,
                 STORED_AUDIO,
                 request.episode,
                 now,
-                watchedAt
+                watchedAt,
+                sourceProvider
             );
         } else {
             const id = numeric(known, 'id');
             this.run(
-                `UPDATE anime_history SET query = ?, search_index = ?, episode = COALESCE(?, episode), opened_at = ?, watched_at = COALESCE(?, watched_at)
+                `UPDATE anime_history SET query = ?, search_index = ?, episode = COALESCE(?, episode), opened_at = ?, watched_at = COALESCE(?, watched_at), source_provider = COALESCE(?, source_provider)
                  WHERE id = ?`,
                 request.query,
                 request.index,
                 request.episode,
                 now,
                 watchedAt,
+                sourceProvider,
                 id
             );
             this.run('DELETE FROM anime_history WHERE title = ? AND id != ?', request.title, id);

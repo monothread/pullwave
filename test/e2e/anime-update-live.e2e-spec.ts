@@ -61,7 +61,7 @@ test('updates ani-cli from the settings, showing each step on its card, and uses
     await page.getByRole('navigation', { name: 'Anime' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
     const block = page.getByTestId('programs-block-anime');
     const row = block.getByTestId('program-anicli');
-    await expect(row).toContainText('version 5.1.8');
+    await expect(row).toContainText('version 5.2.0');
 
     await block.getByRole('button', { name: 'CHECK FOR NEW VERSIONS' }).click();
     const update = row.getByRole('button', { name: /^ani-cli: UPDATE TO [0-9a-f]{7}$/ });

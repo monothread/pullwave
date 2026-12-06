@@ -95,13 +95,13 @@ describe('the versions the app is made with', () => {
         });
     });
 
-    it('are ani-cli 5.1.8 at one commit, the same script on both systems', () => {
+    it('are ani-cli 5.2.0 at one commit, the same script on both systems', () => {
         const expected = {
             id: 'anicli',
-            version: '8527f185a12c6b5d0247a30b2217000dd65457fe',
-            url: 'https://raw.githubusercontent.com/pystardust/ani-cli/8527f185a12c6b5d0247a30b2217000dd65457fe/ani-cli',
-            sha256: '24ada974b567789da4ea51f9f92ec5b975b43fc0e999543f9053bcf5a628105c',
-            sizeBytes: 31_360,
+            version: '90238a891fbf96291b7dccf8f2fb2fa16638ddb0',
+            url: 'https://raw.githubusercontent.com/pystardust/ani-cli/90238a891fbf96291b7dccf8f2fb2fa16638ddb0/ani-cli',
+            sha256: '60f10c12f2397811d137a76156555803d0913985fe73499dafda1a84771fe917',
+            sizeBytes: 33_517,
             format: 'raw',
             stripComponents: 0,
             exclude: [],
@@ -113,11 +113,11 @@ describe('the versions the app is made with', () => {
     });
 
     it('say what the script of ani-cli is: its commit, checksum, size, the version it says and the site it reads', () => {
-        expect(ANICLI_BASE_COMMIT).toBe('8527f185a12c6b5d0247a30b2217000dd65457fe');
-        expect(ANICLI_BASE_SHA256).toBe('24ada974b567789da4ea51f9f92ec5b975b43fc0e999543f9053bcf5a628105c');
-        expect(ANICLI_BASE_SIZE).toBe(31_360);
-        expect(ANICLI_BASE_VERSION).toBe('5.1.8');
-        expect(ANICLI_BASE_PROVIDER).toBe('hianime.at');
+        expect(ANICLI_BASE_COMMIT).toBe('90238a891fbf96291b7dccf8f2fb2fa16638ddb0');
+        expect(ANICLI_BASE_SHA256).toBe('60f10c12f2397811d137a76156555803d0913985fe73499dafda1a84771fe917');
+        expect(ANICLI_BASE_SIZE).toBe(33_517);
+        expect(ANICLI_BASE_VERSION).toBe('5.2.0');
+        expect(ANICLI_BASE_PROVIDER).toBe('miruro.cx');
     });
 
     it('are busybox 1.35.0 on Linux and busybox-w32 on Windows, one file each', () => {

@@ -26,7 +26,7 @@ import { executableName, type BinaryResolver } from './services/binaryResolver';
 import type { AniCliCheck, ProgramTools } from './services/tools/programTools';
 import { probeAniCli } from './services/aniUpdateProbe';
 import type { MediaSource } from './services/mediaProtocol';
-import { createStreamHandler, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
+import { createStreamHandler, resolveOriginHeader, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
 import { removeFiles } from './services/partialFiles';
 import { refreshEpisodeMetadata } from './services/episodeMetadata';
 import { importLibrary } from './services/libraryImport';
@@ -44,7 +44,7 @@ import { checkSubtitles } from './services/subtitleCheck';
 import { canBeTranslated, estimateSubtitleTranslation, translateEpisodeSubtitle, type LlmAccess } from './services/subtitleTranslation';
 import { createTranslatedBatches } from './services/subtitleTranslator';
 import { SubtitleTranslationQueue } from './services/subtitleTranslationQueue';
-import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
+import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
 
 export const REMOVE_RETRY_MS = 500;
 
@@ -69,7 +69,7 @@ export interface AnimeRuntimeOptions {
     openFolder?: (path: string) => void;
     chooseSubtitleFile?: () => Promise<string | null>;
     subtitleFiles?: SubtitleFileSystem;
-    fetchSubtitleText?: (url: string, referer: string | null) => Promise<string | null>;
+    fetchSubtitleText?: (url: string, referer: string | null, origin?: string | null) => Promise<string | null>;
     getLlmToken?: (slot: LlmTokenSlot) => string | null;
     llmFetch?: LlmFetch;
     speechFetch?: LlmFetch;
@@ -106,11 +106,20 @@ function fileSize(path: string): number | null {
 
 export const SUBTITLE_FETCH_TIMEOUT_MS = 10000;
 
-export async function fetchSubtitleText(url: string, referer: string | null, timeoutMs: number = SUBTITLE_FETCH_TIMEOUT_MS): Promise<string | null> {
+export async function fetchSubtitleText(
+    url: string,
+    referer: string | null,
+    timeoutMs: number = SUBTITLE_FETCH_TIMEOUT_MS,
+    origin: string | null = null
+): Promise<string | null> {
     try {
         const headers: Record<string, string> = { 'User-Agent': STREAM_USER_AGENT };
         if (referer !== null) {
             headers.Referer = referer;
+        }
+        const resolvedOrigin = resolveOriginHeader(referer, origin);
+        if (resolvedOrigin !== null) {
+            headers.Origin = resolvedOrigin;
         }
         const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
         return response.ok ? await response.text() : null;
@@ -166,6 +175,16 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         };
     };
     const service = new AniCliService({ locator, customScriptPath, subtitleLabels: aniSubtitleLabels, tools: aniTools });
+    let syncedProvider: string | null = null;
+    const currentProvider = (): string | null => {
+        const provider = locator.readProvider(customScriptPath());
+        if (provider !== null && provider !== syncedProvider) {
+            syncedProvider = provider;
+            db.invalidateOtherProvider(provider);
+        }
+        return provider;
+    };
+    currentProvider();
     const checkScript: AniCliCheck = (scriptPath, onStep) => {
         const probeLocator = new AniCliLocator(
             { scriptsDir: options.scriptsDir, dataDir: join(animeDir, 'update-check') },
@@ -190,8 +209,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
     };
     const queue = new AnimeDownloadQueue({
         db,
-        sourceProvider: () => {
-            return service.provider;
+        sourceProvider: currentProvider,
+        search: (query) => {
+            return service.search(query);
         },
         download: (request) => {
             return service.download(request);
@@ -213,7 +233,12 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             rmSync(path, { force: true });
         },
         onEpisodeDownloaded: (episodeId) => {
-            refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
+            const episode = db.getEpisode(episodeId);
+            const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
+            if (episode?.filePath) {
+                normalizeDownloadedSubtitles(episode.filePath, subtitleFiles);
+            }
+            refreshEpisodeMetadata(db, episodeId, subtitleFiles, options.platform);
             void autoTranslation.episodeDownloaded(episodeId);
         },
         hasAudio: (path) => {
@@ -468,9 +493,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         episodes: (query, index) => {
             return service.episodes(query, index);
         },
-        sourceProvider: () => {
-            return service.provider;
-        },
+        sourceProvider: currentProvider,
         isEnabled: () => {
             return options.getSettings().animeCheckNewEpisodes;
         },
@@ -549,6 +572,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 list: listSchedule
             },
             streams,
+            sourceProvider: currentProvider,
             streamQuality: () => {
                 return options.getSettings().animeQuality;
             },
@@ -729,6 +753,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     return filePath === null ? { ok: false, reason: 'missing' } : deleteTranslatedSubtitle(filePath, trackId, options.subtitleFiles);
                 },
                 check: async (episodeId) => {
+                    currentProvider();
                     const episode = db.getEpisode(episodeId);
                     const anime = episode ? db.getAnime(episode.animeId) : null;
                     if (!episode || !anime) {
@@ -744,7 +769,16 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                         quality: () => {
                             return options.getSettings().animeQuality;
                         },
-                        fetchText: options.fetchSubtitleText ?? fetchSubtitleText,
+                        sourceProvider: currentProvider,
+                        updateAnimeSource: (animeId, searchIndex, sourceId, sourceProvider) => {
+                            db.updateSearchIndex(animeId, searchIndex);
+                            if (sourceId !== null || sourceProvider !== null) {
+                                db.updateSourceIdentity(animeId, sourceId, sourceProvider);
+                            }
+                        },
+                        fetchText: options.fetchSubtitleText ?? ((url, referer, origin) => {
+                            return fetchSubtitleText(url, referer, SUBTITLE_FETCH_TIMEOUT_MS, origin ?? null);
+                        }),
                         files: options.subtitleFiles
                     });
                 }

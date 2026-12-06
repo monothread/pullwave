@@ -1997,14 +1997,28 @@ describe('fetchSubtitleText', () => {
     });
 
     it('reads the text, asking the way a browser does and with the site the source expects', async () => {
-        expect(await fetchSubtitleText(`${origin}/ok.vtt`, 'https://embed.example/')).toBe('WEBVTT\n');
+        expect(await fetchSubtitleText(`${origin}/ok.vtt`, 'https://embed.example/path')).toBe('WEBVTT\n');
         expect(lastHeaders['user-agent']).toMatch(/^Mozilla\/5\.0 .*Chrome\//);
-        expect(lastHeaders.referer).toBe('https://embed.example/');
+        expect(lastHeaders.referer).toBe('https://embed.example/path');
+        expect(lastHeaders.origin).toBe('https://embed.example');
+    });
+
+    it('sends an explicit Origin header when provided and omits Origin for invalid or non-HTTP referers', async () => {
+        expect(await fetchSubtitleText(`${origin}/ok.vtt`, 'https://embed.example/path', SUBTITLE_FETCH_TIMEOUT_MS, 'https://krussdomi.com/')).toBe('WEBVTT\n');
+        expect(lastHeaders.referer).toBe('https://embed.example/path');
+        expect(lastHeaders.origin).toBe('https://krussdomi.com');
+
+        expect(await fetchSubtitleText(`${origin}/ok.vtt`, 'data:text/plain,bad')).toBe('WEBVTT\n');
+        expect(lastHeaders.origin).toBeUndefined();
+
+        expect(await fetchSubtitleText(`${origin}/ok.vtt`, 'https://embed.example/', SUBTITLE_FETCH_TIMEOUT_MS, '')).toBe('WEBVTT\n');
+        expect(lastHeaders.origin).toBe('https://embed.example');
     });
 
     it('asks without a referer when the source gave none', async () => {
         expect(await fetchSubtitleText(`${origin}/ok.vtt`, null)).toBe('WEBVTT\n');
         expect(lastHeaders.referer).toBeUndefined();
+        expect(lastHeaders.origin).toBeUndefined();
     });
 
     it('gives null for an answer that is not a success, for an address that does not answer and for one that is not an address', async () => {
@@ -2864,5 +2878,149 @@ describe('createAnimeRuntime automatic translation of downloaded episodes', () =
 
         expect(calls).toEqual([]);
         expect(existsSync(join(root, 'Downloads', 'Pullwave Anime', 'Fake Anime', 'Episode 1', 'Fake Anime Episode 1.translated-Spanish.vtt'))).toBe(false);
+    });
+
+    it.runIf(process.platform === 'linux')('detects provider switches on startup and at runtime, invalidating stale search indices', () => {
+        const { root, options: base } = options({ platform: 'linux' });
+        const scriptA = join(root, 'ani-cli-a');
+        const scriptB = join(root, 'ani-cli-b');
+        writeFileSync(scriptA, '#!/bin/sh\nbase_api="https://hianime.at"\n');
+        writeFileSync(scriptB, '#!/bin/sh\nmiruro_base="https://miruro.cx"\n');
+        let activeScript = scriptA;
+        const runtime = open({
+            ...base,
+            programs: {
+                pathOf: (id) => {
+                    return id === 'anicli' ? activeScript : null;
+                }
+            }
+        }) as AnimeRuntime;
+        const anime = runtime.db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 3, sourceId: 'naruto-1', sourceProvider: 'hianime.at' });
+        runtime.db.recordHistory({ title: 'Naruto', query: 'naruto', index: 3, episode: '1' }, 'hianime.at');
+
+        expect(runtime.handlers.sourceProvider?.()).toBe('hianime.at');
+        expect(runtime.db.getAnime(anime.id)?.searchIndex).toBe(3);
+
+        activeScript = scriptB;
+        expect(runtime.handlers.sourceProvider?.()).toBe('miruro.cx');
+        expect(runtime.db.getAnime(anime.id)?.searchIndex).toBe(0);
+        expect(runtime.db.listHistory()[0]?.searchIndex).toBe(0);
+    });
+
+    it.runIf(process.platform === 'linux')('normalizes downloaded ASS subtitles to WebVTT on episode completion', async () => {
+        const { root, options: base } = options({ platform: 'linux' });
+        const scriptsDir = join(root, 'resources', 'ani-scripts');
+        mkdirSync(scriptsDir, { recursive: true });
+        writeFileSync(join(scriptsDir, 'pullwave-run.sh'), readFileSync(join(process.cwd(), 'resources', 'ani-scripts', 'pullwave-run.sh'), 'utf-8'));
+        const busybox = join(root, 'busybox');
+        writeFileSync(busybox, '#!/bin/sh\nshift\nexec /bin/sh "$@"\n', { mode: 0o755 });
+        const script = join(root, 'ani-cli');
+        writeFileSync(
+            script,
+            [
+                '#!/bin/sh',
+                'mkdir -p "$ANI_CLI_DOWNLOAD_DIR"',
+                'printf "MP4" > "$ANI_CLI_DOWNLOAD_DIR/Fake Anime Episode 1.mp4"',
+                'printf "[Script Info]\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\\n" > "$ANI_CLI_DOWNLOAD_DIR/Fake Anime Episode 1.vtt"',
+                'printf "[download] Destination: %s\\n" "$ANI_CLI_DOWNLOAD_DIR/Fake Anime Episode 1.mp4"'
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        const programs = {
+            pathOf: (id: string) => {
+                if (id === 'anicli') {
+                    return script;
+                }
+                if (id === 'busybox') {
+                    return busybox;
+                }
+                if (id === 'curl') {
+                    return join(root, 'curl');
+                }
+                return null;
+            },
+            expectedPathOf: () => {
+                return null;
+            }
+        };
+        const runtime = open({ ...base, scriptsDir, programs, resolver: new BinaryResolver(programs) }) as AnimeRuntime;
+        const anime = runtime.db.upsertAnime({ title: 'Fake Anime', query: 'fake', searchIndex: 1 });
+        const episode = runtime.db.ensureEpisode(anime.id, '1');
+        runtime.queue.retry(episode.id);
+
+        const vttPath = join(root, 'Downloads', 'Pullwave Anime', 'Fake Anime', 'Episode 1', 'Fake Anime Episode 1.vtt');
+        await vi.waitFor(() => {
+            expect(runtime.db.getEpisode(episode.id)?.status).toBe('done');
+        }, { timeout: 10000 });
+        expect(readFileSync(vttPath, 'utf-8')).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n');
+    });
+
+    it.runIf(process.platform === 'linux')('forwards origin and updates anime source when checking subtitles through runtime', async () => {
+        const { root, options: base } = options({ platform: 'linux' });
+        const scriptsDir = join(root, 'resources', 'ani-scripts');
+        mkdirSync(scriptsDir, { recursive: true });
+        writeFileSync(join(scriptsDir, 'pullwave-run.sh'), readFileSync(join(process.cwd(), 'resources', 'ani-scripts', 'pullwave-run.sh'), 'utf-8'));
+        const busybox = join(root, 'busybox');
+        writeFileSync(busybox, '#!/bin/sh\nshift\nexec /bin/sh "$@"\n', { mode: 0o755 });
+        const script = join(root, 'ani-cli');
+        writeFileSync(
+            script,
+            [
+                '#!/bin/sh',
+                'miruro_base="https://miruro.cx"',
+                'episode=""',
+                'while [ $# -gt 0 ]; do',
+                '    case "$1" in -e) episode="$2"; shift ;; esac',
+                '    shift',
+                'done',
+                'if [ -n "$episode" ]; then',
+                '    printf "All links:\\n1080 >https://cdn.example/1080.m3u8\\nSelected link:\\nhttps://cdn.example/1080.m3u8\\nAudio:\\n\\nSubtitles:\\nhttps://s.example/en.vtt\\nReferer:\\nhttps://krussdomi.com/\\nOrigin:\\nhttps://krussdomi.com\\nSubtitle list:\\n{\\"label\\":\\"English\\",\\"src\\":\\"https://s.example/en.vtt\\"}\\n"',
+                '    exit 0',
+                'fi',
+                'printf "1 pwid:120377:miruro:42310 Cyberpunk\\n" | "$ANI_CLI_MENU" "Select anime: "',
+                'exit 1'
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        const programs = {
+            pathOf: (id: string) => {
+                if (id === 'anicli') {
+                    return script;
+                }
+                if (id === 'busybox') {
+                    return busybox;
+                }
+                if (id === 'curl') {
+                    return join(root, 'curl');
+                }
+                return null;
+            },
+            expectedPathOf: () => {
+                return null;
+            }
+        };
+        const fetchSubtitle = vi.fn(async () => {
+            return 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n';
+        });
+        const runtime = open({
+            ...base,
+            scriptsDir,
+            programs,
+            resolver: new BinaryResolver(programs),
+            fetchSubtitleText: fetchSubtitle
+        }) as AnimeRuntime;
+        const videoDir = join(root, 'Downloads', 'Pullwave Anime', 'Cyberpunk', 'Episode 1');
+        mkdirSync(videoDir, { recursive: true });
+        const videoPath = join(videoDir, 'Cyberpunk Episode 1.mp4');
+        writeFileSync(videoPath, 'MP4');
+        const anime = runtime.db.upsertAnime({ title: 'Cyberpunk', query: 'cyberpunk', searchIndex: 0 });
+        const episode = runtime.db.ensureEpisode(anime.id, '1');
+        runtime.db.markDone(episode.id, videoPath, 3);
+
+        const response = await runtime.handlers.subtitles.check(episode.id);
+
+        expect(response).toMatchObject({ ok: true, added: ['English'] });
+        expect(fetchSubtitle).toHaveBeenCalledWith('https://s.example/en.vtt', 'https://krussdomi.com/', 'https://krussdomi.com');
+        expect(runtime.db.getAnime(anime.id)).toMatchObject({ searchIndex: 1, sourceId: '120377:miruro:42310' });
     });
 });

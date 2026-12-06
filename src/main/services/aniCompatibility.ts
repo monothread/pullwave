@@ -14,8 +14,14 @@ export const PROMPTS = [`${ANIME_PROMPT} `, `${EPISODE_PROMPT} `] as const;
 export const MESSAGES = ['No results found', 'Episode not released', 'Blocked by cloudflare'] as const;
 
 export const DOWNLOAD_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
-    { name: 'yt-dlp download', pattern: /yt-dlp --referer "\$refr" "\$1" .*-P "\$download_dir" -P "temp:\$tmp_dir" -o "\$_name\.mp4"/ },
-    { name: 'ffmpeg download', pattern: /^\s*ffmpeg .*-stats -i "\$1" .*-i "\$audio_link".* "\$download_dir\/\$_name\.mp4" \$3$/m }
+    {
+        name: 'yt-dlp download',
+        pattern: /yt-dlp --referer "\$refr" (?:\$\{origin:\+--add-header "Origin: \$origin"\} )?"\$1" .*-P "\$download_dir" -P "temp:\$tmp_dir" -o "\$_name\.mp4"/
+    },
+    {
+        name: 'ffmpeg download',
+        pattern: /^\s*ffmpeg .*-referer "\$refr" .*-stats -i "\$1" .*-i "\$audio_link".* "\$download_dir\/\$_name\.mp4" \$3(?:\s*\|\|\s*\{)?$/m
+    }
 ];
 
 export type CompatibilityProblem =
@@ -41,7 +47,11 @@ function escapeRegExp(text: string): string {
 
 export function setsName(source: string, name: string): boolean {
     const escaped = escapeRegExp(name);
-    return new RegExp(`(^|[\\s;&|({])${escaped}=`, 'm').test(source) || new RegExp(`^${escaped}\\(\\)\\s*\\{`, 'm').test(source);
+    return (
+        new RegExp(`(^|[\\s;&|({])${escaped}=`, 'm').test(source) ||
+        new RegExp(`^${escaped}\\(\\)\\s*\\{`, 'm').test(source) ||
+        new RegExp(`\\bread\\b[^\\n;#&|<>]*\\b${escaped}\\b`, 'm').test(source)
+    );
 }
 
 export function readsVariable(source: string, name: string): boolean {

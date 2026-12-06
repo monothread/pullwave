@@ -18,7 +18,12 @@ tput() {
 PULLWAVE_DOWNLOAD_FAILED=PULLWAVE_DOWNLOAD_FAILED
 
 pullwave_fetch() {
-    yt-dlp --referer "$1" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N 16 -o "$3"
+    _pw_fragments="${PULLWAVE_FRAGMENTS:-4}"
+    if [ -n "${4:-}" ]; then
+        yt-dlp --referer "$1" --add-header "$4" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
+        return
+    fi
+    yt-dlp --referer "$1" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
 }
 
 pullwave_part() {
@@ -31,12 +36,12 @@ pullwave_join() {
 
 pullwave_download() {
     if [ -z "$3" ]; then
-        pullwave_fetch "$1" "$2" "$4"
+        pullwave_fetch "$1" "$2" "$4" "${5:-}"
         return
     fi
     _pw_joined="$4.joined.mp4"
-    if pullwave_part 0 && pullwave_fetch "$1" "$2" "$4.video.mp4" &&
-        pullwave_part 1 && pullwave_fetch "$1" "$3" "$4.audio.mp4" &&
+    if pullwave_part 0 && pullwave_fetch "$1" "$2" "$4.video.mp4" "${5:-}" &&
+        pullwave_part 1 && pullwave_fetch "$1" "$3" "$4.audio.mp4" "${5:-}" &&
         pullwave_join && command ffmpeg -nostdin -y -loglevel error -i "$4.video.mp4" -i "$4.audio.mp4" -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart -f mp4 "$_pw_joined" &&
         mv -f "$_pw_joined" "$4"; then
         rm -f "$4.video.mp4" "$4.audio.mp4"
@@ -56,16 +61,18 @@ ffmpeg() {
     esac
     _pw_previous=""
     _pw_referer=""
+    _pw_headers=""
     _pw_picture=""
     _pw_audio=""
     for _pw_argument; do
         case "$_pw_previous" in
             -referer) [ -z "$_pw_picture" ] && _pw_referer="$_pw_argument" ;;
+            -headers) [ -z "$_pw_picture" ] && _pw_headers="$(printf '%s' "$_pw_argument" | tr -d '\r\n')" ;;
             -i) if [ -z "$_pw_picture" ]; then _pw_picture="$_pw_argument"; else _pw_audio="$_pw_argument"; fi ;;
         esac
         _pw_previous="$_pw_argument"
     done
-    if pullwave_download "$_pw_referer" "$_pw_picture" "$_pw_audio" "$_pw_previous"; then
+    if pullwave_download "$_pw_referer" "$_pw_picture" "$_pw_audio" "$_pw_previous" "$_pw_headers"; then
         printf '[download] Destination: %s\n' "$_pw_previous"
         return 0
     fi

@@ -11,11 +11,16 @@ function slugOfTitle(title: string): string {
         .replace(/^-+|-+$/g, '');
 }
 
+const COMPOSITE_SOURCE_ID = /^(\d+):/;
+
 export function sourceIdNumber(sourceId: string): string {
-    return /-(\d+)$/.exec(sourceId)?.[1] ?? sourceId;
+    return COMPOSITE_SOURCE_ID.exec(sourceId)?.[1] ?? /-(\d+)$/.exec(sourceId)?.[1] ?? sourceId;
 }
 
 export function sourceQualifier(title: string, sourceId: string): string | null {
+    if (COMPOSITE_SOURCE_ID.test(sourceId)) {
+        return null;
+    }
     const words = sourceId.replace(/-\d+$/, '').replace(/^-+|-+$/g, '');
     const base = slugOfTitle(title);
     const rest = words === base || base === '' || !words.startsWith(`${base}-`) ? (words === base ? '' : words) : words.slice(base.length + 1);

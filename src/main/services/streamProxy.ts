@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { ANIME_STREAM_SCHEME, type AnimeStream } from '@shared/anime';
+import { ANIME_STREAM_SCHEME, MAX_SUBTITLE_BYTES, type AnimeStream } from '@shared/anime';
 import type { ResolvedStream } from './aniStream';
+import { sourceSubtitleToWebVtt } from './subtitleFiles';
 
 export const STREAM_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 export const UPSTREAM_TIMEOUT_MS = 30000;
@@ -8,11 +9,14 @@ export const MAX_SESSIONS = 8;
 
 const FORWARDED_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
 const PLAYLIST_TYPE = 'application/vnd.apple.mpegurl';
+const SUBTITLE_TYPE = 'text/vtt; charset=utf-8';
 
 export interface StreamSession {
     id: string;
     referer: string | null;
+    origin: string | null;
     hosts: Set<string>;
+    subtitles: Set<string>;
 }
 
 export type StreamFetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
@@ -58,11 +62,21 @@ export class StreamSessions {
     constructor(private readonly newId: () => string = randomUUID) {}
 
     create(stream: ResolvedStream): AnimeStream {
-        const session: StreamSession = { id: this.newId(), referer: stream.referer, hosts: new Set() };
-        [stream.url, stream.subtitleUrl, ...stream.subtitles.map((subtitle) => {
-            return subtitle.src;
-        })].forEach((url) => {
-            const host = url === null ? null : hostOf(url);
+        const subtitleUrls = [
+            ...(stream.subtitleUrl === null ? [] : [stream.subtitleUrl]),
+            ...stream.subtitles.map((subtitle) => {
+                return subtitle.src;
+            })
+        ];
+        const session: StreamSession = {
+            id: this.newId(),
+            referer: stream.referer,
+            origin: stream.origin ?? null,
+            hosts: new Set(),
+            subtitles: new Set(subtitleUrls)
+        };
+        [stream.url, ...subtitleUrls].forEach((url) => {
+            const host = hostOf(url);
             if (host !== null) {
                 session.hosts.add(host);
             }
@@ -112,9 +126,10 @@ export function rewritePlaylist(text: string, playlistUrl: string, session: Stre
         return proxyUrl(session.id, absolute.href);
     };
     return text
+        .replace(/^\uFEFF/, '')
         .split(/\r?\n/)
         .map((line) => {
-            if (line.startsWith('#')) {
+            if (line.trimStart().startsWith('#')) {
                 return line.replace(/URI="([^"]*)"/g, (_whole, reference: string) => {
                     return `URI="${rewrite(reference)}"`;
                 });
@@ -132,11 +147,33 @@ function isPlaylist(contentType: string, remote: URL): boolean {
     return /mpegurl/i.test(contentType) || /\.m3u8$/i.test(remote.pathname);
 }
 
+function httpOrigin(value: string): string | null {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null;
+    } catch {
+        return null;
+    }
+}
+
+export function resolveOriginHeader(referer: string | null, origin: string | null = null): string | null {
+    if (origin !== null && origin.trim().length > 0) {
+        return httpOrigin(origin.trim());
+    }
+    if (referer === null || referer.trim().length === 0) {
+        return null;
+    }
+    return httpOrigin(referer.trim());
+}
+
 function upstreamHeaders(session: StreamSession, request: Request): Record<string, string> {
     const headers: Record<string, string> = { 'User-Agent': STREAM_USER_AGENT };
     if (session.referer !== null) {
         headers.Referer = session.referer;
-        headers.Origin = new URL(session.referer).origin;
+    }
+    const origin = resolveOriginHeader(session.referer, session.origin);
+    if (origin !== null) {
+        headers.Origin = origin;
     }
     const range = request.headers.get('range');
     if (range !== null) {
@@ -168,10 +205,30 @@ export function createStreamHandler(sessions: StreamSessions, fetchRemote: Strea
         if (!upstream.ok) {
             return reply(upstream.status);
         }
-        const remote = new URL(parsed.remoteUrl);
+        if (session.subtitles.has(parsed.remoteUrl)) {
+            const declared = Number(upstream.headers.get('content-length') ?? '');
+            if (Number.isFinite(declared) && declared > MAX_SUBTITLE_BYTES) {
+                return reply(502);
+            }
+            const text = await upstream.text();
+            if (Buffer.byteLength(text, 'utf-8') > MAX_SUBTITLE_BYTES) {
+                return reply(502);
+            }
+            const stripped = text.replace(/^\uFEFF/, '');
+            const isAlreadyVtt = /^WEBVTT(\s|$)/.test(stripped);
+            const converted = isAlreadyVtt ? stripped.replace(/\r\n?/g, '\n') : sourceSubtitleToWebVtt(stripped);
+            if (converted === null) {
+                return reply(502);
+            }
+            const upstreamType = upstream.headers.get('content-type');
+            const contentType = isAlreadyVtt && upstreamType !== null && /text\/vtt/i.test(upstreamType) ? upstreamType : SUBTITLE_TYPE;
+            return reply(200, { 'Content-Type': contentType }, converted);
+        }
+        const effectiveUrl = upstream.url || parsed.remoteUrl;
+        const remote = new URL(effectiveUrl);
         const contentType = upstream.headers.get('content-type') ?? '';
         if (isPlaylist(contentType, remote)) {
-            return reply(200, { 'Content-Type': PLAYLIST_TYPE }, rewritePlaylist(await upstream.text(), upstream.url || parsed.remoteUrl, session));
+            return reply(200, { 'Content-Type': PLAYLIST_TYPE }, rewritePlaylist(await upstream.text(), effectiveUrl, session));
         }
         const headers: Record<string, string> = {};
         FORWARDED_HEADERS.forEach((name) => {

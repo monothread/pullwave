@@ -259,6 +259,30 @@ describe('checkSubtitles', () => {
             expect(resolveSubtitles).not.toHaveBeenCalled();
         });
 
+        it('updates source identity when resolved, forwards origin, and converts ASS subtitles to WebVTT', async () => {
+            const ass = '[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi';
+            const updateAnimeSource = vi.fn();
+            const { dependencies, files, fetchText } = setup(
+                {},
+                {
+                    status: 'done',
+                    value: { referer: 'https://ultracloud.cc/', origin: 'https://ultracloud.cc', subtitles: [{ label: 'English', src: 'https://s.example/en.jpeg' }] }
+                },
+                { 'https://s.example/en.jpeg': ass }
+            );
+            const response = await checkSubtitles(unknown, episode, {
+                ...dependencies,
+                sourceProvider: () => {
+                    return 'miruro.cx';
+                },
+                updateAnimeSource
+            });
+            expect(updateAnimeSource).toHaveBeenCalledWith(unknown.id, 5, null, 'miruro.cx');
+            expect(fetchText).toHaveBeenCalledWith('https://s.example/en.jpeg', 'https://ultracloud.cc/', 'https://ultracloud.cc');
+            expect(files.written[file('Naruto Episode 1.subtitle-English.vtt')]).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n');
+            expect(response).toMatchObject({ ok: true, added: ['English'] });
+        });
+
         it('passes on a search that failed, and treats a cancelled one as not found', async () => {
             const error = { code: 'NETWORK' as const, raw: 'timeout' };
             const failedSearch = setup({}, offered());
@@ -269,6 +293,29 @@ describe('checkSubtitles', () => {
             cancelled.search.mockResolvedValue({ status: 'cancelled' });
             expect(await checkSubtitles(unknown, episode, cancelled.dependencies)).toMatchObject({ ok: false, reason: 'failed', error: { code: 'NO_RESULTS' } });
             expect(cancelled.resolveSubtitles).not.toHaveBeenCalled();
+        });
+
+        it('matches by sourceId first and by normalized title when exact title differs', async () => {
+            const byId = setup({}, offered());
+            byId.search.mockResolvedValue({
+                status: 'done',
+                value: [
+                    { index: 1, title: 'Naruto', sourceId: 'other:id:1' },
+                    { index: 3, title: 'Naruto (Remastered)', sourceId: '20:miruro:20' }
+                ]
+            });
+            const updateById = vi.fn();
+            await checkSubtitles({ ...unknown, sourceId: '20:miruro:20' }, episode, { ...byId.dependencies, updateAnimeSource: updateById });
+            expect(byId.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 3, episode: '1', quality: '720p' });
+            expect(updateById).toHaveBeenCalledWith(unknown.id, 3, '20:miruro:20', null);
+
+            const byNormalized = setup({}, offered());
+            byNormalized.search.mockResolvedValue({
+                status: 'done',
+                value: [{ index: 2, title: 'NARUTO: Shippuden!', sourceId: '1735:miruro:1735' }]
+            });
+            await checkSubtitles({ ...unknown, title: 'Naruto Shippuden' }, episode, byNormalized.dependencies);
+            expect(byNormalized.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1', quality: '720p' });
         });
     });
 });

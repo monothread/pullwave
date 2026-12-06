@@ -50,7 +50,8 @@ export const BUSYBOX_APPLETS = [
     'cp',
     'mv',
     'uname',
-    'sleep'
+    'sleep',
+    'nohup'
 ];
 
 export interface AniLocations {
@@ -229,6 +230,18 @@ export class AniCliLocator {
         return this.scriptProvider;
     }
 
+    readProvider(customPath: string): string | null {
+        const script = this.script(customPath);
+        if (script === null) {
+            return this.scriptProvider;
+        }
+        const source = this.fs.readText(script.path);
+        if (source !== null) {
+            this.scriptProvider = providerOf(source);
+        }
+        return this.scriptProvider;
+    }
+
     patchedScriptPath(patched: string): string {
         return this.path.join(this.locations.dataDir, `${PATCHED_SCRIPT_PREFIX}${createHash('sha256').update(patched).digest('hex').slice(0, 16)}${PATCHED_SCRIPT_SUFFIX}`);
     }
@@ -262,7 +275,7 @@ export class AniCliLocator {
             try {
                 this.fs.remove(candidate);
             } catch {
-                // Still in use: it goes the next time.
+                return;
             }
         });
         this.previousPatched = current;

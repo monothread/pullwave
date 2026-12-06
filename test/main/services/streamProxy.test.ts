@@ -1,8 +1,10 @@
+import { MAX_SUBTITLE_BYTES } from '@shared/anime';
 import {
     createStreamHandler,
     MAX_SESSIONS,
     parseProxyUrl,
     proxyUrl,
+    resolveOriginHeader,
     rewritePlaylist,
     STREAM_USER_AGENT,
     StreamSessions,
@@ -14,7 +16,7 @@ import {
 const MASTER = 'https://cdn.example/v/abc/master.m3u8';
 
 function session(overrides: Partial<StreamSession> = {}): StreamSession {
-    return { id: 'sess', referer: 'https://embed.example/', hosts: new Set(['cdn.example']), ...overrides };
+    return { id: 'sess', referer: 'https://embed.example/', origin: null, hosts: new Set(['cdn.example']), subtitles: new Set(), ...overrides };
 }
 
 function b64(text: string): string {
@@ -58,7 +60,13 @@ describe('StreamSessions', () => {
         const stream = all.create({ url: MASTER, subtitleUrl: 'https://subs.example/pt.vtt', referer: 'https://embed.example/', subtitles: [] });
 
         expect(stream).toEqual({ sessionId: 'id1', url: proxyUrl('id1', MASTER), subtitleUrl: proxyUrl('id1', 'https://subs.example/pt.vtt'), subtitles: [] });
-        expect(all.get('id1')).toEqual({ id: 'id1', referer: 'https://embed.example/', hosts: new Set(['cdn.example', 'subs.example']) });
+        expect(all.get('id1')).toEqual({
+            id: 'id1',
+            referer: 'https://embed.example/',
+            origin: null,
+            hosts: new Set(['cdn.example', 'subs.example']),
+            subtitles: new Set(['https://subs.example/pt.vtt'])
+        });
         expect(all.size).toBe(1);
     });
 
@@ -273,11 +281,43 @@ describe('createStreamHandler', () => {
         expect(await (await get(MASTER)).text()).toBe(`#EXTM3U\n${proxyUrl('sess', 'https://cdn.example/v/abc/720/index.m3u8')}`);
     });
 
-    it('serves subtitles as they are', async () => {
-        const { get } = setup(() => {return new Response('WEBVTT', { headers: { 'Content-Type': 'text/vtt' } })});
+    it('serves subtitles as they are when already WebVTT, and converts ASS subtitles to WebVTT with text/vtt content type', async () => {
+        const { get } = setup(() => {
+            return new Response('WEBVTT', { headers: { 'Content-Type': 'text/vtt' } });
+        });
         const response = await get('https://cdn.example/subs/pt.vtt');
         expect(response.headers.get('content-type')).toBe('text/vtt');
         expect(await response.text()).toBe('WEBVTT');
+
+        const ass = [
+            '[Script Info]',
+            'ScriptType: v4.00+',
+            '[Events]',
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+            'Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,{\\i1}Hello\\Nworld{\\i0}'
+        ].join('\n');
+        const sessions = new StreamSessions(() => {
+            return 'sess';
+        });
+        sessions.create({
+            url: MASTER,
+            subtitleUrl: 'https://cdn.example/a/sub.jpeg',
+            referer: 'https://embed.example/',
+            origin: 'https://origin.example',
+            subtitles: [{ label: 'English', src: 'https://cdn.example/a/sub.jpeg' }]
+        });
+        const fetchRemote = vi.fn<StreamFetch>(async () => {
+            return new Response(ass, { headers: { 'Content-Type': 'image/jpeg' } });
+        });
+        const handler = createStreamHandler(sessions, fetchRemote);
+        const converted = await handler(new Request(proxyUrl('sess', 'https://cdn.example/a/sub.jpeg')));
+        expect(converted.headers.get('content-type')).toBe('text/vtt; charset=utf-8');
+        expect(await converted.text()).toBe('WEBVTT\n\n00:00:01.250 --> 00:00:03.500\nHello\nworld\n');
+        expect((fetchRemote.mock.calls[0] as [string, Parameters<StreamFetch>[1]])[1].headers).toEqual({
+            'User-Agent': STREAM_USER_AGENT,
+            Referer: 'https://embed.example/',
+            Origin: 'https://origin.example'
+        });
     });
 
     it('answers 404 for an address that is not a stream address or for a session that is gone', async () => {
@@ -347,5 +387,46 @@ describe('createStreamHandler', () => {
         sessions.create({ url: 'http://127.0.0.1:1/x.ts', subtitleUrl: null, referer: null, subtitles: [] });
         const response = await createStreamHandler(sessions)(new Request(proxyUrl('sess', 'http://127.0.0.1:1/x.ts')));
         expect(response.status).toBe(502);
+    });
+
+    it('resolves Origin safely and rejects non-HTTP or malformed origins and referers', () => {
+        expect(resolveOriginHeader('https://embed.example/watch/1', null)).toBe('https://embed.example');
+        expect(resolveOriginHeader('https://embed.example/watch/1', 'https://krussdomi.com/')).toBe('https://krussdomi.com');
+        expect(resolveOriginHeader('https://embed.example/watch/1', '')).toBe('https://embed.example');
+        expect(resolveOriginHeader('data:text/plain,abc', null)).toBeNull();
+        expect(resolveOriginHeader('javascript:alert(1)', null)).toBeNull();
+        expect(resolveOriginHeader('https://embed.example/', 'data:text/plain,abc')).toBeNull();
+        expect(resolveOriginHeader(null, null)).toBeNull();
+    });
+
+    it('preserves UTF-8 BOM playlists and indented tags without rewriting #EXTM3U as a URL', () => {
+        const current = session();
+        const rewritten = rewritePlaylist('\uFEFF#EXTM3U\n  #EXT-X-KEY:METHOD=AES-128,URI="key.bin"\nseg.ts', MASTER, current);
+        expect(rewritten).toBe(
+            `#EXTM3U\n  #EXT-X-KEY:METHOD=AES-128,URI="${proxyUrl('sess', 'https://cdn.example/v/abc/key.bin')}"\n${proxyUrl('sess', 'https://cdn.example/v/abc/seg.ts')}`
+        );
+    });
+
+    it('answers 502 when a proxied subtitle is not convertible or exceeds MAX_SUBTITLE_BYTES', async () => {
+        const html = setup(() => {
+            return new Response('<html><body>403 Forbidden</body></html>', { headers: { 'Content-Type': 'text/html' } });
+        });
+        expect((await html.get('https://cdn.example/subs/pt.vtt')).status).toBe(502);
+
+        const oversized = setup(() => {
+            return new Response('WEBVTT\n', { headers: { 'Content-Type': 'text/vtt', 'Content-Length': String(MAX_SUBTITLE_BYTES + 1) } });
+        });
+        expect((await oversized.get('https://cdn.example/subs/pt.vtt')).status).toBe(502);
+    });
+
+    it('detects playlists using the redirected upstream URL when the original path lacked .m3u8', async () => {
+        const redirected = new Response('#EXTM3U\nseg.ts', { headers: { 'Content-Type': 'application/octet-stream' } });
+        Object.defineProperty(redirected, 'url', { value: 'https://cdn.example/moved/index.m3u8' });
+        const { get } = setup(() => {
+            return redirected;
+        });
+        const response = await get('https://cdn.example/v/abc/stream');
+        expect(response.headers.get('content-type')).toBe('application/vnd.apple.mpegurl');
+        expect(await response.text()).toBe(`#EXTM3U\n${proxyUrl('sess', 'https://cdn.example/moved/seg.ts')}`);
     });
 });

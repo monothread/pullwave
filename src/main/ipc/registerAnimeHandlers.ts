@@ -75,6 +75,7 @@ export interface AnimeHandlerDependencies {
     migrateFolder: () => Promise<AnimeMigrationResponse>;
     openFolder: (path: string) => void;
     baseDirectory: () => string;
+    sourceProvider?: () => string | null;
     platform?: NodeJS.Platform;
     onLibraryChanged: () => void;
     subtitles: {
@@ -146,7 +147,7 @@ function validQuery(value: unknown): string | null {
 }
 
 export function asSourceId(value: unknown): string | null {
-    return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,200}$/.test(value) ? value : null;
+    return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_:-]{0,200}$/.test(value) ? value : null;
 }
 
 export function parseDownloadRequest(input: unknown): AnimeDownloadRequest | string {
@@ -382,6 +383,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
     let migrating = false;
 
     ipcMain.handle(IPC.animeStatus, (): AnimeStatus => {
+        deps.sourceProvider?.();
         return { supported: true, available: service.isAvailable(), aniCli: service.info() };
     });
     ipcMain.handle(IPC.animeSearch, async (_event, query, loaded) => {
@@ -456,7 +458,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (typeof request === 'string') {
             return { ok: false, message: request };
         }
-        if (request.series && request.season && db.seasonTaken(request.series, request.season, db.findAnime(request.title)?.id ?? 0)) {
+        if (request.series && request.season && db.seasonTaken(request.series, request.season, db.findAnime(request.title, request.sourceId, deps.sourceProvider?.())?.id ?? 0)) {
             return { ok: false, message: `Order ${request.season} of "${request.series}" is already used by another anime.` };
         }
         const anime = queue.enqueue(request);
@@ -496,9 +498,11 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         };
     }
     ipcMain.handle(IPC.animeLibrary, () => {
+        deps.sourceProvider?.();
         return db.list().map(present);
     });
     ipcMain.handle(IPC.animeLibraryEntry, (_event, animeId: unknown): LibraryAnime | null => {
+        deps.sourceProvider?.();
         const id = asId(animeId);
         const anime = id === null ? null : db.getLibraryAnime(id);
         return anime === null ? null : present(anime);
@@ -543,12 +547,13 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         return queue.list();
     });
     ipcMain.handle(IPC.animeHistoryList, (): AnimeHistoryEntry[] => {
+        deps.sourceProvider?.();
         return db.listHistory();
     });
     ipcMain.handle(IPC.animeHistoryRecord, (_event, input): void => {
         const request = parseHistoryRequest(input);
         if (request !== null) {
-            db.recordHistory(request);
+            db.recordHistory(request, deps.sourceProvider?.() ?? null);
         }
     });
     ipcMain.handle(IPC.animeHistoryRemove, (_event, id): void => {

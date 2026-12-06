@@ -4,21 +4,46 @@ export interface ResolvedStream {
     url: string;
     subtitleUrl: string | null;
     referer: string | null;
+    origin?: string | null;
     subtitles: SourceSubtitle[];
 }
+
+const HLS_FLAG_ANCHOR = '                                    _me_hls=1';
+const HLS_FLAG_PATCHED = '                                    _me_hls="1\t$_me_url"';
+const VIDEO_LINK_ANCHOR = '    video_link=$(printf "%s" "$_result" | cut -d ">" -f 2)';
+const VIDEO_LINK_PATCHED = [
+    '    video_link=$(printf "%s" "$_result" | cut -d ">" -f 2)',
+    '    _pw_tab="$(printf \'\\t\')"',
+    '    case "$hls" in',
+    '        *"$_pw_tab"*) master_link="${hls#*"$_pw_tab"}"; hls="${hls%%"$_pw_tab"*}" ;;',
+    '        *) master_link="" ;;',
+    '    esac'
+].join('\n');
 
 const ORIGINAL_DEBUG_OUTPUT =
     'debug) printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" ;;';
 const SUBTITLE_LIST_MARKER = 'Subtitle list:';
 const PATCHED_DEBUG_OUTPUT = `debug)
-            [ -n "$audio_link" ] && video_link="$_m3u8_master"
-            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\n${SUBTITLE_LIST_MARKER}\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "\${pullwave_all_subs:-}"
+            [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"
+            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\n${SUBTITLE_LIST_MARKER}\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "\${pullwave_all_subs:-}"
             ;;`;
 
-export const DEBUG_REFERER_NEEDS = ['links', 'video_link', 'audio_link', 'sub_link', 'refr', '_m3u8_master'] as const;
+export const DEBUG_REFERER_NEEDS = ['links', 'video_link', 'audio_link', 'sub_link', 'refr', 'origin', 'hls', '_me_url'] as const;
 
 export function patchDebugReferer(source: string): string | null {
-    return source.includes(ORIGINAL_DEBUG_OUTPUT) ? source.replace(ORIGINAL_DEBUG_OUTPUT, PATCHED_DEBUG_OUTPUT) : null;
+    if (!source.includes(ORIGINAL_DEBUG_OUTPUT) || !source.includes(HLS_FLAG_ANCHOR) || !source.includes(VIDEO_LINK_ANCHOR)) {
+        return null;
+    }
+    return source
+        .replace(HLS_FLAG_ANCHOR, () => {
+            return HLS_FLAG_PATCHED;
+        })
+        .replace(VIDEO_LINK_ANCHOR, () => {
+            return VIDEO_LINK_PATCHED;
+        })
+        .replace(ORIGINAL_DEBUG_OUTPUT, () => {
+            return PATCHED_DEBUG_OUTPUT;
+        });
 }
 
 export interface SourceSubtitle {
@@ -28,6 +53,7 @@ export interface SourceSubtitle {
 
 export interface ResolvedSubtitles {
     referer: string | null;
+    origin?: string | null;
     subtitles: SourceSubtitle[];
 }
 
@@ -51,7 +77,8 @@ export function parseSubtitleList(output: string): ResolvedSubtitles {
         const src = fieldOf(line, 'src')?.replace(/\\\//g, '/') ?? null;
         return label !== null && label.length > 0 && src !== null && /^https?:\/\//.test(src) ? [{ label, src }] : [];
     });
-    return { referer: valueAfter(lines, 'Referer:'), subtitles };
+    const origin = valueAfter(lines, 'Origin:');
+    return { referer: valueAfter(lines, 'Referer:'), ...(origin === null ? {} : { origin }), subtitles };
 }
 
 export function buildStreamArgs(query: string, index: number, episode: string, quality: string): string[] {
@@ -77,5 +104,12 @@ export function parseStreamOutput(output: string): ResolvedStream | null {
     if (url === null) {
         return null;
     }
-    return { url, subtitleUrl: valueAfter(lines, 'Subtitles:'), referer: valueAfter(lines, 'Referer:'), subtitles: parseSubtitleList(output).subtitles };
+    const origin = valueAfter(lines, 'Origin:');
+    return {
+        url,
+        subtitleUrl: valueAfter(lines, 'Subtitles:'),
+        referer: valueAfter(lines, 'Referer:'),
+        ...(origin === null ? {} : { origin }),
+        subtitles: parseSubtitleList(output).subtitles
+    };
 }

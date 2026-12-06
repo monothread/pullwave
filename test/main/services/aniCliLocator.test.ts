@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { patchAniCli } from '@main/services/aniPatches';
+import { DEBUG_PART, HLS_LINE, SELECTION_LINES, VIDEO_LINK_LINE } from '../../helpers/aniCliScripts';
 import {
     AniCliLocator,
     ANI_CLI_COMMAND,
@@ -297,12 +298,7 @@ describe('AniCliLocator.env subtitles', () => {
 });
 
 describe('AniCliLocator.withPatches', () => {
-    const ORIGINAL = [
-        '# header',
-        'hianime_m3u8() {',
-        `    sub_link="$(printf "%s" "$_json" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g' | grep -m 1 '"default":true' | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"`,
-        '}'
-    ].join('\n');
+    const ORIGINAL = ['# header', 'miruro_media() {', SELECTION_LINES, '}'].join('\n');
     const installed = { path: SCRIPT, source: 'installed' as const };
     const checksumOf = (text: string): string => {
         return createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -317,29 +313,36 @@ describe('AniCliLocator.withPatches', () => {
         expect(result).toEqual({ path: PATCHED_PATH, source: 'installed' });
         expect(writes).toHaveLength(1);
         expect(writes[0]).toEqual([PATCHED_PATH, PATCHED]);
-        expect(writes[0]?.[1]).toContain('sub_link="$(pullwave_pick_subtitle "$_json")"');
+        expect(writes[0]?.[1]).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(directories).toEqual(['/data/anime']);
     });
 
     it('learns the site the script reads the anime from, also for a script it does not patch and a script the user chose', () => {
-        const script = '#!/bin/sh\nbase_api="https://HiAnime.at"\n# nothing to patch';
+        const script = '#!/bin/sh\nmiruro_base="https://Miruro.cx"\n# nothing to patch';
         const { fs } = makeFs([], {}, { [installed.path]: script });
         const locator = newLinuxLocator(LOCATIONS, fs);
         expect(locator.provider).toBeNull();
         locator.withPatches(installed);
-        expect(locator.provider).toBe('hianime.at');
+        expect(locator.provider).toBe('miruro.cx');
         const chosen = makeFs([], {}, { '/home/me/ani-cli': 'allanime_api="https://api.allanime.day"' });
         const other = newLinuxLocator(LOCATIONS, chosen.fs);
         other.withPatches({ path: '/home/me/ani-cli', source: 'custom' });
         expect(other.provider).toBe('api.allanime.day');
     });
 
+    it('reads the provider directly from disk before the first run via readProvider', () => {
+        const { fs } = makeFs([], {}, { [installed.path]: '#!/bin/sh\nmiruro_base="https://miruro.cx"' });
+        const locator = newLinuxLocator(LOCATIONS, fs);
+        expect(locator.readProvider('')).toBe('miruro.cx');
+        expect(locator.provider).toBe('miruro.cx');
+    });
+
     it('does not know the site of a script that does not say it, and keeps what it knew when the script cannot be read', () => {
-        const { fs } = makeFs([], {}, { [installed.path]: 'base_api="https://hianime.at"' });
+        const { fs } = makeFs([], {}, { [installed.path]: 'miruro_base="https://miruro.cx"' });
         const locator = newLinuxLocator(LOCATIONS, fs);
         locator.withPatches(installed);
         locator.withPatches({ path: '/missing/ani-cli', source: 'installed' });
-        expect(locator.provider).toBe('hianime.at');
+        expect(locator.provider).toBe('miruro.cx');
         const bare = makeFs([], {}, { [installed.path]: '#!/bin/sh\necho hi' });
         const second = newLinuxLocator(LOCATIONS, bare.fs);
         second.withPatches(installed);
@@ -347,10 +350,11 @@ describe('AniCliLocator.withPatches', () => {
     });
 
     it('also patches the debug output of the script', () => {
-        const debug = 'x\n        debug) printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" ;;';
+        const debug = ['x', HLS_LINE, VIDEO_LINK_LINE, DEBUG_PART].join('\n');
         const { fs, writes } = makeFs([], {}, { [installed.path]: debug });
         newLinuxLocator(LOCATIONS, fs).withPatches(installed);
         expect(writes[0]?.[1]).toContain('Referer:');
+        expect(writes[0]?.[1]).toContain('Origin:');
     });
 
     it('does not write the copy again when it is already up to date', () => {
@@ -539,5 +543,17 @@ describe('constants', () => {
 
     it('lists what a Windows program needs from the system', () => {
         expect(WINDOWS_SYSTEM_VARIABLES).toEqual(['SystemRoot', 'windir', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'PATHEXT', 'COMSPEC', 'HOMEDRIVE', 'HOMEPATH']);
+    });
+
+    it('reads the provider from the active script and returns the cached value when missing or unreadable', () => {
+        const missing = newLinuxLocator(LOCATIONS, makeFs().fs, NONE);
+        expect(missing.readProvider('')).toBeNull();
+
+        const unreadable = newLinuxLocator(LOCATIONS, makeFs([SCRIPT]).fs, FULL);
+        expect(unreadable.readProvider('')).toBeNull();
+
+        const readable = newLinuxLocator(LOCATIONS, makeFs([SCRIPT], {}, { [SCRIPT]: 'miruro_base="https://miruro.cx"\n' }).fs, FULL);
+        expect(readable.readProvider('')).toBe('miruro.cx');
+        expect(readable.provider).toBe('miruro.cx');
     });
 });

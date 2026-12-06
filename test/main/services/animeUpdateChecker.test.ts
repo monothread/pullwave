@@ -1716,5 +1716,31 @@ describe('AnimeUpdateChecker the anime whose releases are over', () => {
             expect(context.search).not.toHaveBeenCalled();
             expect(context.checker.state()).toEqual(IDLE);
         });
+
+        it('synchronizes sourceProvider before reading the library in checkNow and checkAnime, and updates provider even without sourceId', async () => {
+            const events: string[] = [];
+            const context = setup({
+                sourceProvider: () => {
+                    events.push('provider');
+                    return 'miruro.cx';
+                }
+            });
+            const anime = context.db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 2, sourceId: 'naruto-1', sourceProvider: 'hianime.at' });
+            context.db.registerEpisodesBaseline(anime.id, ['1']);
+            context.search.mockImplementation(async () => {
+                events.push('search');
+                return { status: 'done', value: [{ index: 5, title: 'Naruto' }] };
+            });
+            context.episodes.mockResolvedValue({ status: 'done', value: ['1', '2'] });
+
+            await context.checker.checkNow('manual');
+            expect(events[0]).toBe('provider');
+            context.db.invalidateOtherProvider('miruro.cx');
+            expect(context.db.getAnime(anime.id)?.searchIndex).toBe(5);
+
+            events.length = 0;
+            await context.checker.checkAnime(anime.id);
+            expect(events[0]).toBe('provider');
+        });
     });
 });

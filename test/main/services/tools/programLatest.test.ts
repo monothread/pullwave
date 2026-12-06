@@ -373,18 +373,18 @@ describe('latestAniCli', () => {
     });
 
     it('takes a script of the same version the app is made with', async () => {
-        await expect(latestAniCli(deps(table(aniCliScript('5.1.8'))).deps)).resolves.toMatchObject({ version: '5.1.8' });
+        await expect(latestAniCli(deps(table(aniCliScript('5.2.0'))).deps)).resolves.toMatchObject({ version: '5.2.0' });
     });
 
     it('hashes the bytes that came, not the text they were turned into', async () => {
-        const bytes = Buffer.concat([Buffer.from(aniCliScript('5.2.0')), Buffer.from([0xff, 0xfe, 0x0a])]);
+        const bytes = Buffer.concat([Buffer.from(aniCliScript('5.2.1')), Buffer.from([0xff, 0xfe, 0x0a])]);
         const result = await latestAniCli(deps(table('', { [RAW]: bytes })).deps);
         expect(result.spec.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
         expect(result.spec.sizeBytes).toBe(bytes.length);
     });
 
     it('refuses a script any change of the app does not fit, naming the changes', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.0', MENU_PART, SEARCH_PART))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.1', MENU_PART, SEARCH_PART))).deps));
         expect(error.reason).toBe('patches');
         expect(error.problems).toEqual([
             { kind: 'patch', patch: 'menuIds' },
@@ -394,52 +394,52 @@ describe('latestAniCli', () => {
     });
 
     it('refuses a script the change of the address of the stream does not fit, which is the one the app cannot play without', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.0', DEBUG_PART))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.1', DEBUG_PART))).deps));
         expect(error.reason).toBe('patches');
         expect(error.problems).toEqual([{ kind: 'patch', patch: 'debugReferer' }]);
     });
 
     it('refuses a script that no longer sets what a change reads, though the change fits', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.0', '        cipher_flag="--ciphers x"'))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.1', 'agent="Mozilla/5.0"'))).deps));
         expect(error.reason).toBe('patches');
-        expect(error.problems).toEqual([{ kind: 'needs', patch: 'allSubtitles', name: 'cipher_flag' }]);
-        expect(error.message).toBe('This ani-cli cannot be used by the app: the change "allSubtitles" reads "cipher_flag", which the script no longer sets');
+        expect(error.problems).toEqual([{ kind: 'needs', patch: 'allSubtitles', name: 'agent' }]);
+        expect(error.message).toBe('This ani-cli cannot be used by the app: the change "allSubtitles" reads "agent", which the script no longer sets');
     });
 
     it('refuses a script that changed what the app hands it or reads from it, naming everything that changed', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.0', 'tmp_dir="${ANI_CLI_TMP_DIR:-.}"', FFMPEG_LINE, SELECTION_PART))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.1', 'tmp_dir="${ANI_CLI_TMP_DIR:-.}"', FFMPEG_LINE, SELECTION_PART))).deps));
         expect(error.reason).toBe('incompatible');
         expect(error.problems).toEqual([
             { kind: 'patch', patch: 'subtitleSelection' },
             { kind: 'patch', patch: 'allSubtitles' },
-            { kind: 'needs', patch: 'debugReferer', name: 'sub_link' },
+            { kind: 'patch', patch: 'debugReferer' },
             { kind: 'variable', name: 'ANI_CLI_TMP_DIR' },
             { kind: 'download', name: 'ffmpeg download' }
         ]);
         expect(error.message).toBe(
-            'This ani-cli cannot be used by the app: the change "subtitleSelection" does not fit; the change "allSubtitles" does not fit; the change "debugReferer" reads "sub_link", which the script no longer sets; the script no longer reads ANI_CLI_TMP_DIR; the ffmpeg download is not the one the app expects'
+            'This ani-cli cannot be used by the app: the change "subtitleSelection" does not fit; the change "allSubtitles" does not fit; the change "debugReferer" does not fit; the script no longer reads ANI_CLI_TMP_DIR; the ffmpeg download is not the one the app expects'
         );
     });
 
     it('refuses a script older than the one the app is made with', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScript('5.1.4'))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScript('5.1.8'))).deps));
         expect(error.reason).toBe('incompatible');
-        expect(error.problems).toEqual([{ kind: 'older', version: '5.1.4', base: '5.1.8' }]);
+        expect(error.problems).toEqual([{ kind: 'older', version: '5.1.8', base: '5.2.0' }]);
     });
 
     it('refuses a script that reads another site, whose ids are not the ones of the library', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScript('5.2.0').replace(PROVIDER_LINE, 'base_api="https://other.example"'))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScript('5.2.1').replace(PROVIDER_LINE, 'miruro_base="https://other.example"'))).deps));
         expect(error.reason).toBe('incompatible');
-        expect(error.problems).toEqual([{ kind: 'provider', provider: 'other.example', base: 'hianime.at' }]);
+        expect(error.problems).toEqual([{ kind: 'provider', provider: 'other.example', base: 'miruro.cx' }]);
     });
 
     it('refuses a script whose function of the stream changed, with every change that rests on it', async () => {
-        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.0', SELECTION_PART))).deps));
+        const error = await failure(latestAniCli(deps(table(aniCliScriptWithout('5.2.1', SELECTION_PART))).deps));
         expect(error.reason).toBe('patches');
         expect(error.problems).toEqual([
             { kind: 'patch', patch: 'subtitleSelection' },
             { kind: 'patch', patch: 'allSubtitles' },
-            { kind: 'needs', patch: 'debugReferer', name: 'sub_link' }
+            { kind: 'patch', patch: 'debugReferer' }
         ]);
     });
 

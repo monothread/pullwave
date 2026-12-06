@@ -1,6 +1,20 @@
 import type { RepairResult } from './imageHeaderRepair';
 import { posix, win32 } from 'node:path';
-import type { AniDownloadProgress, AniError, AniErrorCode, AniPartStart, AnimeAddRequest, AnimeAddResponse, AnimeDownloadRequest, AnimeEpisodeRecord, AnimeJob, AnimeRecord, LibraryAnime } from '@shared/anime';
+import type {
+    AniDownloadProgress,
+    AniError,
+    AniErrorCode,
+    AniPartStart,
+    AniRunResult,
+    AnimeAddRequest,
+    AnimeAddResponse,
+    AnimeDownloadRequest,
+    AnimeEpisodeRecord,
+    AnimeJob,
+    AnimeRecord,
+    AnimeSearchResult,
+    LibraryAnime
+} from '@shared/anime';
 import { ANIME_JOIN_STEP } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
@@ -15,12 +29,14 @@ import {
     seasonDownloadDirectory
 } from './animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from './aniCliService';
+import { resolveMatchedResult } from './animeSourceMatch';
 
 const MIN_PERCENT_STEP = 0.5;
 
 export interface AnimeQueueDependencies {
     db: AnimeDb;
     download: (options: AniDownloadOptions) => AniDownloadHandle;
+    search?: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>;
     getSettings: () => Settings;
     defaultDownloadDir: string;
     ensureDirectory: (path: string) => void;
@@ -50,7 +66,7 @@ interface PendingReplacement {
 
 export const ANIME_SHUTDOWN_TIMEOUT_MS = 5000;
 export const ANIME_MAX_TRIES = 3;
-const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
 function isActive(job: AnimeJob): boolean {
     return job.status === 'queued' || job.status === 'running';
@@ -498,6 +514,7 @@ export class AnimeDownloadQueue {
 
     private launch(job: AnimeJob): boolean {
         const { db } = this.deps;
+        this.deps.sourceProvider?.();
         const anime = db.getAnime(job.animeId);
         if (!anime) {
             this.pendingReplacements.delete(job.episodeId);
@@ -537,7 +554,7 @@ export class AnimeDownloadQueue {
         this.currentParts.delete(job.episodeId);
         this.update(job, { status: 'running', postProcess: null, postProcessSteps: [] });
         this.deps.onLibraryEntryChanged(job.animeId);
-        const handle = this.deps.download({
+        const downloadOptions: AniDownloadOptions = {
             query: anime.query,
             index: anime.searchIndex,
             episode: job.episode,
@@ -552,7 +569,10 @@ export class AnimeDownloadQueue {
             onJoin: () => {
                 this.startJoin(job);
             }
-        });
+        };
+        const handle = anime.searchIndex < 1 && this.deps.search !== undefined
+            ? this.resolveAndDownload(anime, downloadOptions, this.deps.search)
+            : this.deps.download(downloadOptions);
         this.handles.set(job.episodeId, handle);
         this.downloadDirs.set(job.episodeId, downloadDir);
         void handle.result.then((result) => {
@@ -586,6 +606,42 @@ export class AnimeDownloadQueue {
             this.pump();
         });
         return true;
+    }
+
+    private resolveAndDownload(
+        anime: AnimeRecord,
+        options: AniDownloadOptions,
+        search: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>
+    ): AniDownloadHandle {
+        let cancelled = false;
+        let inner: AniDownloadHandle | null = null;
+        const result = (async (): Promise<AniRunResult<{ filePath: string | null }>> => {
+            const searched = await search(anime.query);
+            if (cancelled) {
+                return { status: 'cancelled' };
+            }
+            if (searched.status !== 'done') {
+                return searched;
+            }
+            const matched = resolveMatchedResult(anime, searched.value);
+            if (matched === null) {
+                return { status: 'error', error: { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' } };
+            }
+            this.deps.db.updateSearchIndex(anime.id, matched.index);
+            const provider = this.deps.sourceProvider?.() ?? null;
+            if (matched.sourceId || provider !== null) {
+                this.deps.db.updateSourceIdentity(anime.id, matched.sourceId ?? null, provider);
+            }
+            inner = this.deps.download({ ...options, index: matched.index });
+            return inner.result;
+        })();
+        return {
+            result,
+            cancel: (): void => {
+                cancelled = true;
+                inner?.cancel();
+            }
+        };
     }
 
     private newAnimeDirectory(anime: AnimeRecord, settings: Settings, platform: NodeJS.Platform): string {
@@ -652,11 +708,24 @@ export class AnimeDownloadQueue {
         });
     }
 
+    private hasQueuedJob(exceptEpisodeId: number): boolean {
+        for (const candidate of this.jobs.values()) {
+            if (candidate.episodeId !== exceptEpisodeId && candidate.status === 'queued') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private onFailure(job: AnimeJob, error: AniError): void {
         const tries = (this.tries.get(job.episodeId) ?? 0) + 1;
         if (FINAL_ERRORS.has(error.code) || tries >= ANIME_MAX_TRIES) {
             this.tries.delete(job.episodeId);
             this.finishWithError(job, error);
+            if (error.code === 'BLOCKED' && this.hasQueuedJob(job.episodeId)) {
+                this.startsWhileHeld.clear();
+                this.setHeld(true);
+            }
             return;
         }
         this.tries.set(job.episodeId, tries);

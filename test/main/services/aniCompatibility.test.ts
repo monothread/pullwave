@@ -15,9 +15,21 @@ import {
     setsName,
     type CompatibilityProblem
 } from '@main/services/aniCompatibility';
-import { aniCliScript, aniCliScriptWithout, DEBUG_PART, FFMPEG_LINE, MENU_PART, PROVIDER_LINE, SEARCH_PART, SINGLE_RESULT_PART, YTDLP_LINE } from '../../helpers/aniCliScripts';
+import {
+    aniCliScript,
+    aniCliScriptWithout,
+    DEBUG_PART,
+    EMBED_SUBTITLE_LINE_V521,
+    FFMPEG_LINE,
+    MENU_PART,
+    PROVIDER_LINE,
+    SEARCH_PART,
+    SINGLE_RESULT_PART,
+    SUBTITLE_SAVE_LINE,
+    YTDLP_LINE
+} from '../../helpers/aniCliScripts';
 
-const BASE = { version: '5.1.8', provider: 'hianime.at' };
+const BASE = { version: '5.2.0', provider: 'miruro.cx' };
 const BUNDLED = join(process.cwd(), 'resources', 'bin', 'ani', 'ani-cli');
 
 describe('the constants of the checks', () => {
@@ -51,16 +63,18 @@ describe('the constants of the checks', () => {
 });
 
 describe('setsName', () => {
-    it('finds a variable set at the start of a line, indented, or after another command on the line', () => {
+    it('finds a variable set at the start of a line, indented, after another command, or via read', () => {
         expect(setsName('agent="x"', 'agent')).toBe(true);
         expect(setsName('    links="$(a)"', 'links')).toBe(true);
         expect(setsName('[ -z "$x" ] && video_link="$(a)"', 'video_link')).toBe(true);
         expect(setsName('a; refr=1', 'refr')).toBe(true);
         expect(setsName('curl_exe=$(dep_ch_failover "curl")', 'curl_exe')).toBe(true);
+        expect(setsName("    IFS='|' read -r _result refr origin hls audio_link sub_link <<EOF", 'origin')).toBe(true);
+        expect(setsName("    IFS='|' read -r _result refr origin hls audio_link sub_link <<EOF", 'audio_link')).toBe(true);
     });
 
     it('finds a function defined at the start of a line', () => {
-        expect(setsName('hianime_curl() {\n}', 'hianime_curl')).toBe(true);
+        expect(setsName('miruro_curl() {\n}', 'miruro_curl')).toBe(true);
         expect(setsName('die(){\n}', 'die')).toBe(true);
     });
 
@@ -72,11 +86,11 @@ describe('setsName', () => {
     });
 
     it('does not take a function that is only called', () => {
-        expect(setsName('    hianime_curl "$1"', 'hianime_curl')).toBe(false);
+        expect(setsName('    miruro_curl "$1"', 'miruro_curl')).toBe(false);
     });
 
     it('reads the name as it is, not as a pattern', () => {
-        expect(setsName('_json="x"', '_json')).toBe(true);
+        expect(setsName('_me_prov="x"', '_me_prov')).toBe(true);
         expect(setsName('a.b="x"', 'a.b')).toBe(true);
         expect(setsName('axb="x"', 'a.b')).toBe(false);
     });
@@ -124,9 +138,16 @@ describe('looksLikeAniCli', () => {
 
 describe('compatibilityProblems', () => {
     it('finds none in a script that keeps everything the app relies on, of the same version or newer', () => {
-        expect(compatibilityProblems(aniCliScript('5.1.8'), BASE)).toEqual([]);
-        expect(compatibilityProblems(aniCliScript('5.1.10'), BASE)).toEqual([]);
+        expect(compatibilityProblems(aniCliScript('5.2.0'), BASE)).toEqual([]);
+        expect(compatibilityProblems(aniCliScript('5.2.1'), BASE)).toEqual([]);
         expect(compatibilityProblems(aniCliScript('6.0'), BASE)).toEqual([]);
+    });
+
+    it('accepts the 5.2.1 download block with subtitle muxing, which the patch removes', () => {
+        const v521 = aniCliScript('5.2.1')
+            .replace(SUBTITLE_SAVE_LINE, '    _vtt="$tmp_dir/$_name.vtt" _subbed="$tmp_dir/$_name.subbed.mp4"')
+            .replace(FFMPEG_LINE, `        ${FFMPEG_LINE.trim()} || {\n        return 1\n    }\n${EMBED_SUBTITLE_LINE_V521}`);
+        expect(compatibilityProblems(v521, BASE)).toEqual([]);
     });
 
     it('looks no further at a text that is not ani-cli', () => {
@@ -134,12 +155,17 @@ describe('compatibilityProblems', () => {
     });
 
     it('finds a script older than the base', () => {
-        expect(compatibilityProblems(aniCliScript('5.1.7'), BASE)).toEqual([{ kind: 'older', version: '5.1.7', base: '5.1.8' }]);
+        expect(compatibilityProblems(aniCliScript('5.1.8'), BASE)).toEqual([{ kind: 'older', version: '5.1.8', base: '5.2.0' }]);
     });
 
     it('finds a script that reads another site, or one that does not say which', () => {
-        expect(compatibilityProblems(aniCliScript('5.2.0').replace(PROVIDER_LINE, 'base_api="https://hianime.to"'), BASE)).toEqual([{ kind: 'provider', provider: 'hianime.to', base: 'hianime.at' }]);
-        expect(compatibilityProblems(aniCliScriptWithout('5.2.0', PROVIDER_LINE), BASE)).toEqual([{ kind: 'provider', provider: null, base: 'hianime.at' }]);
+        expect(compatibilityProblems(aniCliScript('5.2.0').replace(PROVIDER_LINE, 'miruro_base="https://other.example"'), BASE)).toEqual([
+            { kind: 'provider', provider: 'other.example', base: 'miruro.cx' }
+        ]);
+        expect(compatibilityProblems(aniCliScriptWithout('5.2.0', PROVIDER_LINE), BASE)).toEqual([
+            { kind: 'provider', provider: null, base: 'miruro.cx' },
+            { kind: 'needs', patch: 'searchPages', name: 'miruro_base' }
+        ]);
     });
 
     it.each([
@@ -153,12 +179,12 @@ describe('compatibilityProblems', () => {
 
     it.each([
         ['allSubtitles', 'agent', 'agent="Mozilla/5.0"'],
-        ['allSubtitles', 'cipher_flag', '        cipher_flag="--ciphers x"'],
-        ['debugReferer', 'audio_link', '    audio_link="$(printf x)"'],
-        ['debugReferer', '_m3u8_master', '    _m3u8_master="$(printf x)"'],
+        ['allSubtitles', 'curl_exe', 'curl_exe=$(dep_ch_failover "curl") || die "Program curl not found"'],
+        ['debugReferer', 'links', '    links="$(printf x)"'],
+        ['debugReferer', '_me_url', '                                    _me_url="https://example.org/master.m3u8"'],
         ['menuIds', 'menu', 'menu() {'],
         ['singleResult', 'nth', 'nth() {'],
-        ['searchPages', 'search_api', 'search_api="${base_api}/search?keyword=%s"']
+        ['searchPages', 'miruro_curl', 'miruro_curl() {']
     ])('finds the change %s, which fits, reading %s that the script no longer sets', (patch, name, line) => {
         expect(compatibilityProblems(aniCliScriptWithout('5.2.0', line), BASE)).toEqual([{ kind: 'needs', patch, name }]);
     });
@@ -200,10 +226,10 @@ describe('compatibilityProblems', () => {
     });
 
     it('gives every problem at once, in order: the version, the site, the changes, then the rest', () => {
-        const script = aniCliScriptWithout('5.0.0', MENU_PART, 'log_episode="${ANI_CLI_LOG:-1}"').replace(PROVIDER_LINE, 'base_api="https://x.example"');
+        const script = aniCliScriptWithout('5.1.8', MENU_PART, 'log_episode="${ANI_CLI_LOG:-1}"').replace(PROVIDER_LINE, 'miruro_base="https://x.example"');
         expect(compatibilityProblems(script, BASE)).toEqual([
-            { kind: 'older', version: '5.0.0', base: '5.1.8' },
-            { kind: 'provider', provider: 'x.example', base: 'hianime.at' },
+            { kind: 'older', version: '5.1.8', base: '5.2.0' },
+            { kind: 'provider', provider: 'x.example', base: 'miruro.cx' },
             { kind: 'patch', patch: 'menuIds' },
             { kind: 'variable', name: 'ANI_CLI_LOG' }
         ]);
@@ -217,9 +243,9 @@ describe('compatibilityProblems', () => {
 describe('describeProblem', () => {
     it.each<[CompatibilityProblem, string]>([
         [{ kind: 'not-ani-cli' }, 'the file is not ani-cli'],
-        [{ kind: 'older', version: '5.1.4', base: '5.1.8' }, 'version 5.1.4 is older than 5.1.8'],
-        [{ kind: 'provider', provider: 'x.example', base: 'hianime.at' }, 'it reads x.example instead of hianime.at'],
-        [{ kind: 'provider', provider: null, base: 'hianime.at' }, 'it reads an unknown site instead of hianime.at'],
+        [{ kind: 'older', version: '5.1.8', base: '5.2.0' }, 'version 5.1.8 is older than 5.2.0'],
+        [{ kind: 'provider', provider: 'x.example', base: 'miruro.cx' }, 'it reads x.example instead of miruro.cx'],
+        [{ kind: 'provider', provider: null, base: 'miruro.cx' }, 'it reads an unknown site instead of miruro.cx'],
         [{ kind: 'patch', patch: 'menuIds' }, 'the change "menuIds" does not fit'],
         [{ kind: 'needs', patch: 'allSubtitles', name: 'agent' }, 'the change "allSubtitles" reads "agent", which the script no longer sets'],
         [{ kind: 'variable', name: 'ANI_CLI_TMP_DIR' }, 'the script no longer reads ANI_CLI_TMP_DIR'],

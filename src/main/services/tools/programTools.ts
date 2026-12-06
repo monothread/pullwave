@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROGRAM_IDS, type AniCliUpdateStep, type ProgramId, type ToolError, type ToolSpec, type ToolState } from '@shared/tools';
 import type { ProgramInfo, ProgramResetResult, ProgramsStatus, ProgramUpdateResult, ProgramVersionInfo, ProgramVersions } from '@shared/programs';
 import type { extractArchive } from './archiveExtract';
 import { patchAniCli } from '../aniPatches';
+import { providerOf } from '../aniProvider';
+import { compareVersions, parseAniCliVersion } from '../aniVersion';
 import { describeError } from '../errorDetails';
 import {
     defaultLatestDependencies,
@@ -17,6 +19,8 @@ import {
     type LatestDependencies
 } from './programLatest';
 import {
+    ANICLI_BASE_PROVIDER,
+    ANICLI_BASE_VERSION,
     aniCliSpec,
     denoSpec,
     FFMPEG_ASSETS,
@@ -192,9 +196,30 @@ export class ProgramTools {
         }
     }
 
+    private isOutdatedAniCli(spec: ToolSpec): boolean {
+        const file = this.installer.pathOf(spec, spec.entry);
+        if (!existsSync(file)) {
+            return false;
+        }
+        try {
+            const source = readFileSync(file, 'utf-8');
+            const version = parseAniCliVersion(source);
+            if (version === null) {
+                return false;
+            }
+            const comparison = compareVersions(version, ANICLI_BASE_VERSION);
+            return comparison < 0 || (comparison === 0 && providerOf(source) !== ANICLI_BASE_PROVIDER);
+        } catch {
+            return false;
+        }
+    }
+
     chosenSpec(id: ProgramId): ToolSpec | null {
         const selected = this.readSelected(id);
         const spec = selected === null ? null : this.fromSelected(id, selected);
+        if (id === 'anicli' && spec !== null && this.isOutdatedAniCli(spec)) {
+            return pinnedSpec(id, this.platform, this.arch);
+        }
         return spec ?? pinnedSpec(id, this.platform, this.arch);
     }
 
@@ -336,6 +361,32 @@ export class ProgramTools {
     async install(id: ProgramId): Promise<ToolState> {
         if (this.system === null) {
             return this.stateOf(id);
+        }
+        if (id === 'anicli') {
+            const selected = this.readSelected(id);
+            const selectedSpec = selected === null ? null : this.fromSelected(id, selected);
+            if (selectedSpec !== null) {
+                if (this.isOutdatedAniCli(selectedSpec)) {
+                    this.clearSelected(id);
+                } else {
+                    this.failures.delete(id);
+                    const state = await this.installer.install(selectedSpec, undefined, true, this.verifierFor(selectedSpec));
+                    if (state.status === 'ready' && this.isOutdatedAniCli(selectedSpec)) {
+                        this.clearSelected(id);
+                        const fallback = pinnedSpec(id, this.platform, this.arch);
+                        if (fallback !== null) {
+                            return this.installer.install(fallback, undefined, true, this.verifierFor(fallback));
+                        }
+                    }
+                    return state;
+                }
+            }
+            const fallback = pinnedSpec(id, this.platform, this.arch);
+            if (fallback === null) {
+                return this.stateOf(id);
+            }
+            this.failures.delete(id);
+            return this.installer.install(fallback, undefined, true, this.verifierFor(fallback));
         }
         let spec = this.chosenSpec(id);
         if (id === 'ffmpeg' && (spec === null || !this.installer.isReady(spec))) {

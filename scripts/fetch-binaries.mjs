@@ -68,8 +68,8 @@ if (!TARGET) {
 const ANI_DIR = join(BIN_DIR, 'ani');
 const ANI_MARKER = join(ANI_DIR, '.sources');
 const ANI_CLI_SOURCE = {
-    url: 'https://raw.githubusercontent.com/pystardust/ani-cli/8527f185a12c6b5d0247a30b2217000dd65457fe/ani-cli',
-    sha256: '24ada974b567789da4ea51f9f92ec5b975b43fc0e999543f9053bcf5a628105c'
+    url: 'https://raw.githubusercontent.com/pystardust/ani-cli/90238a891fbf96291b7dccf8f2fb2fa16638ddb0/ani-cli',
+    sha256: '60f10c12f2397811d137a76156555803d0913985fe73499dafda1a84771fe917'
 };
 const BUSYBOX_W32_BASE = 'https://frippery.org/files/busybox';
 const ANI_TOOLS = {

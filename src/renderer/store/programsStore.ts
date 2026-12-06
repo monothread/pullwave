@@ -63,9 +63,14 @@ function patchState(status: ProgramsStatus | null, state: ToolState): ProgramsSt
     };
 }
 
-function refreshDependents(): void {
+function refreshDependents(id: ProgramId): void {
     void useAppStore.getState().refreshBinaries();
-    void useAnimeStore.getState().refreshStatus();
+    const anime = useAnimeStore.getState();
+    void anime.refreshStatus();
+    if (id === 'anicli') {
+        void anime.refreshLibrary();
+        void anime.refreshHistory();
+    }
 }
 
 export const useProgramsStore = create<ProgramsState>((set, get) => {
@@ -102,10 +107,10 @@ export const useProgramsStore = create<ProgramsState>((set, get) => {
                         return { status: patchState(current.status, state) };
                     });
                     if (state.status === 'ready') {
-                        refreshDependents();
+                        refreshDependents(id);
                     }
                     if (state.status === 'error') {
-                        refreshDependents();
+                        refreshDependents(id);
                         useAppStore.getState().pushToast(translateNow('tools.toast.failed', { name: PROGRAM_NAMES[id] }));
                     }
                 }),
@@ -182,7 +187,7 @@ export const useProgramsStore = create<ProgramsState>((set, get) => {
                 });
                 await get().refresh();
                 if (answer.ok) {
-                    refreshDependents();
+                    refreshDependents(id);
                 }
                 if (get().versions !== null) {
                     await get().check();
@@ -203,7 +208,7 @@ export const useProgramsStore = create<ProgramsState>((set, get) => {
                     return { results: { ...state.results, [id]: result } };
                 });
                 await get().refresh();
-                refreshDependents();
+                refreshDependents(id);
                 if (get().versions !== null) {
                     await get().check();
                 }

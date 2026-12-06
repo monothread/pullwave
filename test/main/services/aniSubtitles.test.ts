@@ -3,7 +3,24 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from 'node:path';
 import { ANIME_SUBTITLE_LANGUAGES, ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
 import { executableName } from '@main/services/binaryResolver';
-import { ALL_SUBTITLES_NEEDS, patchAllSubtitles, patchSubtitleSelection, SAVE_SUBTITLES_FUNCTION, SUBTITLE_LABELS_VARIABLE, SUBTITLE_PICK_FUNCTION, SUBTITLE_SELECTION_NEEDS, subtitleLabels } from '@main/services/aniSubtitles';
+import {
+    ALL_SUBTITLES_NEEDS,
+    patchAllSubtitles,
+    patchSubtitleSelection,
+    SAVE_SUBTITLES_FUNCTION,
+    SUBTITLE_LABELS_VARIABLE,
+    SUBTITLE_PICK_FUNCTION,
+    SUBTITLE_SELECTION_NEEDS,
+    subtitleLabels
+} from '@main/services/aniSubtitles';
+import {
+    ALL_SUBTITLES_PART,
+    EMBED_SUBTITLE_LINE_V521,
+    LINK_PRINT_LINES,
+    READ_FIELDS_LINES,
+    SELECTION_LINES,
+    SUBTITLE_SAVE_LINE
+} from '../../helpers/aniCliScripts';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
 const ROOT = join(__dirname, '../../..');
@@ -44,33 +61,25 @@ describe('subtitleLabels', () => {
 });
 
 describe('patchSubtitleSelection', () => {
-    const original = [
-        'something before',
-        '',
-        'hianime_m3u8() {',
-        '    _x=1',
-        `    sub_link="$(printf "%s" "$_json" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g' | grep -m 1 '"default":true' | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"`,
-        '    links=2',
-        '}'
-    ].join('\n');
+    const original = ['something before', '', 'miruro_media() {', '    _x=1', SELECTION_LINES, '    links=2', '}'].join('\n');
 
-    it('swaps the selection for the function and defines it before the function that uses it', () => {
+    it('swaps the selection for the functions and defines them before miruro_media', () => {
         const patched = patchSubtitleSelection(original) as string;
-        expect(patched).toContain('    sub_link="$(pullwave_pick_subtitle "$_json")"');
-        expect(patched).not.toContain("grep -m 1 '\"default\":true' | sed -nE");
-        expect(patched.indexOf('pullwave_pick_subtitle() {')).toBeLessThan(patched.indexOf('hianime_m3u8() {'));
+        expect(patched).toContain('pullwave_extract_subtitles "$_me_prov" "$_me_hoisted"');
+        expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
+        expect(patched.indexOf('pullwave_extract_subtitles() {')).toBeLessThan(patched.indexOf('miruro_media() {'));
         expect(patched).toContain(SUBTITLE_PICK_FUNCTION);
         expect(patched.startsWith('something before\n')).toBe(true);
         expect(patched.endsWith('    links=2\n}')).toBe(true);
     });
 
     it('gives null when the selection is not the one it knows', () => {
-        expect(patchSubtitleSelection(original.replace('"default":true', '"default":false'))).toBeNull();
+        expect(patchSubtitleSelection(original.replace('default:true', 'default:false'))).toBeNull();
         expect(patchSubtitleSelection('nothing here')).toBeNull();
     });
 
     it('gives null when the function it goes before is missing', () => {
-        expect(patchSubtitleSelection(original.replace('hianime_m3u8() {', 'other_name() {'))).toBeNull();
+        expect(patchSubtitleSelection(original.replace('miruro_media() {', 'other_name() {'))).toBeNull();
     });
 
     describe.skipIf(!HAS_TOOLS)('with the ani-cli that ships with the app', () => {
@@ -83,103 +92,137 @@ describe('patchSubtitleSelection', () => {
         });
     });
 
-    describe.skipIf(!HAS_TOOLS)('the function, run by the shell that ships with the app', () => {
-        const json = JSON.stringify({
-            src: 'https://x/master.m3u8',
-            subtitles: [
-                { lang: 'en', label: 'English', default: true, src: 'https://s/en.vtt' },
-                { lang: 'en', label: 'French', default: false, src: 'https://s/fr.vtt' },
-                { lang: 'en', label: 'Portuguese (- Portuguese(Brazil))', default: false, src: 'https://s/pt.vtt' },
-                { lang: 'en', label: 'Spanish', default: false, src: 'https://s/es.vtt' }
-            ],
-            poster: ''
-        });
-        const noDefault = json.replace('"default":true', '"default":false');
+    describe.skipIf(!HAS_TOOLS)('the functions, run by the shell that ships with the app', () => {
+        const inlineProv = `{provider:"hop",subtitles:[{language:"jpn",label:"Japanese",file:"https://s/ja.vtt",format:"vtt",default:true},{language:"eng",label:"English",file:"https://s/en.vtt",format:"vtt",default:false},{language:"fre",label:"French",file:"https://s/fr.vtt",format:"vtt",default:false},{language:"por",label:"Portuguese (Brazil)",file:"https://s/pt.vtt",format:"vtt",default:false},{language:"spa",label:"Spanish",file:"https://s/es.vtt",format:"vtt",default:false}]}`;
+        const hoistedProv = '{provider:"bee",subtitles:d,servers:[]}';
+        const hoistedChunk =
+            'd[0]={language:"en",label:"English",file:"https://s/hoisted-en.vtt",format:"vtt",default:true};d[1]={language:"po",label:"Portuguese",file:"https://s/hoisted-pt.vtt",format:"vtt",default:false};';
+        const noDefaultNonEnglish = '{provider:"hop",subtitles:[{language:"fre",label:"French",file:"https://s/fr.vtt",format:"vtt",default:false}]}';
 
         function toolsDirectory(): string {
             const directory = join(makeTempDir(), 'tools');
             mkdirSync(directory);
             if (process.platform !== 'win32') {
-                ['sed', 'grep'].forEach((name) => {
+                ['sed', 'grep', 'head'].forEach((name) => {
                     symlinkSync(BUSYBOX, join(directory, name));
                 });
             }
             return directory;
         }
 
-        function pick(source: string, labels: string): string {
+        function pick(prov: string, labels: string, hoisted = ''): string {
             const directory = makeTempDir();
             const file = join(directory, 'pick.sh');
-            writeFileSync(file, `${SUBTITLE_PICK_FUNCTION}\npullwave_pick_subtitle "$JSON"\n`);
-            return execFileSync(BUSYBOX, ['sh', file], { env: { JSON: source, [SUBTITLE_LABELS_VARIABLE]: labels, PATH: toolsDirectory(), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, encoding: 'utf-8' });
+            writeFileSync(file, `${SUBTITLE_PICK_FUNCTION}\n_subs="$(pullwave_extract_subtitles "$PROV" "$HOISTED")"\npullwave_pick_subtitle "$_subs"\n`);
+            return execFileSync(BUSYBOX, ['sh', file], {
+                env: {
+                    PROV: prov,
+                    HOISTED: hoisted,
+                    [SUBTITLE_LABELS_VARIABLE]: labels,
+                    PATH: toolsDirectory(),
+                    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {})
+                },
+                encoding: 'utf-8'
+            });
         }
 
         it('takes the first language that exists, in the order given', () => {
-            expect(pick(json, 'Portuguese|English')).toBe('https://s/pt.vtt');
-            expect(pick(json, 'Russian|Spanish|English')).toBe('https://s/es.vtt');
+            expect(pick(inlineProv, 'Portuguese|English')).toBe('https://s/pt.vtt');
+            expect(pick(inlineProv, 'Russian|Spanish|English')).toBe('https://s/es.vtt');
         });
 
         it('ignores the case of the language', () => {
-            expect(pick(json, 'portuguese')).toBe('https://s/pt.vtt');
+            expect(pick(inlineProv, 'portuguese')).toBe('https://s/pt.vtt');
         });
 
-        it('falls back to the subtitles the source marks as default', () => {
-            expect(pick(json, 'Russian')).toBe('https://s/en.vtt');
-            expect(pick(json, '')).toBe('https://s/en.vtt');
+        it('prefers English over a non-English track marked default when no preferred language matches', () => {
+            expect(pick(inlineProv, 'Russian')).toBe('https://s/en.vtt');
+            expect(pick(inlineProv, '')).toBe('https://s/en.vtt');
         });
 
-        it('gives nothing when no language matches and none is marked as default', () => {
-            expect(pick(noDefault, 'Russian')).toBe('');
-            expect(pick(noDefault, '')).toBe('');
+        it('extracts subtitles from hoisted arrays too', () => {
+            expect(pick(hoistedProv, 'Portuguese|English', hoistedChunk)).toBe('https://s/hoisted-pt.vtt');
+            expect(pick(hoistedProv, '', hoistedChunk)).toBe('https://s/hoisted-en.vtt');
         });
 
-        it('finds the language even when none is marked as default', () => {
-            expect(pick(noDefault, 'Portuguese|English')).toBe('https://s/pt.vtt');
+        it('gives nothing when no language matches, there is no English track, and none is default', () => {
+            expect(pick(noDefaultNonEnglish, 'Russian')).toBe('');
+            expect(pick(noDefaultNonEnglish, '')).toBe('');
         });
 
         it('gives nothing for a source without subtitles', () => {
-            expect(pick(JSON.stringify({ src: 'https://x/master.m3u8', poster: '' }), 'English')).toBe('');
+            expect(pick('{provider:"sun",subtitles:[]}', 'English')).toBe('');
+        });
+
+        it('handles bracketed subtitle labels and trailing arrays without truncating the subtitle list', () => {
+            const bracketed =
+                '{provider:"hop",subtitles:[{language:"eng",label:"English [CC]",file:"https://s/en-cc.vtt",format:"vtt"},{language:"eng",label:"English (Signs & Songs [choom])",file:"https://s/en-signs.vtt",format:"vtt"},{language:"por",label:"Portuguese (Brazil)",file:"https://s/pt.vtt",format:"vtt",default:true}],tracks:[{kind:"thumbnails"}]}';
+            expect(pick(bracketed, 'Portuguese')).toBe('https://s/pt.vtt');
+            expect(pick(bracketed, 'Signs')).toBe('https://s/en-signs.vtt');
+            expect(pick(bracketed, 'English')).toBe('https://s/en-cc.vtt');
+        });
+
+        it('anchors hoisted array variables and splits comma-separated hoisted objects cleanly', () => {
+            const prov = '{provider:"bee",subtitles:a,servers:[]}';
+            const hoisted =
+                'ba[0]={language:"en",label:"Wrong English",file:"https://s/wrong.vtt",default:true};a[0]={language:"en-US",file:"https://s/en-us.vtt",default:false},a[1]={language:"pt",label:"Portuguese",file:"https://s/pt.vtt",default:true}';
+            expect(pick(prov, 'Portuguese', hoisted)).toBe('https://s/pt.vtt');
+            expect(pick(prov, '', hoisted)).toBe('https://s/en-us.vtt');
+        });
+
+        it('matches ISO English language codes when label is absent', () => {
+            const isoOnly =
+                '{provider:"sun",subtitles:[{language:"pt",file:"https://s/pt.vtt",default:false},{language:"en",file:"https://s/en.vtt",default:false}]}';
+            const engOnly =
+                '{provider:"sun",subtitles:[{language:"fr",file:"https://s/fr.vtt",default:false},{language:"eng",file:"https://s/eng.vtt",default:false}]}';
+            expect(pick(isoOnly, '')).toBe('https://s/en.vtt');
+            expect(pick(engOnly, '')).toBe('https://s/eng.vtt');
         });
     });
 });
 
 describe('patchAllSubtitles', () => {
-    const original = [
-        'something before',
-        '',
-        'hianime_m3u8() {',
-        '    _json="x"',
-        '    sub_link="whatever"',
-        '    # quality variants are relative to the master playlist',
-        '    links=2',
-        '}',
-        '',
-        'download() {',
-        '    _name="n"',
-        '    [ -n "$sub_link" ] && $curl_exe -sL -A "$agent" -e "$refr" --max-time 10 $cipher_flag "$sub_link" -o "$download_dir/$_name.vtt"',
-        '    [ -z "$audio_link" ] && command -v "yt-dlp" >/dev/null && yt-dlp --referer "$refr" "$1" -o "$_name.mp4" $3 && return 0',
-        '}'
-    ].join('\n');
+    const original = ['something before', '', 'miruro_media() {', LINK_PRINT_LINES, '}', 'select_quality() {', READ_FIELDS_LINES, '}', ALL_SUBTITLES_PART].join('\n');
 
-    it('keeps the list of subtitles, saves them all right after the one ani-cli picked and defines the function before its use', () => {
+    it('keeps the encoded subtitle list per link, decodes it in select_quality, and saves all subtitles in download', () => {
         const patched = patchAllSubtitles(original) as string;
-        expect(patched).toContain(`    pullwave_all_subs="$(printf "%s" "$_json" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g')"\n    # quality variants`);
-        expect(patched).toContain('-o "$download_dir/$_name.vtt"\n    pullwave_save_subtitles "$download_dir/$_name"\n    [ -z "$audio_link" ] && command -v "yt-dlp"');
-        expect(patched.indexOf('pullwave_save_subtitles() {')).toBeLessThan(patched.indexOf('hianime_m3u8() {'));
+        expect(patched).toContain('"${_pw_subs_b64:-}" "$_me_sub"');
+        expect(patched).toContain('pullwave_all_subs="$(pullwave_decode_subs "${_pw_subs_b64:-}")"');
+        expect(patched).toContain(`${SUBTITLE_SAVE_LINE}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
+        expect(patched.indexOf('pullwave_save_subtitles() {')).toBeLessThan(patched.indexOf('miruro_media() {'));
         expect(patched).toContain(SAVE_SUBTITLES_FUNCTION);
         expect(patched.startsWith('something before\n')).toBe(true);
-        expect(patched.endsWith('&& return 0\n}')).toBe(true);
+    });
+
+    it('replaces the 5.2.1 mov_text embedding step so subtitles stay separate in .vtt files', () => {
+        const v521 = [
+            'miruro_media() {',
+            LINK_PRINT_LINES,
+            '}',
+            'select_quality() {',
+            READ_FIELDS_LINES,
+            '}',
+            'download() {',
+            EMBED_SUBTITLE_LINE_V521,
+            '    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"',
+            '}'
+        ].join('\n');
+        const patched = patchAllSubtitles(v521) as string;
+        expect(patched).not.toContain('mov_text');
+        expect(patched).toContain('    pullwave_save_subtitles "$download_dir/$_name"\n    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
     });
 
     it('says what its code reads from the script', () => {
-        expect(ALL_SUBTITLES_NEEDS).toEqual(['_json', 'curl_exe', 'agent', 'refr', 'cipher_flag', 'download_dir', '_name']);
-        expect(SUBTITLE_SELECTION_NEEDS).toEqual(['_json', 'sub_link']);
+        expect(ALL_SUBTITLES_NEEDS).toEqual(['curl_exe', 'agent', 'refr', 'origin', 'download_dir', '_name', 'sub_link']);
+        expect(SUBTITLE_SELECTION_NEEDS).toEqual(['_me_prov', '_me_hoisted', '_me_sub']);
     });
 
     it('gives null when a place it changes is not the one it knows', () => {
-        expect(patchAllSubtitles(original.replace('# quality variants are relative to the master playlist', '# other'))).toBeNull();
-        expect(patchAllSubtitles(original.replace('-o "$download_dir/$_name.vtt"', '-o "$download_dir/$_name.srt"'))).toBeNull();
-        expect(patchAllSubtitles(original.replace('hianime_m3u8() {', 'other_name() {'))).toBeNull();
+        expect(patchAllSubtitles(original.replace(LINK_PRINT_LINES, '    true'))).toBeNull();
+        expect(patchAllSubtitles(original.replace(READ_FIELDS_LINES, '    true'))).toBeNull();
+        expect(patchAllSubtitles(original.replace(SUBTITLE_SAVE_LINE, '    true'))).toBeNull();
+        expect(patchAllSubtitles(original.replace('miruro_media() {', 'other_name() {'))).toBeNull();
+        expect(patchAllSubtitles(`${original}\n    ffmpeg -i in.mp4 -c:s mov_text out.mp4\n`)).toBeNull();
         expect(patchAllSubtitles('nothing here')).toBeNull();
     });
 
@@ -194,47 +237,55 @@ describe('patchAllSubtitles', () => {
     });
 
     describe.skipIf(!HAS_TOOLS)('the function, run by the shell that ships with the app', () => {
-        const json = JSON.stringify({
-            src: 'https://x/master.m3u8',
-            subtitles: [
-                { lang: 'en', label: 'English', default: true, src: 'https://s/en.vtt' },
-                { lang: 'en', label: 'Japanese', default: false, src: 'https://s/ja.vtt' },
-                { lang: 'en', label: 'Portuguese (- Portuguese(Brazil))', default: false, src: 'https://s/pt.vtt' },
-                { lang: 'en', label: 'No source', default: false }
-            ],
-            poster: ''
-        });
+        const subs = [
+            '{"label":"English","src":"https://s/en.vtt","default":true}',
+            '{"label":"Japanese","src":"https://s/ja.vtt","default":false}',
+            '{"label":"Portuguese (- Portuguese(Brazil))","src":"https://s/pt.vtt","default":false}',
+            '{"label":"No source","default":false}'
+        ].join('\n');
 
         function save(source: string): string[] {
             const directory = makeTempDir();
             const tools = join(directory, 'tools');
             mkdirSync(tools);
             if (process.platform !== 'win32') {
-                ['sed'].forEach((name) => {
+                ['sed', 'base64', 'tr'].forEach((name) => {
                     symlinkSync(BUSYBOX, join(tools, name));
                 });
             }
             const file = join(directory, 'save.sh');
-            const list = `printf "%s" "$JSON" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g'`;
             writeFileSync(
                 file,
-                `${SAVE_SUBTITLES_FUNCTION}\ncurl_exe=echo\nagent=ua\nrefr=ref\ncipher_flag=\npullwave_all_subs="$(${list})"\npullwave_save_subtitles "/dl/Naruto Episode 1"\necho "rc=$?"\n`
+                [
+                    SAVE_SUBTITLES_FUNCTION,
+                    'curl_exe=echo',
+                    'agent=ua',
+                    'refr=https://ref.example/',
+                    'origin=https://ref.example',
+                    'b64="$(printf "%s" "$SUBS" | base64 | tr -d \'\\r\\n\')"',
+                    'pullwave_all_subs="$(pullwave_decode_subs "$b64")"',
+                    'pullwave_save_subtitles "/dl/Naruto Episode 1"',
+                    'echo "rc=$?"'
+                ].join('\n')
             );
-            const output = execFileSync(BUSYBOX, ['sh', file], { env: { JSON: source, PATH: tools, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, encoding: 'utf-8' });
+            const output = execFileSync(BUSYBOX, ['sh', file], {
+                env: { SUBS: source, PATH: tools, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+                encoding: 'utf-8'
+            });
             return output.trim().split('\n');
         }
 
-        it('saves every subtitle that has a source, named after the video and its language, and succeeds', () => {
-            expect(save(json)).toEqual([
-                '-sL -A ua -e ref --max-time 10 https://s/en.vtt -o /dl/Naruto Episode 1.subtitle-English.vtt',
-                '-sL -A ua -e ref --max-time 10 https://s/ja.vtt -o /dl/Naruto Episode 1.subtitle-Japanese.vtt',
-                '-sL -A ua -e ref --max-time 10 https://s/pt.vtt -o /dl/Naruto Episode 1.subtitle-Portuguese (- Portuguese(Brazil)).vtt',
+        it('saves every subtitle that has a source, with origin header, named after the video and its language, and succeeds', () => {
+            expect(save(subs)).toEqual([
+                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --max-time 10 https://s/en.vtt -o /dl/Naruto Episode 1.subtitle-English.vtt',
+                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --max-time 10 https://s/ja.vtt -o /dl/Naruto Episode 1.subtitle-Japanese.vtt',
+                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --max-time 10 https://s/pt.vtt -o /dl/Naruto Episode 1.subtitle-Portuguese (- Portuguese(Brazil)).vtt',
                 'rc=0'
             ]);
         });
 
         it('saves nothing for a source without subtitles', () => {
-            expect(save(JSON.stringify({ src: 'https://x/master.m3u8', poster: '' }))).toEqual(['rc=0']);
+            expect(save('')).toEqual(['rc=0']);
         });
     });
 });

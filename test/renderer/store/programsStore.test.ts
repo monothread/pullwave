@@ -79,7 +79,17 @@ describe('useProgramsStore.init', () => {
         mock.emitProgramTool(toolState({ status: 'ready', percent: 100, version: '2026.08.19' }));
         expect(mock.api.checkBinaries).toHaveBeenCalledTimes(1);
         expect(mock.api.getAnimeStatus).toHaveBeenCalledTimes(1);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+        expect(mock.api.listAnimeHistory).not.toHaveBeenCalled();
         expect(useAppStore.getState().toasts).toEqual([]);
+    });
+
+    it('also refreshes anime library and history when anicli becomes ready', async () => {
+        await useProgramsStore.getState().init();
+        mock.emitProgramTool(toolState({ id: 'anicli', status: 'ready', percent: 100, version: '5.2.0' }));
+        expect(mock.api.getAnimeStatus).toHaveBeenCalledTimes(1);
+        expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        expect(mock.api.listAnimeHistory).toHaveBeenCalledTimes(1);
     });
 
     it('tells the user with a toast when a program could not be downloaded, and reads the checks again', async () => {

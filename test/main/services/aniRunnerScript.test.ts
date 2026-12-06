@@ -52,7 +52,7 @@ function readCalls(directory: string, name: string): string[][] {
         });
 }
 
-function runScript(shell: string[], body: string): Run {
+function runScript(shell: string[], body: string, extraEnv: Record<string, string> = {}): Run {
     const directory = makeTempDir();
     const out = makeTempDir();
     fakeProgram(directory, 'yt-dlp', 'after-o', 'fail');
@@ -60,7 +60,7 @@ function runScript(shell: string[], body: string): Run {
     const script = join(directory, 'ani-cli');
     writeFileSync(script, `#!/bin/sh\nOUT="${out}"\n${body}\n`);
     const [command, ...args] = shell;
-    const result = spawnSync(command as string, [...args, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin` }, encoding: 'utf-8' });
+    const result = spawnSync(command as string, [...args, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, ...extraEnv }, encoding: 'utf-8' });
     return {
         status: result.status,
         stdout: result.stdout,
@@ -76,8 +76,8 @@ const AUDIO = 'https://cdn.example/aud/a0/index.m3u8';
 const download = (picture: string, audio: string): string => {
     return `ffmpeg -extension_picky 0 -referer "https://site.example/" -loglevel error -stats -i "${picture}" -extension_picky 0 -referer "https://site.example/" -i "${audio}" -c copy "$OUT/Reborn Episode 5.mp4"`;
 };
-const FETCH = (address: string, file: string): string[] => {
-    return ['--referer', 'https://site.example/', address, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '16', '-o', file];
+const FETCH = (address: string, file: string, fragments = '4'): string[] => {
+    return ['--referer', 'https://site.example/', address, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', fragments, '-o', file];
 };
 
 const SHELLS: Array<[string, string[]]> = [['the shell of the system', ['sh']]];
@@ -192,6 +192,21 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             expect(run.stdout).toBe('PULLWAVE_PART\t0\tvideo,audio\nPULLWAVE_PART\t1\tvideo,audio\nPULLWAVE_JOIN\nexit 1\n');
             expect(run.stderr).toBe('yt-dlp ran\nyt-dlp ran\nPULLWAVE_DOWNLOAD_FAILED\n');
             expect(run.files).toEqual(['nojoin Episode 5.mp4.audio.mp4', 'nojoin Episode 5.mp4.video.mp4']);
+        });
+
+        it('forwards -headers to yt-dlp as --add-header for both picture and audio when present and honours PULLWAVE_FRAGMENTS', () => {
+            const cmd = `ffmpeg -extension_picky 0 -referer "https://krussdomi.com/" -headers "Origin: https://krussdomi.com" -loglevel error -stats -i "${PICTURE}" -extension_picky 0 -referer "https://krussdomi.com/" -headers "Origin: https://krussdomi.com" -i "${AUDIO}" -c copy "$OUT/Reborn Episode 5.mp4"`;
+            const run = runScript(shell, `${cmd}\nprintf 'exit %s\\n' "$?"`);
+            const file = run.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
+            expect(run.ytdlpCalls).toEqual([
+                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', PICTURE, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '4', '-o', `${file}.video.mp4`],
+                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', AUDIO, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '4', '-o', `${file}.audio.mp4`]
+            ]);
+            expect(run.files).toEqual(['Reborn Episode 5.mp4']);
+
+            const custom = runScript(shell, `${download(PICTURE, AUDIO)}`, { PULLWAVE_FRAGMENTS: '8' });
+            const customFile = custom.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
+            expect(custom.ytdlpCalls).toEqual([FETCH(PICTURE, `${customFile}.video.mp4`, '8'), FETCH(AUDIO, `${customFile}.audio.mp4`, '8')]);
         });
 
         it('leaves every other call of ffmpeg as it is', () => {

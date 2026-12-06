@@ -9,18 +9,39 @@ import {
 } from '@shared/anime';
 import type { AniStreamOptions } from './aniCliService';
 import type { ResolvedSubtitles, SourceSubtitle } from './aniStream';
-import { defaultSubtitleFileSystem, listSubtitleFiles, sourceLabelKey, sourceLabelOf, sourceSubtitlePath, toWebVtt, type SubtitleFileSystem } from './subtitleFiles';
+import { comparableTitle } from './animeSourceMatch';
+import { defaultSubtitleFileSystem, listSubtitleFiles, sourceLabelKey, sourceLabelOf, sourceSubtitlePath, sourceSubtitleToWebVtt, type SubtitleFileSystem } from './subtitleFiles';
 
 export interface SubtitleCheckDependencies {
     resolveSubtitles: (request: AniStreamOptions) => Promise<AniRunResult<ResolvedSubtitles>>;
     search: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>;
     quality: () => string;
-    fetchText: (url: string, referer: string | null) => Promise<string | null>;
+    fetchText: (url: string, referer: string | null, origin?: string | null) => Promise<string | null>;
+    sourceProvider?: () => string | null;
+    updateAnimeSource?: (animeId: number, searchIndex: number, sourceId: string | null, sourceProvider: string | null) => void;
     files?: SubtitleFileSystem;
 }
 
 function failed(error: AniError): AnimeSubtitleCheckResponse {
     return { ok: false, reason: 'failed', error };
+}
+
+function matchSearchResult(anime: AnimeRecord, results: readonly AnimeSearchResult[]): AnimeSearchResult | undefined {
+    const wanted = comparableTitle(anime.title);
+    let exactMatch: AnimeSearchResult | undefined;
+    let normalizedMatch: AnimeSearchResult | undefined;
+    for (const result of results) {
+        if (anime.sourceId !== null && result.sourceId === anime.sourceId) {
+            return result;
+        }
+        if (exactMatch === undefined && result.title === anime.title) {
+            exactMatch = result;
+        }
+        if (normalizedMatch === undefined && wanted.length > 0 && comparableTitle(result.title) === wanted) {
+            normalizedMatch = result;
+        }
+    }
+    return exactMatch ?? normalizedMatch;
 }
 
 async function positionOf(anime: AnimeRecord, dependencies: SubtitleCheckDependencies): Promise<number | AniError> {
@@ -31,10 +52,12 @@ async function positionOf(anime: AnimeRecord, dependencies: SubtitleCheckDepende
     if (found.status === 'error') {
         return found.error;
     }
-    const match = found.status === 'done' ? found.value.find((result) => {
-        return result.title === anime.title;
-    }) : undefined;
-    return match?.index ?? { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' };
+    const match = found.status === 'done' ? matchSearchResult(anime, found.value) : undefined;
+    if (match === undefined) {
+        return { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' };
+    }
+    dependencies.updateAnimeSource?.(anime.id, match.index, match.sourceId ?? null, dependencies.sourceProvider?.() ?? null);
+    return match.index;
 }
 
 function missingSubtitles(offered: readonly SourceSubtitle[], haveKeys: ReadonlySet<string>): SourceSubtitle[] {
@@ -87,8 +110,11 @@ export async function checkSubtitles(
     const missing = missingSubtitles(resolved.value.subtitles, haveKeys);
     const added: string[] = [];
     for (const subtitle of missing) {
-        const text = await dependencies.fetchText(subtitle.src, resolved.value.referer);
-        const vtt = text === null || text.length > MAX_SUBTITLE_BYTES ? null : toWebVtt(text);
+        const text =
+            resolved.value.origin === undefined
+                ? await dependencies.fetchText(subtitle.src, resolved.value.referer)
+                : await dependencies.fetchText(subtitle.src, resolved.value.referer, resolved.value.origin);
+        const vtt = text === null || Buffer.byteLength(text, 'utf-8') > MAX_SUBTITLE_BYTES ? null : sourceSubtitleToWebVtt(text);
         if (vtt !== null) {
             files.write(sourceSubtitlePath(videoPath, subtitle.label), vtt);
             added.push(sourceLabelOf(subtitle.label));

@@ -2,18 +2,27 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PATCH_NAMES, PATCHES, patchAniCli, patchReport, type PatchReport } from '@main/services/aniPatches';
-import { DEBUG_PART, MENU_PART, SEARCH_PART, SINGLE_RESULT_PART, SUBTITLE_SAVE_LINE } from '../../helpers/aniCliScripts';
+import {
+    ALL_SUBTITLES_PART,
+    DEBUG_PART,
+    EMBED_SUBTITLE_LINE_V521,
+    HLS_LINE,
+    LINK_PRINT_LINES,
+    MENU_PART,
+    READ_FIELDS_LINES,
+    SEARCH_PART,
+    SELECTION_LINES,
+    SELECTION_PART,
+    SINGLE_RESULT_PART,
+    SUBTITLE_SAVE_LINE,
+    VIDEO_LINK_LINE
+} from '../../helpers/aniCliScripts';
 
-const SUBTITLES = [
-    '# header',
-    'hianime_m3u8() {',
-    `    sub_link="$(printf "%s" "$_json" | sed 's|.*"subtitles":\\[||; s|}\\].*||; s|},{|}\\n{|g' | grep -m 1 '"default":true' | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"`,
-    '}'
-].join('\n');
-const ALL_SUBTITLES = ['    # quality variants are relative to the master playlist', SUBTITLE_SAVE_LINE, '    yt-dlp x'].join('\n');
+const SUBTITLES = ['# header', 'miruro_media() {', SELECTION_LINES, '}'].join('\n');
+const ALL_SUBTITLES = ['# header', 'miruro_media() {', LINK_PRINT_LINES, '}', 'select_quality() {', READ_FIELDS_LINES, '}', ALL_SUBTITLES_PART].join('\n');
+const DEBUG = [HLS_LINE, VIDEO_LINK_LINE, DEBUG_PART].join('\n');
 const MENU = MENU_PART;
 const SINGLE_RESULT = SINGLE_RESULT_PART;
-const DEBUG = DEBUG_PART;
 const NONE: PatchReport = { subtitleSelection: false, allSubtitles: false, debugReferer: false, menuIds: false, singleResult: false, searchPages: false };
 
 function only(...names: Array<keyof PatchReport>): PatchReport {
@@ -24,8 +33,8 @@ function only(...names: Array<keyof PatchReport>): PatchReport {
 
 const PATCHED_DEBUG = [
     'debug)',
-    '            [ -n "$audio_link" ] && video_link="$_m3u8_master"',
-    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "${pullwave_all_subs:-}"',
+    '            [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"',
+    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "${pullwave_all_subs:-}"',
     '            ;;'
 ].join('\n');
 
@@ -35,53 +44,58 @@ describe('PATCHES', () => {
     });
 
     it('says what the code of each change reads from the script', () => {
-        expect(PATCHES.subtitleSelection.needs).toEqual(['_json', 'sub_link']);
-        expect(PATCHES.allSubtitles.needs).toEqual(['_json', 'curl_exe', 'agent', 'refr', 'cipher_flag', 'download_dir', '_name']);
-        expect(PATCHES.debugReferer.needs).toEqual(['links', 'video_link', 'audio_link', 'sub_link', 'refr', '_m3u8_master']);
+        expect(PATCHES.subtitleSelection.needs).toEqual(['_me_prov', '_me_hoisted', '_me_sub']);
+        expect(PATCHES.allSubtitles.needs).toEqual(['curl_exe', 'agent', 'refr', 'origin', 'download_dir', '_name', 'sub_link']);
+        expect(PATCHES.debugReferer.needs).toEqual(['links', 'video_link', 'audio_link', 'sub_link', 'refr', 'origin', 'hls', '_me_url']);
         expect(PATCHES.menuIds.needs).toEqual(['menu']);
         expect(PATCHES.singleResult.needs).toEqual(['nth']);
-        expect(PATCHES.searchPages.needs).toEqual(['hianime_curl', 'search_api', 'curl_exe', 'die']);
+        expect(PATCHES.searchPages.needs).toEqual(['miruro_curl', 'miruro_base']);
     });
 
     it('makes each change with its own function, which gives null for a script it does not fit', () => {
         PATCH_NAMES.forEach((name) => {
             expect(PATCHES[name].apply('a different script')).toBeNull();
         });
-        expect(PATCHES.subtitleSelection.apply(SUBTITLES)).toContain('pullwave_pick_subtitle "$_json"');
-        expect(PATCHES.allSubtitles.apply(`${SUBTITLES}\n${ALL_SUBTITLES}`)).toContain('pullwave_save_subtitles "$download_dir/$_name"');
-        expect(PATCHES.debugReferer.apply(DEBUG)).toBe(PATCHED_DEBUG.replace(/^/, '        '));
+        expect(PATCHES.subtitleSelection.apply(SUBTITLES)).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
+        expect(PATCHES.allSubtitles.apply(ALL_SUBTITLES)).toContain('pullwave_save_subtitles "$download_dir/$_name"');
+        expect(PATCHES.debugReferer.apply(DEBUG)).toContain(PATCHED_DEBUG);
         expect(PATCHES.menuIds.apply(MENU)).toContain('cut -f 1,2,3');
         expect(PATCHES.singleResult.apply(SINGLE_RESULT)).toContain('[ "$1" != "Select anime: " ]');
-        expect(PATCHES.searchPages.apply(SEARCH_PART)).toContain('hianime_search_fetch()');
+        expect(PATCHES.searchPages.apply(SEARCH_PART)).toContain('miruro_search_fetch()');
     });
 });
 
 describe('patchAniCli', () => {
     it('applies both changes when both fit', () => {
-        const patched = patchAniCli(`${SUBTITLES}\n${DEBUG}`) as string;
-        expect(patched).toContain('pullwave_pick_subtitle "$_json"');
+        const patched = patchAniCli(`${SELECTION_PART}\n${DEBUG_PART}`) as string;
+        expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(patched).toContain(PATCHED_DEBUG);
     });
 
-    it('makes the debug output print the master when the audio is a track of its own, with the referer and every subtitle', () => {
+    it('makes the debug output print the master when the audio is a track of its own, with the referer, origin and every subtitle', () => {
         const patched = patchAniCli(DEBUG) as string;
-        expect(patched).toBe(`        ${PATCHED_DEBUG}`);
+        expect(patched).toContain(PATCHED_DEBUG);
         expect(patched).toContain('"${pullwave_all_subs:-}"');
     });
 
     it('applies the one that fits when the other does not', () => {
-        expect(patchAniCli(SUBTITLES)).toContain('pullwave_pick_subtitle "$_json"');
+        expect(patchAniCli(SUBTITLES)).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(patchAniCli(SUBTITLES)).not.toContain('Referer:');
-        expect(patchAniCli(DEBUG)).toContain('Referer:\\n%s\\n');
+        expect(patchAniCli(DEBUG)).toContain('Referer:\\n%s\\nOrigin:\\n%s\\n');
         expect(patchAniCli(DEBUG)).not.toContain('pullwave_pick_subtitle');
     });
 
-    it('saves all the subtitles right after the one ani-cli picked, when that part of the script fits', () => {
-        const patched = patchAniCli(`${SUBTITLES}\n${ALL_SUBTITLES}`) as string;
-        expect(patched).toContain(`${SUBTITLE_SAVE_LINE}\n    pullwave_save_subtitles "$download_dir/$_name"\n    yt-dlp x`);
+    it('saves all the subtitles right after the one ani-cli picked, and removes mov_text muxing in 5.2.1', () => {
+        const patched = patchAniCli(`${SELECTION_PART}\n${ALL_SUBTITLES_PART}`) as string;
+        expect(patched).toContain(`${SUBTITLE_SAVE_LINE}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
         expect(patched).toContain('pullwave_all_subs=');
-        expect(patched).toContain('pullwave_pick_subtitle "$_json"');
-        expect(patchAniCli(ALL_SUBTITLES)).toBeNull();
+        expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
+
+        const v521 = `${SELECTION_PART}\ndownload() {\n${EMBED_SUBTITLE_LINE_V521}\n    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"\n}`;
+        const patched521 = patchAniCli(v521) as string;
+        expect(patched521).not.toContain('mov_text');
+        expect(patched521).toContain('pullwave_save_subtitles "$download_dir/$_name"');
+        expect(patched521).toContain('[ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
     });
 
     it('gives null when nothing fits', () => {
@@ -93,12 +107,13 @@ describe('patchAniCli', () => {
 describe.skipIf(process.platform === 'win32')('the debug output, run by the shell', () => {
     function runDebug(audioLink: string): string {
         const script = [
-            'links="1080 >https://cdn.example/1080/index.m3u8"',
+            'links="1080p Vid >https://cdn.example/1080/index.m3u8|https://site.example/|https://site.example|1|https://cdn.example/aud/a0/index.m3u8|https://cdn.example/en.vtt"',
             'video_link="https://cdn.example/1080/index.m3u8"',
             `audio_link="${audioLink}"`,
             'sub_link="https://cdn.example/en.vtt"',
             'refr="https://site.example/"',
-            '_m3u8_master="https://cdn.example/master.m3u8"',
+            'origin="https://site.example"',
+            'master_link="https://cdn.example/master.m3u8"',
             'pullwave_all_subs=\'{"src":"https://cdn.example/en.vtt","label":"English"}\'',
             'case debug in',
             `        ${PATCHED_DEBUG}`,
@@ -111,7 +126,7 @@ describe.skipIf(process.platform === 'win32')('the debug output, run by the shel
         expect(runDebug('https://cdn.example/aud/a0/index.m3u8')).toBe(
             [
                 'All links:',
-                '1080 >https://cdn.example/1080/index.m3u8',
+                '1080p Vid >https://cdn.example/1080/index.m3u8|https://site.example/|https://site.example|1|https://cdn.example/aud/a0/index.m3u8|https://cdn.example/en.vtt',
                 'Selected link:',
                 'https://cdn.example/master.m3u8',
                 'Audio:',
@@ -120,6 +135,8 @@ describe.skipIf(process.platform === 'win32')('the debug output, run by the shel
                 'https://cdn.example/en.vtt',
                 'Referer:',
                 'https://site.example/',
+                'Origin:',
+                'https://site.example',
                 'Subtitle list:',
                 '{"src":"https://cdn.example/en.vtt","label":"English"}',
                 ''
@@ -136,25 +153,23 @@ describe.skipIf(process.platform === 'win32')('the debug output, run by the shel
 
 describe('patchReport', () => {
     it('says which of the changes fit a script', () => {
-        expect(patchReport(`${SUBTITLES}\n${ALL_SUBTITLES}\n${DEBUG}`)).toEqual(only('subtitleSelection', 'allSubtitles', 'debugReferer'));
+        expect(patchReport(`${SELECTION_PART}\n${ALL_SUBTITLES_PART}\n${DEBUG_PART}`)).toEqual(only('subtitleSelection', 'allSubtitles', 'debugReferer'));
     });
 
     it('says the choice of the subtitle language does not fit when that line changed, and the others still do', () => {
-        const changed = SUBTITLES.replace('s|}\\].*||', 's|\\].*||');
-        expect(changed).not.toBe(SUBTITLES);
-        expect(patchReport(`${changed}\n${ALL_SUBTITLES}\n${DEBUG}`)).toEqual(only('allSubtitles', 'debugReferer'));
+        const changed = SELECTION_PART.replace('language:"en', 'lang:"en');
+        expect(changed).not.toBe(SELECTION_PART);
+        expect(patchReport(`${changed}\n${ALL_SUBTITLES_PART}\n${DEBUG_PART}`)).toEqual(only('allSubtitles', 'debugReferer'));
     });
 
     it('says the saving of every subtitle does not fit without its lines or without the function it hooks into', () => {
-        expect(patchReport(`${SUBTITLES}\n${DEBUG}`)).toEqual(only('subtitleSelection', 'debugReferer'));
-        expect(patchReport(`${ALL_SUBTITLES}\n${DEBUG}`)).toEqual(only('debugReferer'));
-        expect(patchReport(`${SUBTITLES}\n${ALL_SUBTITLES.replace(SUBTITLE_SAVE_LINE, '    true')}`)).toEqual(only('subtitleSelection'));
+        expect(patchReport(`${SELECTION_PART}\n${DEBUG_PART}`)).toEqual(only('subtitleSelection', 'debugReferer'));
+        expect(patchReport(`${SELECTION_PART}\n${ALL_SUBTITLES_PART.replace(SUBTITLE_SAVE_LINE, '    true')}`)).toEqual(only('subtitleSelection'));
     });
 
-    it('says the address of the stream does not fit when its line changed, as in the ani-cli before the audio track (5.1.4)', () => {
-        const before = '        debug) printf "All links:\\n%s\\nSelected link:\\n%s\\nSubtitles:\\n%s\\n" "$links" "$video_link" "$sub_link" ;;';
-        expect(patchReport(`${SUBTITLES}\n${ALL_SUBTITLES}\n${DEBUG.replace('Subtitles:', 'Subs:')}`)).toEqual(only('subtitleSelection', 'allSubtitles'));
-        expect(patchReport(before)).toEqual(NONE);
+    it('says the address of the stream does not fit when its line changed', () => {
+        expect(patchReport(`${SELECTION_PART}\n${ALL_SUBTITLES_PART}\n${DEBUG_PART.replace('Subtitles:', 'Subs:')}`)).toEqual(only('subtitleSelection', 'allSubtitles'));
+        expect(patchReport(DEBUG_PART)).toEqual(NONE);
     });
 
     it('says none of them fit a script it knows nothing about, even an empty one', () => {
@@ -163,11 +178,13 @@ describe('patchReport', () => {
     });
 
     it('agrees with what patchAniCli does: it gives null exactly when none fit', () => {
-        ['', SUBTITLES, ALL_SUBTITLES, DEBUG, MENU, SINGLE_RESULT, SEARCH_PART, `${SUBTITLES}\n${DEBUG}`].forEach((script) => {
+        ['', SUBTITLES, ALL_SUBTITLES, DEBUG, MENU, SINGLE_RESULT, SEARCH_PART, `${SELECTION_PART}\n${DEBUG_PART}`].forEach((script) => {
             const report = patchReport(script);
-            expect(patchAniCli(script) === null).toBe(Object.values(report).every((fits) => {
-                return !fits;
-            }));
+            expect(patchAniCli(script) === null).toBe(
+                Object.values(report).every((fits) => {
+                    return !fits;
+                })
+            );
         });
     });
 });
@@ -181,9 +198,9 @@ describe('the id of the source in the lists of the menu', () => {
     });
 
     it('is applied with the others, each on its own', () => {
-        const patched = patchAniCli(`${SUBTITLES}\n${DEBUG}\n${MENU}`) as string;
-        expect(patched).toContain('pullwave_pick_subtitle "$_json"');
-        expect(patched).toContain('Referer:\\n%s\\n');
+        const patched = patchAniCli(`${SELECTION_PART}\n${DEBUG_PART}\n${MENU}`) as string;
+        expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
+        expect(patched).toContain('Referer:\\n%s\\nOrigin:\\n%s\\n');
         expect(patched).toContain('cut -f 1,2,3');
     });
 
@@ -195,9 +212,9 @@ describe('the id of the source in the lists of the menu', () => {
     it.skipIf(process.platform === 'win32')('gives every line of the list with its id marked, also the last one that has no new line after it', () => {
         const patched = patchAniCli(MENU) as string;
         const pipeline = /\| (cut -f 1,2,3 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patched)?.[1] as string;
-        const list = "1\\tnisekoi-false-love-603\\tNisekoi: False Love\\n2\\tnisekoi-false-love-season-2-605\\tNisekoi: False Love\\n3\\tReooPAxPMsHM4KPMY\\tOne Piece";
+        const list = '1\\t18897:abc123:18897\\tNisekoi: False Love\\n2\\t20876:def456:28979\\tNisekoi: False Love\\n3\\t21:xyz789:21\\tOne Piece';
         const output = execFileSync('sh', ['-c', `printf '${list}' | ${pipeline}`]).toString();
-        expect(output).toBe('1 pwid:nisekoi-false-love-603 Nisekoi: False Love\n2 pwid:nisekoi-false-love-season-2-605 Nisekoi: False Love\n3 pwid:ReooPAxPMsHM4KPMY One Piece\n');
+        expect(output).toBe('1 pwid:18897:abc123:18897 Nisekoi: False Love\n2 pwid:20876:def456:28979 Nisekoi: False Love\n3 pwid:21:xyz789:21 One Piece\n');
     });
 
     it.skipIf(process.platform === 'win32')('leaves a list that has a single column, like the episodes, as it is', () => {
@@ -217,9 +234,9 @@ describe('the lone result shown in the menu', () => {
     });
 
     it('is applied with the others, each on its own', () => {
-        const patched = patchAniCli(`${SUBTITLES}\n${DEBUG}\n${MENU}\n${SINGLE_RESULT}`) as string;
-        expect(patched).toContain('pullwave_pick_subtitle "$_json"');
-        expect(patched).toContain('Referer:\\n%s\\n');
+        const patched = patchAniCli(`${SELECTION_PART}\n${DEBUG_PART}\n${MENU}\n${SINGLE_RESULT}`) as string;
+        expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
+        expect(patched).toContain('Referer:\\n%s\\nOrigin:\\n%s\\n');
         expect(patched).toContain('cut -f 1,2,3');
         expect(patched).toContain(SHOWN);
     });
@@ -255,7 +272,7 @@ describe.skipIf(!existsSync(join(process.cwd(), 'resources', 'bin', 'ani', 'ani-
         }
 
         it('hands a single anime to the menu, so its title is told', () => {
-            expect(runNth('Select anime: ', '1\\tnisekoi-603\\tNisekoi: False Love')).toBe('MENU:Select anime: \n1 pwid:nisekoi-603 Nisekoi: False Love\n');
+            expect(runNth('Select anime: ', '1\\t18897:abc:18897\\tNisekoi: False Love')).toBe('MENU:Select anime: \n1 pwid:18897:abc:18897 Nisekoi: False Love\n');
         });
 
         it('still hands several anime to the menu', () => {

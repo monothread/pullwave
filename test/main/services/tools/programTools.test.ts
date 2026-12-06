@@ -307,7 +307,7 @@ describe('ProgramTools installing', () => {
 });
 
 describe('ProgramTools the check of ani-cli', () => {
-    const PINNED_COMMIT = '8527f185a12c6b5d0247a30b2217000dd65457fe';
+    const PINNED_COMMIT = '90238a891fbf96291b7dccf8f2fb2fa16638ddb0';
 
     it('looks at the script with the shell that is installed', async () => {
         const { tools, root, run } = setup();
@@ -321,7 +321,7 @@ describe('ProgramTools the check of ani-cli', () => {
     it('also looks at the script with the changes of the app, and leaves no copy of it behind', async () => {
         const context = setup();
         const pinned = pinnedSpec('anicli', 'linux', 'x64') as ToolSpec;
-        context.contents.set(pinned.url, aniCliScript('5.1.8'));
+        context.contents.set(pinned.url, aniCliScript('5.2.0'));
         await context.tools.install('busybox');
         context.run.mockClear();
         const checked: string[] = [];
@@ -335,7 +335,7 @@ describe('ProgramTools the check of ani-cli', () => {
             [context.tools.pathOf('busybox'), ['sh', '-n', join(staging, 'ani-cli')]],
             [context.tools.pathOf('busybox'), ['sh', '-n', join(staging, PATCHED_CHECK_FILE)]]
         ]);
-        expect(checked).toEqual([aniCliScript('5.1.8'), patchAniCli(aniCliScript('5.1.8'))]);
+        expect(checked).toEqual([aniCliScript('5.2.0'), patchAniCli(aniCliScript('5.2.0'))]);
         expect(existsSync(join(context.root, 'anicli', PINNED_COMMIT, PATCHED_CHECK_FILE))).toBe(false);
         expect(readdirSync(join(context.root, 'anicli', PINNED_COMMIT)).sort()).toEqual(['.pullwave-tool.json', 'ani-cli'].sort());
     });
@@ -351,7 +351,7 @@ describe('ProgramTools the check of ani-cli', () => {
     it('does not install a script the shell no longer accepts once the app changed it, and removes the changed copy', async () => {
         const context = setup();
         const pinned = pinnedSpec('anicli', 'linux', 'x64') as ToolSpec;
-        context.contents.set(pinned.url, aniCliScript('5.1.8'));
+        context.contents.set(pinned.url, aniCliScript('5.2.0'));
         await context.tools.install('busybox');
         context.run.mockImplementation(async (_file, args) => {
             return { ok: !(args[2] as string).endsWith(PATCHED_CHECK_FILE), output: 'syntax error' };
@@ -384,7 +384,7 @@ describe('ProgramTools the check of ani-cli', () => {
 });
 
 describe('ProgramTools updating ani-cli', () => {
-    const PINNED_COMMIT = '8527f185a12c6b5d0247a30b2217000dd65457fe';
+    const PINNED_COMMIT = '90238a891fbf96291b7dccf8f2fb2fa16638ddb0';
 
     function updatable(context: Setup): ToolSpec {
         const spec = aniCliSpec(COMMIT, SHA_A, 32_000);
@@ -707,6 +707,69 @@ describe('ProgramTools the version that was chosen', () => {
         expect(context.tools.pathOf('ytdlp')).toBe(join(context.root, 'ytdlp', '2026.09.01', 'yt-dlp'));
         expect(context.downloads[0]?.url).toBe('https://github.com/yt-dlp/yt-dlp/releases/download/2026.09.01/yt-dlp_linux');
     });
+
+    it('falls back to the pinned ani-cli and clears selected json when the selected script on disk is from an older base or provider', async () => {
+        const context = setup();
+        const legacyCommit = 'd'.repeat(40);
+        const legacyFolder = join(context.root, 'anicli', legacyCommit);
+        mkdirSync(legacyFolder, { recursive: true });
+        writeFileSync(join(legacyFolder, 'ani-cli'), '#!/bin/sh\nversion_number="5.1.8"\nbase_api="https://hianime.at"\n');
+        writeSelected(context, 'anicli', { version: legacyCommit, sha256: SHA_A, sizeBytes: 30_000 });
+
+        expect(context.tools.chosenSpec('anicli')).toEqual(pinnedSpec('anicli', 'linux', 'x64'));
+        await context.tools.install('anicli');
+        expect(context.tools.readSelected('anicli')).toBeNull();
+        expect(context.tools.pathOf('anicli')).toBe(join(context.root, 'anicli', '90238a891fbf96291b7dccf8f2fb2fa16638ddb0', 'ani-cli'));
+    });
+
+    it('keeps a selected ani-cli on disk when it matches the base provider and version or newer', () => {
+        const context = setup();
+        const newerFolder = join(context.root, 'anicli', COMMIT);
+        mkdirSync(newerFolder, { recursive: true });
+        writeFileSync(join(newerFolder, 'ani-cli'), aniCliScript('5.2.1'));
+        writeSelected(context, 'anicli', { version: COMMIT, sha256: SHA_A, sizeBytes: 30_000 });
+
+        expect(context.tools.chosenSpec('anicli')).toEqual(aniCliSpec(COMMIT, SHA_A, 30_000));
+    });
+
+    it('treats same base version with a different provider as outdated, allows newer versions with a new provider, and keeps scripts without version_number', () => {
+        const context = setup();
+        const wrongProviderCommit = 'e'.repeat(40);
+        const wrongFolder = join(context.root, 'anicli', wrongProviderCommit);
+        mkdirSync(wrongFolder, { recursive: true });
+        writeFileSync(join(wrongFolder, 'ani-cli'), '#!/bin/sh\nversion_number="5.2.0"\nbase_api="https://hianime.at"\n');
+        writeSelected(context, 'anicli', { version: wrongProviderCommit, sha256: SHA_A, sizeBytes: 30_000 });
+        expect(context.tools.chosenSpec('anicli')).toEqual(pinnedSpec('anicli', 'linux', 'x64'));
+
+        const futureCommit = 'f'.repeat(40);
+        const futureFolder = join(context.root, 'anicli', futureCommit);
+        mkdirSync(futureFolder, { recursive: true });
+        writeFileSync(join(futureFolder, 'ani-cli'), '#!/bin/sh\nversion_number="5.3.0"\nother_base="https://future.example"\n');
+        writeSelected(context, 'anicli', { version: futureCommit, sha256: SHA_A, sizeBytes: 30_000 });
+        expect(context.tools.chosenSpec('anicli')).toEqual(aniCliSpec(futureCommit, SHA_A, 30_000));
+
+        const noVersionCommit = '1'.repeat(40);
+        const noVersionFolder = join(context.root, 'anicli', noVersionCommit);
+        mkdirSync(noVersionFolder, { recursive: true });
+        writeFileSync(join(noVersionFolder, 'ani-cli'), '#!/bin/sh\necho custom\n');
+        writeSelected(context, 'anicli', { version: noVersionCommit, sha256: SHA_A, sizeBytes: 30_000 });
+        expect(context.tools.chosenSpec('anicli')).toEqual(aniCliSpec(noVersionCommit, SHA_A, 30_000));
+    });
+
+    it('recovers from a stale anicli-selected.json whose outdated script was missing from disk by falling back to the pinned release', async () => {
+        const context = setup();
+        const legacyCommit = 'c'.repeat(40);
+        const legacySpec = aniCliSpec(legacyCommit, SHA_A, 30_000);
+        context.register(legacySpec);
+        context.contents.set(legacySpec.url, '#!/bin/sh\nversion_number="5.1.8"\nbase_api="https://hianime.at"\n');
+        writeSelected(context, 'anicli', { version: legacyCommit, sha256: SHA_A, sizeBytes: 30_000 });
+
+        const state = await context.tools.install('anicli');
+
+        expect(state.status).toBe('ready');
+        expect(context.tools.readSelected('anicli')).toBeNull();
+        expect(context.tools.pathOf('anicli')).toBe(join(context.root, 'anicli', '90238a891fbf96291b7dccf8f2fb2fa16638ddb0', 'ani-cli'));
+    });
 });
 
 describe('ProgramTools getting everything ready when the app opens', () => {
@@ -846,7 +909,7 @@ describe('ProgramTools the latest versions', () => {
         expect(versions['ytdlp']).toEqual({ id: 'ytdlp', current: '2026.08.19', latest: '2026.09.01', updatable: true, base: '2026.08.19', chosen: false, error: null, errorMessage: null });
         expect(versions['deno']).toMatchObject({ current: 'v2.9.7', latest: 'v2.9.7', updatable: false });
         expect(versions['ffmpeg']).toEqual({ id: 'ffmpeg', current: null, latest: `latest-${SHA_A.slice(0, 12)}`, updatable: true, base: null, chosen: false, error: null, errorMessage: null });
-        expect(versions['anicli']).toMatchObject({ current: '8527f185a12c6b5d0247a30b2217000dd65457fe', latest: COMMIT, updatable: true });
+        expect(versions['anicli']).toMatchObject({ current: '90238a891fbf96291b7dccf8f2fb2fa16638ddb0', latest: COMMIT, updatable: true });
     });
 
     it('does not look for a newer busybox or curl: they stay at their version', async () => {

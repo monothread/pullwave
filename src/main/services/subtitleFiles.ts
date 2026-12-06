@@ -10,7 +10,11 @@ export const DEFAULT_SUBTITLE_LABEL = 'Default';
 const MAX_LABEL_LENGTH = 60;
 const SUBTITLE_EXTENSIONS = ['.vtt', '.srt'];
 const SRT_TIMING = /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/;
-const SRT_STAMP = /(\d{1,2}:\d{2}:\d{2}),(\d{1,3})/g;
+const SRT_STAMP = /(\d{1,2}):(\d{2}:\d{2})[,.](\d{1,3})/g;
+const ASS_HEADER = /^\s*\[(?:Script Info|Events)\]\s*$/im;
+const ASS_TIME = /^(\d+):(\d{2}):(\d{2})[.:](\d{2,3})$/;
+const ASS_DRAWING_TAG = /\{[^}]*\\p[1-9][^}]*\}/;
+const ASS_OVERRIDE_TAGS = /\{[^}]*\}/g;
 const UNSAFE_LABEL_CHARACTERS = /[^\p{L}\p{N} ._()-]/gu;
 
 export interface SubtitleFileSystem {
@@ -188,12 +192,135 @@ export function toWebVtt(text: string): string | null {
     const converted = normalized
         .split('\n')
         .map((line) => {
-            return line.includes('-->') ? line.replace(SRT_STAMP, (_match, time: string, millis: string) => {
-                return `${time}.${millis.padEnd(3, '0')}`;
+            return line.includes('-->') ? line.replace(SRT_STAMP, (_match, hours: string, rest: string, millis: string) => {
+                return `${hours.padStart(2, '0')}:${rest}.${millis.padEnd(3, '0')}`;
             }) : line;
         })
         .join('\n');
     return `WEBVTT\n\n${converted.trim()}\n`;
+}
+
+function assTimestampToVtt(raw: string): string | null {
+    const match = ASS_TIME.exec(raw.trim());
+    if (match === null) {
+        return null;
+    }
+    const hours = (match[1] as string).padStart(2, '0');
+    const minutes = match[2] as string;
+    const seconds = match[3] as string;
+    const fraction = (match[4] as string).length === 2 ? `${match[4] as string}0` : (match[4] as string);
+    return `${hours}:${minutes}:${seconds}.${fraction}`;
+}
+
+function splitAssFields(payload: string, columnCount: number, textIndex: number): string[] | null {
+    if (textIndex !== columnCount - 1) {
+        const parts = payload.split(',');
+        return parts.length >= columnCount ? parts : null;
+    }
+    const parts: string[] = [];
+    let offset = 0;
+    for (let column = 0; column < textIndex; column += 1) {
+        const comma = payload.indexOf(',', offset);
+        if (comma === -1) {
+            return null;
+        }
+        parts.push(payload.slice(offset, comma));
+        offset = comma + 1;
+    }
+    parts.push(payload.slice(offset));
+    return parts;
+}
+
+function cleanAssDialogue(raw: string): string | null {
+    if (ASS_DRAWING_TAG.test(raw)) {
+        return null;
+    }
+    const cleaned = raw
+        .replace(ASS_OVERRIDE_TAGS, '')
+        .replace(/\\[Nn]/g, '\n')
+        .replace(/\\h/g, ' ')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/(\n[ \t]*)+/g, '\n')
+        .trim();
+    return cleaned.length > 0 ? cleaned : null;
+}
+
+export function assToWebVtt(text: string): string | null {
+    const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (!ASS_HEADER.test(normalized)) {
+        return null;
+    }
+    let inEvents = false;
+    let columnCount = 10;
+    let startIndex = 1;
+    let endIndex = 2;
+    let textIndex = 9;
+    const cues: string[] = [];
+    for (const rawLine of normalized.split('\n')) {
+        const line = rawLine.trim();
+        if (line.startsWith('[')) {
+            inEvents = line.toLowerCase() === '[events]';
+            continue;
+        }
+        if (inEvents && /^format:/i.test(line)) {
+            const fields = line
+                .slice('Format:'.length)
+                .split(',')
+                .map((field) => {
+                    return field.trim().toLowerCase();
+                });
+            const foundStart = fields.indexOf('start');
+            const foundEnd = fields.indexOf('end');
+            const foundText = fields.indexOf('text');
+            if (foundStart !== -1 && foundEnd !== -1 && foundText !== -1) {
+                columnCount = fields.length;
+                startIndex = foundStart;
+                endIndex = foundEnd;
+                textIndex = foundText;
+            }
+            continue;
+        }
+        if (!/^dialogue:/i.test(line)) {
+            continue;
+        }
+        const fields = splitAssFields(line.slice('Dialogue:'.length), columnCount, textIndex);
+        if (fields === null) {
+            continue;
+        }
+        const start = assTimestampToVtt(fields[startIndex] ?? '');
+        const end = assTimestampToVtt(fields[endIndex] ?? '');
+        const body = cleanAssDialogue(fields[textIndex] ?? '');
+        if (start !== null && end !== null && body !== null) {
+            cues.push(`${start} --> ${end}\n${body}`);
+        }
+    }
+    return cues.length > 0 ? `WEBVTT\n\n${cues.join('\n\n')}\n` : null;
+}
+
+export function sourceSubtitleToWebVtt(text: string): string | null {
+    return toWebVtt(text) ?? assToWebVtt(text);
+}
+
+export function normalizeDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
+    subtitleFilesOf(videoPath, files).forEach((path) => {
+        const size = files.size(path);
+        if (size !== null && size > MAX_SUBTITLE_BYTES) {
+            return;
+        }
+        const text = files.read(path);
+        if (text === null || Buffer.byteLength(text, 'utf-8') > MAX_SUBTITLE_BYTES) {
+            return;
+        }
+        const stripped = text.replace(/^\uFEFF/, '');
+        if (/^WEBVTT(\s|$)/.test(stripped)) {
+            return;
+        }
+        const converted = sourceSubtitleToWebVtt(stripped);
+        if (converted !== null) {
+            files.write(path, converted);
+        }
+    });
 }
 
 export interface SubtitleImportDependencies {
