@@ -38,6 +38,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Cache the programs the tests run for real
+        uses: actions/cache@v4
+        with:
+          path: resources/bin
+          key: binaries-${{ runner.os }}-${{ hashFiles('scripts/fetch-binaries.mjs') }}
+
       - name: Fetch the programs the tests run for real (yt-dlp, ffmpeg, deno, ani-cli, busybox, curl)
         run: node scripts/fetch-binaries.mjs
 
