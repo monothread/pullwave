@@ -39,7 +39,7 @@
     "openpgp": "^6.3.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tar": "^7.5.23",
+    "tar": "^8.1.4",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1",
     "zustand": "^5.1.0"
@@ -75,6 +75,8 @@
   },
   "overrides": {
     "@electron/get": "^5.1.0",
-    "minimatch": "^11.0.4"
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.4",
+    "tar": "$tar"
   }
 }
