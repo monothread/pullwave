@@ -3,13 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_SEARCH_PAGES, ORIGINAL_SEARCH, PATCHED_SEARCH, patchSearchPages, SEARCH_MIN_VARIABLE, SEARCH_MORE_MARKER, SEARCH_PAGES_NEEDS } from '@main/services/aniSearchPages';
 import { patchAniCli, patchReport } from '@main/services/aniPatches';
+import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
 afterEach(() => {
     cleanTempDirs();
 });
 
-const BUNDLED = join(process.cwd(), 'resources', 'bin', 'ani', 'ani-cli');
+const BUNDLED = ANI_CLI_PATH;
 
 describe('the constants', () => {
     it('names the variable the app sets, the line the script prints and the most pages it reads', () => {
@@ -99,8 +100,11 @@ interface Run {
 
 function runSearch(script: string, pages: (page: number) => Page, env: Record<string, string> = {}): Run {
     const dir = makeTempDir();
+    const tools = prepareBusyboxTools(join(dir, 'tools'));
+    const dirPath = toShellPath(dir);
     writeFileSync(join(dir, 'search.sh'), `${script}\n`);
     const log = join(dir, 'log.txt');
+    const logPath = toShellPath(log);
     const stand = [
         `miruro_base='https://miruro.example'`,
         `die() { printf '%s\\n' "$*" >&2; exit 1; }`,
@@ -110,24 +114,24 @@ function runSearch(script: string, pages: (page: number) => Page, env: Record<st
         `        case "$_arg" in cursor=*) _cursor="\${_arg#cursor=}" ;; esac`,
         `    done`,
         `    if [ -n "$_cursor" ]; then`,
-        `        printf '%s?cursor=%s\\n' "$1" "$_cursor" >> '${log}'`,
+        `        printf '%s?cursor=%s\\n' "$1" "$_cursor" >> '${logPath}'`,
         `        _n="\${_cursor#cur_}"`,
         `    else`,
-        `        printf '%s\\n' "$1" >> '${log}'`,
+        `        printf '%s\\n' "$1" >> '${logPath}'`,
         `        _n=1`,
         `    fi`,
-        `    _body="$(cat "${dir}/page$_n.html")"`,
+        `    _body="$(cat "${dirPath}/page$_n.html")"`,
         `    if [ "$_body" = "CLOUDFLARE" ]; then die "Blocked by cloudflare."; fi`,
         `    printf '%s' "$_body"`,
         `}`,
-        `. '${join(dir, 'search.sh')}'`,
+        `. '${toShellPath(join(dir, 'search.sh'))}'`,
         `miruro_search "$1"`
     ].join('\n');
     writeFileSync(join(dir, 'stand.sh'), stand);
     for (let number = 1; number <= 30; number += 1) {
         writeFileSync(join(dir, `page${String(number)}.html`), pageHtml(pages(number)));
     }
-    const result = spawnSync('sh', [join(dir, 'stand.sh'), 'a'], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf-8' });
+    const result = spawnSync(BUSYBOX_PATH, ['sh', toShellPath(join(dir, 'stand.sh')), 'a'], { env: busyboxEnv([tools], env), encoding: 'utf-8' });
     const fetched = existsSync(log) ? readFileSync(log, 'utf-8').split('\n').filter(Boolean) : [];
     return { stdout: result.stdout, stderr: result.stderr, status: result.status, fetched };
 }
@@ -142,7 +146,7 @@ function lines(...entries: Array<{ id: string; anilist: string; mal: string; tit
         .join('');
 }
 
-describe.skipIf(process.platform === 'win32')('the search of the patched script, run against pages of the source', () => {
+describe.skipIf(!existsSync(BUSYBOX_PATH))('the search of the patched script, run against pages of the source', () => {
     const original = ORIGINAL_SEARCH;
     const patched = PATCHED_SEARCH;
     const a1 = entryOf('A One', 1);
@@ -297,10 +301,11 @@ describe.skipIf(process.platform === 'win32')('the search of the patched script,
 
     it('ignores hasMore or nextCursor appearing before entityItems', () => {
         const dir = makeTempDir();
+        const tools = prepareBusyboxTools(join(dir, 'tools'));
         writeFileSync(join(dir, 'search.sh'), `${patched}\n`);
         const body =
             '<script>other:{nextCursor:"wrong",hasMore:true},items:[{id:"m1",external_ids:{mal:["201"],anilist:["101"]},title:{romaji:"A One",english:"A One"},format:"TV"}],entityItems:[],nextCursor:null,hasMore:false,limit:24</script>';
-        const check = spawnSync('sh', ['-c', `. '${join(dir, 'search.sh')}'\n_se_page='${body}'\nmiruro_search_next_cursor`], { encoding: 'utf-8' });
+        const check = spawnSync(BUSYBOX_PATH, ['sh', '-c', `. '${toShellPath(join(dir, 'search.sh'))}'\n_se_page='${body}'\nmiruro_search_next_cursor`], { env: busyboxEnv([tools]), encoding: 'utf-8' });
         expect(check.status).toBe(0);
         expect(check.stdout).toBe('');
     });
@@ -316,7 +321,7 @@ describe.skipIf(process.platform === 'win32')('the search of the patched script,
             const dir = makeTempDir();
             const file = join(dir, 'ani-cli');
             writeFileSync(file, patchSearchPages(readFileSync(BUNDLED, 'utf-8')) as string);
-            const checked = spawnSync('sh', ['-n', file], { encoding: 'utf-8' });
+            const checked = spawnSync(BUSYBOX_PATH, ['sh', '-n', toShellPath(file)], { env: busyboxEnv([]), encoding: 'utf-8' });
             expect(checked.stderr).toBe('');
             expect(checked.status).toBe(0);
         });

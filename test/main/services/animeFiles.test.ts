@@ -48,6 +48,7 @@ describe('subtitlePathFor', () => {
 
     it('adds the extension when the file has none', () => {
         expect(subtitlePathFor(join('/lib', 'episode'))).toBe(join('/lib', 'episode.vtt'));
+        expect(subtitlePathFor('C:\\Dr. Stone\\Episode 1\\episode', 'win32')).toBe('C:\\Dr. Stone\\Episode 1\\episode.vtt');
     });
 });
 
@@ -431,5 +432,17 @@ describe('isInsideDirectory', () => {
         expect(isInsideDirectory('D:\\Anime', 'D:\\Anime', 'win32')).toBe(true);
         expect(isInsideDirectory('E:\\Anime\\Naruto', 'D:\\Anime', 'win32')).toBe(false);
         expect(isInsideDirectory('D:\\Anime2', 'D:\\Anime', 'win32')).toBe(false);
+    });
+});
+
+describe('foldersWithoutOthers on Windows', () => {
+    it('keeps a folder when another file inside it differs in slash style or case', () => {
+        expect(
+            foldersWithoutOthers(
+                ['D:\\Anime\\Naruto', 'D:\\Anime\\Bleach'],
+                ['d:/anime/naruto/Episode 1/Naruto Episode 1.mp4'],
+                'win32'
+            )
+        ).toEqual(['D:\\Anime\\Bleach']);
     });
 });

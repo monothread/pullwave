@@ -2,19 +2,17 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AniDownloadProgress } from '@shared/anime';
 import { asDownloadResult, runAniCli, type AniRunHandle } from '@main/services/aniCliRunner';
+import { executableName } from '@main/services/binaryResolver';
+import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools, RESOURCES_DIR, RUNNER_PATH, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
-const ROOT = process.cwd();
-const RUNNER = join(ROOT, 'resources', 'ani-scripts', 'pullwave-run.sh');
-const BUSYBOX = join(ROOT, 'resources', 'bin', 'ani', 'busybox');
-const ANI_CLI = join(ROOT, 'resources', 'bin', 'ani', 'ani-cli');
-const YTDLP = join(ROOT, 'resources', 'bin', 'yt-dlp');
-const FFMPEG = join(ROOT, 'resources', 'bin', 'ffmpeg');
-const FFPROBE = join(ROOT, 'resources', 'bin', 'ffprobe');
-const AVAILABLE = process.platform !== 'win32' && [RUNNER, BUSYBOX, ANI_CLI, YTDLP, FFMPEG, FFPROBE].every(existsSync);
+const YTDLP = join(RESOURCES_DIR, 'bin', executableName('yt-dlp'));
+const FFMPEG = join(RESOURCES_DIR, 'bin', executableName('ffmpeg'));
+const FFPROBE = join(RESOURCES_DIR, 'bin', executableName('ffprobe'));
+const AVAILABLE = [RUNNER_PATH, BUSYBOX_PATH, ANI_CLI_PATH, YTDLP, FFMPEG, FFPROBE].every(existsSync);
 const FRAMES = 500;
 const TITLE = 'Kaiju Episode 1';
 
@@ -44,36 +42,40 @@ function serve(request: IncomingMessage, response: ServerResponse): void {
 }
 
 function downloadFunction(): string {
-    const match = /^download\(\) \{\n[\s\S]*?\n\}\n/m.exec(readFileSync(ANI_CLI, 'utf-8'));
+    const match = /^download\(\) \{\n[\s\S]*?\n\}\n/m.exec(readFileSync(ANI_CLI_PATH, 'utf-8'));
     if (match === null) {
         throw new Error('download() is not in the pinned ani-cli');
     }
     return match[0];
 }
 
-function toolsDir(): string {
+function runEnv(): NodeJS.ProcessEnv {
+    const home = toShellPath(makeTempDir());
+    if (process.platform === 'win32') {
+        const folders = [...new Set([dirname(YTDLP), dirname(FFMPEG), dirname(BUSYBOX_PATH)])];
+        return busyboxEnv(folders, { HOME: home });
+    }
     const tools = makeTempDir();
     symlinkSync(YTDLP, join(tools, 'yt-dlp'));
     symlinkSync(FFMPEG, join(tools, 'ffmpeg'));
     symlinkSync(FFPROBE, join(tools, 'ffprobe'));
-    ['tr', 'printf', 'sed', 'mv', 'rm'].forEach((applet) => {
-        symlinkSync(BUSYBOX, join(tools, applet));
-    });
-    return tools;
+    prepareBusyboxTools(tools, ['tr', 'printf', 'sed', 'mv', 'rm']);
+    return busyboxEnv([tools], { HOME: home });
 }
 
 function script(outDir: string, picture: string, audio: string): string {
     const file = join(makeTempDir(), 'ani-cli');
-    const body = ['#!/bin/sh', `download_dir="${outDir}"`, `tmp_dir="${outDir}"`, `refr="${baseUrl}/"`, `audio_link="${audio}"`, 'sub_link=""', downloadFunction(), `download "${picture}" "${TITLE}"`];
+    const dir = toShellPath(outDir);
+    const body = ['#!/bin/sh', `download_dir="${dir}"`, `tmp_dir="${dir}"`, `refr="${baseUrl}/"`, `audio_link="${audio}"`, 'sub_link=""', downloadFunction(), `download "${picture}" "${TITLE}"`];
     writeFileSync(file, `${body.join('\n')}\n`);
     return file;
 }
 
 function start(outDir: string, progress: AniDownloadProgress[], picture = `${baseUrl}/v.m3u8`, audio = `${baseUrl}/a.m3u8`): AniRunHandle {
     return runAniCli({
-        binary: BUSYBOX,
-        args: ['sh', RUNNER, script(outDir, picture, audio)],
-        env: { PATH: toolsDir(), HOME: makeTempDir() },
+        binary: BUSYBOX_PATH,
+        args: ['sh', toShellPath(RUNNER_PATH), toShellPath(script(outDir, picture, audio))],
+        env: runEnv(),
         onProgress: (value) => {
             progress.push(value);
         }
@@ -193,8 +195,8 @@ describe.skipIf(!AVAILABLE)('the download of an episode whose audio is a track o
     it('downloads the picture alone into the file when ffmpeg is given one input', async () => {
         const outDir = makeTempDir();
         const file = join(makeTempDir(), 'ani-cli');
-        writeFileSync(file, `#!/bin/sh\nffmpeg -referer "${baseUrl}/" -loglevel error -stats -i "${baseUrl}/v.m3u8" -c copy "${EPISODE(outDir)}"\n`);
-        const result = await runAniCli({ binary: BUSYBOX, args: ['sh', RUNNER, file], env: { PATH: toolsDir(), HOME: makeTempDir() } }).result;
+        writeFileSync(file, `#!/bin/sh\nffmpeg -referer "${baseUrl}/" -loglevel error -stats -i "${baseUrl}/v.m3u8" -c copy "${toShellPath(EPISODE(outDir))}"\n`);
+        const result = await runAniCli({ binary: BUSYBOX_PATH, args: ['sh', toShellPath(RUNNER_PATH), toShellPath(file)], env: runEnv() }).result;
         expect(result.status === 'done' ? result.value : null).toMatchObject({ exitCode: 0, downloadFailed: false, destination: EPISODE(outDir) });
         expect(streams(EPISODE(outDir))).toMatchObject({ video: FRAMES, audio: 0 });
     }, 60_000);

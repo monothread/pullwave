@@ -1,16 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ANIME_GONE, ANIME_ID_VARIABLE, patchAnimeChoice } from '@main/services/aniAnimeChoice';
-import { BUSYBOX_APPLETS } from '@main/services/aniCliLocator';
 import { mapAniError, parseAnimeChoice, parseMenuLine } from '@main/services/aniOutputParser';
 import { patchAniCli } from '@main/services/aniPatches';
-import { executableName } from '@main/services/binaryResolver';
+import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools, RUNNER_PATH, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
-const RESOURCES = join(__dirname, '../../../resources');
-const BUSYBOX = join(RESOURCES, 'bin', 'ani', executableName('busybox'));
-const ANI_CLI = join(RESOURCES, 'bin', 'ani', 'ani-cli');
 const PLACE = '        [ "$index" -eq "$index" ] 2>/dev/null && result=$(printf "%s" "$anime_list" | sed -n "${index}p")\n';
 
 afterEach(() => {
@@ -40,14 +36,10 @@ const SECOND: Entry = { show: 'show-two', romaji: 'Youkoso 2nd Season', english:
 const FOURTH: Entry = { show: 'show-four', romaji: 'Youkoso 4th Season', english: 'Classroom "IV"' };
 const FIFTH: Entry = { show: 'show-five', romaji: 'Youkoso 5th Season', english: null };
 
-describe.skipIf(!existsSync(BUSYBOX) || process.platform === 'win32')('the ani-cli of the app against a source that changed the order', () => {
+describe.skipIf(!existsSync(BUSYBOX_PATH))('the ani-cli of the app against a source that changed the order', () => {
     function run(entries: Entry[], args: string[], animeId = ''): { asked: string[]; stderr: string } {
         const directory = makeTempDir();
-        const tools = join(directory, 'tools');
-        mkdirSync(tools);
-        BUSYBOX_APPLETS.forEach((name) => {
-            symlinkSync(BUSYBOX, join(tools, name));
-        });
+        const tools = prepareBusyboxTools(join(directory, 'tools'));
         const items = entries.map(({ show, romaji, english }, position) => {
             return `{id:"${show}",external_ids:{mal:["${position + 20}"],anilist:["${position + 10}"]},title:{romaji:${JSON.stringify(romaji)},english:${JSON.stringify(english)},native:"x"},format:"TV"}`;
         });
@@ -55,11 +47,12 @@ describe.skipIf(!existsSync(BUSYBOX) || process.platform === 'win32')('the ani-c
         const log = join(directory, 'log');
         writeFileSync(log, '');
         writeFileSync(page, `items:[${items.join(',')}],entityItems:[],nextCursor:null,hasMore:false 200`);
-        writeFileSync(join(tools, 'curl'), `#!/bin/sh\nfor a; do case "$a" in https://*/watch/*) printf '%s\\n' "$a" >>'${log}' ;; esac; done\n/bin/cat '${page}'\n`, { mode: 0o755 });
+        writeFileSync(join(tools, 'curl'), `#!/bin/sh\nfor a; do case "$a" in https://*/watch/*) printf '%s\\n' "$a" >>'${toShellPath(log)}' ;; esac; done\ncat '${toShellPath(page)}'\n`, { mode: 0o755 });
         const script = join(directory, 'ani-cli');
-        writeFileSync(script, patchAniCli(readFileSync(ANI_CLI, 'utf-8')) as string);
-        const result = spawnSync(BUSYBOX, ['sh', join(RESOURCES, 'ani-scripts', 'pullwave-run.sh'), script, ...args, 'classroom'], {
-            env: { PATH: tools, ANI_CLI_MENU: 'pullwave_menu', ANI_CLI_PLAYER: 'pullwave_noplayer', ANI_CLI_LOG: '0', ANI_CLI_HIST_DIR: directory, ANI_CLI_DOWNLOAD_DIR: directory, ANI_CLI_TMP_DIR: directory, HOME: directory, PULLWAVE_SEARCH_MIN: '1', [ANIME_ID_VARIABLE]: animeId },
+        writeFileSync(script, patchAniCli(readFileSync(ANI_CLI_PATH, 'utf-8')) as string);
+        const dirPath = toShellPath(directory);
+        const result = spawnSync(BUSYBOX_PATH, ['sh', toShellPath(RUNNER_PATH), toShellPath(script), ...args, 'classroom'], {
+            env: busyboxEnv([tools], { ANI_CLI_MENU: 'pullwave_menu', ANI_CLI_PLAYER: 'pullwave_noplayer', ANI_CLI_LOG: '0', ANI_CLI_HIST_DIR: dirPath, ANI_CLI_DOWNLOAD_DIR: dirPath, ANI_CLI_TMP_DIR: dirPath, HOME: dirPath, PULLWAVE_SEARCH_MIN: '1', [ANIME_ID_VARIABLE]: animeId }),
             encoding: 'utf-8'
         });
         return {

@@ -1,3 +1,4 @@
+import { win32 } from 'node:path';
 import type { AniDownloadProgress, AniPartStart, AniRunResult } from '@shared/anime';
 import {
     isDownloadFailedLine,
@@ -128,8 +129,9 @@ export function runAniCli(options: AniRunOptions): AniRunHandle {
         output += `${clean}\n`;
         const path = parseDestinationLine(clean);
         if (path !== null) {
-            destination = path;
-            options.onDestination?.(path);
+            const normalized = platform === 'win32' ? win32.normalize(path) : path;
+            destination = normalized;
+            options.onDestination?.(normalized);
         }
     };
 

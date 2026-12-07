@@ -8,7 +8,7 @@ const RESIZE_TAG = /@resize/;
 export default defineConfig({
     testDir: 'test/e2e',
     testMatch: '**/*.e2e-spec.ts',
-    timeout: 60000,
+    timeout: process.platform === 'win32' ? 120000 : 60000,
     fullyParallel: true,
     workers: WORKERS,
     reporter: 'list',

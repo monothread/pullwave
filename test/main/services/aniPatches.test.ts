@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PATCH_NAMES, PATCHES, patchAniCli, patchReport, type PatchReport } from '@main/services/aniPatches';
 import {
@@ -18,6 +18,17 @@ import {
     SUBTITLE_SAVE_LINE,
     VIDEO_LINK_LINE
 } from '../../helpers/aniCliScripts';
+import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools, toShellPath } from '../../helpers/busybox';
+import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
+
+afterEach(() => {
+    cleanTempDirs();
+});
+
+function runBusybox(script: string): string {
+    const tools = prepareBusyboxTools(join(makeTempDir(), 'tools'));
+    return execFileSync(BUSYBOX_PATH, ['sh', '-c', script], { env: busyboxEnv([tools]), encoding: 'utf-8' });
+}
 
 const SUBTITLES = ['# header', 'miruro_media() {', SELECTION_LINES, '}'].join('\n');
 const ALL_SUBTITLES = ['# header', 'miruro_media() {', LINK_PRINT_LINES, '}', 'select_quality() {', READ_FIELDS_LINES, '}', ALL_SUBTITLES_PART].join('\n');
@@ -62,7 +73,7 @@ describe('PATCHES', () => {
         expect(PATCHES.subtitleSelection.apply(SUBTITLES)).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(PATCHES.allSubtitles.apply(ALL_SUBTITLES)).toContain('pullwave_save_subtitles "$download_dir/$_name" "$sub_link"');
         expect(PATCHES.debugReferer.apply(DEBUG)).toContain(PATCHED_DEBUG);
-        expect(PATCHES.menuIds.apply(MENU)).toContain('cut -f 1,2,3');
+        expect(PATCHES.menuIds.apply(MENU)).toContain('cut -f 1-4');
         expect(PATCHES.singleResult.apply(SINGLE_RESULT)).toContain('[ "$1" != "Select anime: " ]');
         expect(PATCHES.searchPages.apply(SEARCH_PART)).toContain('miruro_search_fetch()');
     });
@@ -113,7 +124,7 @@ describe('patchAniCli', () => {
     });
 });
 
-describe.skipIf(process.platform === 'win32')('the debug output, run by the shell', () => {
+describe.skipIf(!existsSync(BUSYBOX_PATH))('the debug output, run by the shell', () => {
     function runDebug(audioLink: string): string {
         const script = [
             'links="1080p Vid >https://cdn.example/1080/index.m3u8|https://site.example/|https://site.example|1|https://cdn.example/aud/a0/index.m3u8|https://cdn.example/en.vtt"',
@@ -128,7 +139,7 @@ describe.skipIf(process.platform === 'win32')('the debug output, run by the shel
             `        ${PATCHED_DEBUG}`,
             'esac'
         ].join('\n');
-        return execFileSync('sh', ['-c', script]).toString();
+        return runBusybox(script);
     }
 
     it('prints the master as the selected link when the source gives the audio as a track of its own', () => {
@@ -203,7 +214,7 @@ describe('patchReport', () => {
 describe('the id of the source in the lists of the menu', () => {
     it('lets the id through, between the number and the title, when that part of the script fits', () => {
         const patched = patchAniCli(MENU) as string;
-        expect(patched).toContain(`cut -f 1,2,3,4 | sed -E 's/^([^\\t]*\\t[^\\t]*\\t[^\\t]*)\\t([^\\t])/\\1 pwalso:\\2/; s/^([^\\t]*)\\t([^\\t]*)\\t/\\1 pwid:\\2 /' | tr '\\t' ' ' | menu "$_prompt"`);
+        expect(patched).toContain(`cut -f 1-4 | sed -E 's/^([^\\t]*\\t[^\\t]*\\t[^\\t]*)\\t([^\\t])/\\1 pwalso:\\2/; s/^([^\\t]*)\\t([^\\t]*)\\t/\\1 pwid:\\2 /' | tr '\\t' ' ' | menu "$_prompt"`);
         expect(patched).not.toContain('cut -f 1,3');
         expect(patchReport(MENU)).toEqual(only('menuIds'));
     });
@@ -212,7 +223,7 @@ describe('the id of the source in the lists of the menu', () => {
         const patched = patchAniCli(`${SELECTION_PART}\n${DEBUG_PART}\n${MENU}`) as string;
         expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(patched).toContain('Referer:\\n%s\\nOrigin:\\n%s\\n');
-        expect(patched).toContain('cut -f 1,2,3');
+        expect(patched).toContain('cut -f 1-4');
     });
 
     it('does not fit a script whose line changed', () => {
@@ -220,17 +231,17 @@ describe('the id of the source in the lists of the menu', () => {
         expect(patchAniCli(MENU.replace('cut -f 1,3', 'cut -f 1,4'))).toBeNull();
     });
 
-    it.skipIf(process.platform === 'win32')('gives every line of the list with its id marked, also the last one that has no new line after it', () => {
+    it.skipIf(!existsSync(BUSYBOX_PATH))('gives every line of the list with its id marked, also the last one that has no new line after it', () => {
         const patched = patchAniCli(MENU) as string;
-        const pipeline = /\| (cut -f 1,2,3,4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patched)?.[1] as string;
+        const pipeline = /\| (cut -f 1-4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patched)?.[1] as string;
         const list = '1\\t18897:abc123:18897\\tNisekoi: False Love\\n2\\t20876:def456:28979\\tNisekoi: False Love\\n3\\t21:xyz789:21\\tOne Piece\\tWan Pisu';
-        const output = execFileSync('sh', ['-c', `printf '${list}' | ${pipeline}`]).toString();
+        const output = runBusybox(`printf '${list}' | ${pipeline}`);
         expect(output).toBe('1 pwid:18897:abc123:18897 Nisekoi: False Love\n2 pwid:20876:def456:28979 Nisekoi: False Love\n3 pwid:21:xyz789:21 One Piece pwalso:Wan Pisu\n');
     });
 
-    it.skipIf(process.platform === 'win32')('leaves a list that has a single column, like the episodes, as it is', () => {
-        const pipeline = /\| (cut -f 1,2,3,4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patchAniCli(MENU) as string)?.[1] as string;
-        expect(execFileSync('sh', ['-c', `printf '1\\n2\\n3' | ${pipeline}`]).toString()).toBe('1\n2\n3\n');
+    it.skipIf(!existsSync(BUSYBOX_PATH))('leaves a list that has a single column, like the episodes, as it is', () => {
+        const pipeline = /\| (cut -f 1-4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patchAniCli(MENU) as string)?.[1] as string;
+        expect(runBusybox(`printf '1\\n2\\n3' | ${pipeline}`)).toBe('1\n2\n3\n');
     });
 });
 
@@ -248,7 +259,7 @@ describe('the lone result shown in the menu', () => {
         const patched = patchAniCli(`${SELECTION_PART}\n${DEBUG_PART}\n${MENU}\n${SINGLE_RESULT}`) as string;
         expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
         expect(patched).toContain('Referer:\\n%s\\nOrigin:\\n%s\\n');
-        expect(patched).toContain('cut -f 1,2,3');
+        expect(patched).toContain('cut -f 1-4');
         expect(patched).toContain(SHOWN);
     });
 
@@ -259,27 +270,29 @@ describe('the lone result shown in the menu', () => {
     });
 });
 
-describe.skipIf(!existsSync(join(process.cwd(), 'resources', 'bin', 'ani', 'ani-cli')))('the script of ani-cli the app pins', () => {
-    const bundled = join(process.cwd(), 'resources', 'bin', 'ani', 'ani-cli');
+describe.skipIf(!existsSync(ANI_CLI_PATH))('the script of ani-cli the app pins', () => {
+    const bundled = ANI_CLI_PATH;
 
     it('fits every change of the app', () => {
         expect(patchReport(readFileSync(bundled, 'utf-8'))).toEqual({ subtitleSelection: true, allSubtitles: true, debugReferer: true, menuIds: true, singleResult: true, searchPages: true });
     });
 
-    it.skipIf(process.platform === 'win32')('stays a script the shell accepts once it is changed', () => {
+    it.skipIf(!existsSync(BUSYBOX_PATH))('stays a script the shell accepts once it is changed', () => {
         const patched = patchAniCli(readFileSync(bundled, 'utf-8')) as string;
+        const file = join(makeTempDir(), 'ani-cli');
+        writeFileSync(file, patched);
         expect(() => {
-            execFileSync('sh', ['-n', '-c', patched]);
+            execFileSync(BUSYBOX_PATH, ['sh', '-n', toShellPath(file)], { env: busyboxEnv([]) });
         }).not.toThrow();
     });
 
-    describe.skipIf(process.platform === 'win32')('in its function nth', () => {
+    describe.skipIf(!existsSync(BUSYBOX_PATH))('in its function nth', () => {
         function runNth(prompt: string, list: string): string {
             const patched = patchAniCli(readFileSync(bundled, 'utf-8')) as string;
             const start = patched.indexOf('nth() {');
             const nth = patched.slice(start, patched.indexOf('\n}\n', start) + 3);
             const script = `menu() { printf 'MENU:%s\\n' "$1" >&2; cat >&2; return 1; }\n${nth}\nprintf '${list}' | nth '${prompt}' 2>&1 || true`;
-            return execFileSync('sh', ['-c', script]).toString();
+            return runBusybox(script);
         }
 
         it('hands a single anime to the menu, so its title is told', () => {

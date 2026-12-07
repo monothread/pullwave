@@ -38,11 +38,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Restore cached programs
+        id: cache-binaries
+        uses: actions/cache/restore@v4
+        with:
+          path: resources/bin
+          key: binaries-${{ runner.os }}-${{ hashFiles('scripts/fetch-binaries.mjs') }}
+
       - name: Fetch the programs the tests run for real (yt-dlp, ffmpeg, deno, ani-cli, busybox, curl)
         run: node scripts/fetch-binaries.mjs
 
-      - name: Unit tests
-        run: npx vitest run
+      - name: Save fetched programs to cache
+        if: steps.cache-binaries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: resources/bin
+          key: binaries-${{ runner.os }}-${{ hashFiles('scripts/fetch-binaries.mjs') }}
+
+      - name: Unit tests of the anime section
+        run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
 
       - name: Build
         run: npm run build

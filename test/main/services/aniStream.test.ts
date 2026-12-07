@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildStreamArgs, DEBUG_REFERER_NEEDS, parseStreamOutput, parseSubtitleList, patchDebugReferer } from '@main/services/aniStream';
 import { DEBUG_PART, HLS_LINE, VIDEO_LINK_LINE } from '../../helpers/aniCliScripts';
+import { BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools } from '../../helpers/busybox';
+import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
+
+afterEach(() => {
+    cleanTempDirs();
+});
 
 const ORIGINAL = [
     'miruro_media() {',
@@ -153,13 +161,14 @@ describe('patchDebugReferer and the subtitles of the source', () => {
     });
 });
 
-describe.skipIf(process.platform === 'win32')('patchDebugReferer and the audio of the source', () => {
+describe.skipIf(!existsSync(BUSYBOX_PATH))('patchDebugReferer and the audio of the source', () => {
     const VARIANT = 'https://hls.example.top/v/abc/1080/index.m3u8';
     const MASTER = 'https://hls.example.top/v/abc/master.m3u8';
     const AUDIO = 'https://hls.example.top/v/abc/aud/a0/index.m3u8';
 
     const printedWith = (audioLink: string): string => {
         const patched = patchDebugReferer(ORIGINAL) as string;
+        const tools = prepareBusyboxTools(join(makeTempDir(), 'tools'), ['cut', 'printf']);
         const script = [
             patched.replace('case "$player_function" in', 'run_debug() {\ncase "$player_function" in').replace(/\besac$/, 'esac\n}'),
             `player_function=debug`,
@@ -175,7 +184,7 @@ describe.skipIf(process.platform === 'win32')('patchDebugReferer and the audio o
             'select_quality',
             'run_debug'
         ].join('\n');
-        return execFileSync('sh', ['-c', script], { encoding: 'utf-8' });
+        return execFileSync(BUSYBOX_PATH, ['sh', '-c', script], { env: busyboxEnv([tools]), encoding: 'utf-8' });
     };
 
     it('hands the player the master when the audio is a track of its own, so the audio comes with the picture', () => {
