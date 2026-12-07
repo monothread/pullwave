@@ -5,7 +5,6 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ANIME_SUBTITLE_LANGUAGES, ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
-import { executableName } from '@main/services/binaryResolver';
 import {
     ALL_SUBTITLES_NEEDS,
     patchAllSubtitles,
@@ -24,11 +23,11 @@ import {
     SELECTION_LINES,
     SUBTITLE_SAVE_LINE
 } from '../../helpers/aniCliScripts';
+import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, CURL_PATH, prepareBusyboxTools, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
-const ROOT = join(__dirname, '../../..');
-const BUSYBOX = join(ROOT, 'resources', 'bin', 'ani', executableName('busybox'));
-const REAL_SCRIPT = join(ROOT, 'resources', 'bin', 'ani', 'ani-cli');
+const BUSYBOX = BUSYBOX_PATH;
+const REAL_SCRIPT = ANI_CLI_PATH;
 const HAS_TOOLS = existsSync(BUSYBOX) && existsSync(REAL_SCRIPT);
 
 afterEach(() => {
@@ -322,11 +321,9 @@ describe('patchAllSubtitles', () => {
             expect(list).toBe('1\t中文（繁体）\n');
         });
 
-        it.skipIf(process.platform === 'win32')('gets what failed the first time, and leaves nothing of what broke halfway, with the curl of the app', async () => {
+        it.skipIf(!existsSync(CURL_PATH))('gets what failed the first time, and leaves nothing of what broke halfway, with the curl of the app', async () => {
             const directory = makeTempDir();
-            ['sed', 'base64', 'tr'].forEach((name) => {
-                symlinkSync(BUSYBOX, join(directory, name));
-            });
+            prepareBusyboxTools(directory, ['sed', 'base64', 'tr']);
             const asked: Record<string, number> = {};
             const server = createServer((request, response) => {
                 const name = String(request.url);
@@ -347,9 +344,9 @@ describe('patchAllSubtitles', () => {
             const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
             const file = join(directory, 'save.sh');
             const list = `{"label":"English","src":"${origin}/en.vtt"}\n{"label":"Cut","src":"${origin}/cut[1].vtt"}`;
-            writeFileSync(file, [SAVE_SUBTITLES_FUNCTION, `curl_exe="${join(ROOT, 'resources', 'bin', 'ani', 'curl')}"`, `pullwave_all_subs='${list}'`, `pullwave_save_subtitles "${directory}/Episode 1" ""`].join('\n'));
+            writeFileSync(file, [SAVE_SUBTITLES_FUNCTION, `curl_exe="${toShellPath(CURL_PATH)}"`, `pullwave_all_subs='${list}'`, `pullwave_save_subtitles "${toShellPath(directory)}/Episode 1" ""`].join('\n'));
             try {
-                await promisify(execFile)(BUSYBOX, ['sh', file], { env: { PATH: directory } });
+                await promisify(execFile)(BUSYBOX, ['sh', toShellPath(file)], { env: busyboxEnv([directory]) });
             } finally {
                 server.close();
             }

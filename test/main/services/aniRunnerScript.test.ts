@@ -2,11 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isJoinLine, parsePartLine } from '@main/services/aniOutputParser';
+import { BUSYBOX_PATH, busyboxEnv, RUNNER_PATH, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
-
-const ROOT = process.cwd();
-const RUNNER = join(ROOT, 'resources', 'ani-scripts', 'pullwave-run.sh');
-const BUSYBOX = join(ROOT, 'resources', 'bin', 'ani', 'busybox');
 
 interface Run {
     status: number | null;
@@ -24,7 +21,7 @@ function fakeProgram(directory: string, name: string, makes: 'after-o' | 'last',
         file,
         [
             '#!/bin/sh',
-            `{ printf '%s\\n' "$@"; printf '\\n'; } >> "${join(directory, `${name}.calls`)}"`,
+            `{ printf '%s\\n' "$@"; printf '\\n'; } >> "${toShellPath(join(directory, `${name}.calls`))}"`,
             target,
             `case "$*" in *${failWord}*) exit 1 ;; esac`,
             '[ -n "$out" ] && printf made > "$out"',
@@ -52,15 +49,20 @@ function readCalls(directory: string, name: string): string[][] {
         });
 }
 
+function scriptEnv(directory: string, extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
+    const folders = process.platform === 'win32' ? [directory] : [directory, '/usr/bin', '/bin'];
+    return busyboxEnv(folders, extraEnv);
+}
+
 function runScript(shell: string[], body: string, extraEnv: Record<string, string> = {}): Run {
     const directory = makeTempDir();
     const out = makeTempDir();
     fakeProgram(directory, 'yt-dlp', 'after-o', 'fail');
     fakeProgram(directory, 'ffmpeg', 'last', 'nojoin');
     const script = join(directory, 'ani-cli');
-    writeFileSync(script, `#!/bin/sh\nOUT="${out}"\n${body}\n`);
+    writeFileSync(script, `#!/bin/sh\nOUT="${toShellPath(out)}"\n${body}\n`);
     const [command, ...args] = shell;
-    const result = spawnSync(command as string, [...args, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, ...extraEnv }, encoding: 'utf-8' });
+    const result = spawnSync(command as string, [...args, toShellPath(RUNNER_PATH), toShellPath(script)], { env: scriptEnv(directory, extraEnv), encoding: 'utf-8' });
     return {
         status: result.status,
         stdout: result.stdout,
@@ -80,16 +82,19 @@ const FETCH = (address: string, file: string, fragments = '16'): string[] => {
     return ['--referer', 'https://site.example/', address, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', fragments, '-o', file];
 };
 
-const SHELLS: Array<[string, string[]]> = [['the shell of the system', ['sh']]];
-if (existsSync(BUSYBOX)) {
-    SHELLS.push(['the busybox of the app', [BUSYBOX, 'sh']]);
+const SHELLS: Array<[string, string[]]> = [];
+if (process.platform !== 'win32') {
+    SHELLS.push(['the shell of the system', ['sh']]);
+}
+if (existsSync(BUSYBOX_PATH)) {
+    SHELLS.push(['the busybox of the app', [BUSYBOX_PATH, 'sh']]);
 }
 
 afterEach(() => {
     cleanTempDirs();
 });
 
-describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run by %s', (_name, shell) => {
+describe.skipIf(SHELLS.length === 0).each(SHELLS)('pullwave-run.sh, run by %s', (_name, shell) => {
     describe('the menu', () => {
         it('reports every choice with its prompt on stderr, and fails so ani-cli stops after listing', () => {
             const run = runScript(shell, 'printf "1 Naruto\\n2 Bleach\\n" | pullwave_menu -i "Select anime: " || printf "menu failed\\n"');
@@ -241,14 +246,14 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
 
         function runCurl(args: readonly string[], env: Record<string, string>): { stdout: string; calls: string[][] } {
             const directory = makeTempDir();
-            writeFileSync(join(directory, 'curl'), `#!/bin/sh\n{ printf '%s\\n' "$@"; printf '\\n'; } >> "${join(directory, 'curl.calls')}"\nprintf 'page'\nexit 7\n`, { mode: 0o755 });
+            writeFileSync(join(directory, 'curl'), `#!/bin/sh\n{ printf '%s\\n' "$@"; printf '\\n'; } >> "${toShellPath(join(directory, 'curl.calls'))}"\nprintf 'page'\nexit 7\n`, { mode: 0o755 });
             const script = join(directory, 'ani-cli');
             const quoted = args.map((arg) => {
                 return `'${arg}'`;
             });
             writeFileSync(script, `curl ${quoted.join(' ')}\nprintf '|exit %s' "$?"\n`);
             const [command, ...shellArgs] = shell;
-            const result = spawnSync(command as string, [...shellArgs, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, ...env }, encoding: 'utf-8' });
+            const result = spawnSync(command as string, [...shellArgs, toShellPath(RUNNER_PATH), toShellPath(script)], { env: scriptEnv(directory, env), encoding: 'utf-8' });
             return { stdout: result.stdout, calls: readCalls(directory, 'curl') };
         }
 
@@ -270,15 +275,16 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             const answering = (codes: string[]): { stdout: string; stderr: string; asked: number } => {
                 const directory = makeTempDir();
                 const calls = join(directory, 'calls');
+                const callsPath = toShellPath(calls);
                 writeFileSync(calls, '');
                 const answers = codes.map((code, position) => {
                     return `${position + 1}) printf 'a page ${code}' ;;`;
                 });
-                writeFileSync(join(directory, 'curl'), `#!/bin/sh\necho x >>"${calls}"\ncase "$(grep -c x "${calls}")" in\n${answers.join('\n')}\nesac\nexit 3\n`, { mode: 0o755 });
+                writeFileSync(join(directory, 'curl'), `#!/bin/sh\necho x >>"${callsPath}"\ncase "$(grep -c x "${callsPath}")" in\n${answers.join('\n')}\nesac\nexit 3\n`, { mode: 0o755 });
                 const script = join(directory, 'ani-cli');
                 writeFileSync(script, 'page="$(curl -sL -w " %{http_code}" https://cdn.example/a.m3u8 2>/dev/null)"\nprintf "%s|%s" "$page" "$?"\n');
                 const [command, ...shellArgs] = shell;
-                const { stdout, stderr } = spawnSync(command as string, [...shellArgs, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, PULLWAVE_TOO_MANY_WAIT: '0' }, encoding: 'utf-8' });
+                const { stdout, stderr } = spawnSync(command as string, [...shellArgs, toShellPath(RUNNER_PATH), toShellPath(script)], { env: scriptEnv(directory, { PULLWAVE_TOO_MANY_WAIT: '0' }), encoding: 'utf-8' });
                 return { stdout, stderr, asked: readFileSync(calls, 'utf-8').split('\n').length - 1 };
             };
 
