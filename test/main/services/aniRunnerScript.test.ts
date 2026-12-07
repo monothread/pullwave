@@ -90,11 +90,13 @@ if (existsSync(BUSYBOX_PATH)) {
     SHELLS.push(['the busybox of the app', [BUSYBOX_PATH, 'sh']]);
 }
 
+const RUN_SHELLS: Array<[string, string[]]> = SHELLS.length > 0 ? SHELLS : [['the busybox of the app', [BUSYBOX_PATH, 'sh']]];
+
 afterEach(() => {
     cleanTempDirs();
 });
 
-describe.skipIf(SHELLS.length === 0).each(SHELLS)('pullwave-run.sh, run by %s', (_name, shell) => {
+describe.skipIf(SHELLS.length === 0).each(RUN_SHELLS)('pullwave-run.sh, run by %s', (_name, shell) => {
     describe('the menu', () => {
         it('reports every choice with its prompt on stderr, and fails so ani-cli stops after listing', () => {
             const run = runScript(shell, 'printf "1 Naruto\\n2 Bleach\\n" | pullwave_menu -i "Select anime: " || printf "menu failed\\n"');
