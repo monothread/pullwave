@@ -324,7 +324,7 @@ describe('checkSubtitles', () => {
                 return true;
             });
             await checkSubtitles({ ...unknown, sourceId: '20:miruro:20' }, episode, { ...byId.dependencies, saveSource: updateById });
-            expect(byId.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 3, episode: '1' });
+            expect(byId.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 3, sourceId: '20:miruro:20', episode: '1' });
             expect(updateById).toHaveBeenCalledWith({ query: 'naruto', result: { index: 3, title: 'Naruto (Remastered)', sourceId: '20:miruro:20' } });
 
             const byNormalized = setup({}, offered());
@@ -333,7 +333,24 @@ describe('checkSubtitles', () => {
                 value: [{ index: 2, title: 'NARUTO: Shippuden!', sourceId: '1735:miruro:1735' }]
             });
             await checkSubtitles({ ...unknown, title: 'Naruto Shippuden' }, episode, byNormalized.dependencies);
-            expect(byNormalized.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1' });
+            expect(byNormalized.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, sourceId: '1735:miruro:1735', episode: '1' });
+        });
+
+        it('looks a known anime up again only when its id is no longer in the search', async () => {
+            const known = { ...anime, sourceId: '20:old:20' };
+            const moved = setup({}, offered());
+            moved.resolveSubtitles.mockResolvedValueOnce({ status: 'error', error: { code: 'NOT_MATCHED', raw: 'The anime is not in the list!' } });
+            moved.search.mockResolvedValue({ status: 'done', value: [{ index: 4, title: 'Naruto', sourceId: '20:new:20' }] });
+            expect(await checkSubtitles(known, episode, moved.dependencies)).toMatchObject({ ok: true });
+            expect(moved.resolveSubtitles.mock.calls).toEqual([
+                [{ query: 'naruto', index: 2, sourceId: '20:old:20', episode: '1' }],
+                [{ query: 'naruto', index: 4, sourceId: '20:new:20', episode: '1' }]
+            ]);
+
+            const down = setup({}, { status: 'error', error: { code: 'NETWORK', raw: 'down' } });
+            expect(await checkSubtitles(known, episode, down.dependencies)).toEqual({ ok: false, reason: 'failed', error: { code: 'NETWORK', raw: 'down' } });
+            expect(down.resolveSubtitles).toHaveBeenCalledTimes(1);
+            expect(down.search).not.toHaveBeenCalled();
         });
     });
 });

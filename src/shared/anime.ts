@@ -7,6 +7,7 @@ export interface AnimeSearchResult {
     index: number;
     title: string;
     sourceId?: string;
+    otherTitle?: string;
     unconfirmed?: boolean;
 }
 
@@ -513,6 +514,7 @@ export interface AnimeStreamRequest {
     query: string;
     index: number;
     episode: string;
+    sourceId?: string;
     skipServers?: readonly string[];
 }
 

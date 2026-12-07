@@ -7,6 +7,7 @@ export interface AniDownloadRequest {
     query: string;
     index: number;
     episode: string;
+    sourceId?: string;
     skipServers?: readonly string[];
 }
 

@@ -342,10 +342,17 @@ describe('registerAnimeHandlers', () => {
     });
 
     describe('episodes', () => {
+        it('asks by the id of the source, and leaves out one that is not an id', async () => {
+            const { call, episodes } = setup();
+            await call(IPC.animeEpisodes, 'naruto', 2, '20:miruro:20');
+            await call(IPC.animeEpisodes, 'naruto', 2, 'a b\n');
+            expect(episodes.mock.calls).toEqual([['naruto', 2, '20:miruro:20'], ['naruto', 2, undefined]]);
+        });
+
         it('returns the episodes of the chosen result', async () => {
             const { call, episodes } = setup();
             expect(await call(IPC.animeEpisodes, 'naruto', 2)).toEqual({ ok: true, episodes: ['1', '2'] });
-            expect(episodes).toHaveBeenCalledWith('naruto', 2);
+            expect(episodes).toHaveBeenCalledWith('naruto', 2, undefined);
         });
 
         it('refuses a bad query or position without asking ani-cli', async () => {
@@ -1593,6 +1600,13 @@ describe('registerAnimeHandlers', () => {
             await call(IPC.animeStreamOpen, { ...request, skipServers: ['1080p A', 5, '', 'a|b', 'a\nb', 'x'.repeat(200), '720p B'] });
             await call(IPC.animeStreamOpen, { ...request, skipServers: 'all' });
             expect(resolveStream.mock.calls).toEqual([[{ query: 'd naruto', index: 2, episode: '4', skipServers: ['1080p A', '720p B'] }], [{ query: 'd naruto', index: 2, episode: '4' }]]);
+        });
+
+        it('asks for the stream by the id of the source, and leaves out one that is not an id', async () => {
+            const { call, resolveStream } = setup();
+            await call(IPC.animeStreamOpen, { query: 'd naruto', index: 2, episode: '4', sourceId: '20:miruro:20' });
+            await call(IPC.animeStreamOpen, { query: 'd naruto', index: 2, episode: '4', sourceId: '$(x)' });
+            expect(resolveStream.mock.calls).toEqual([[{ query: 'd naruto', index: 2, episode: '4', sourceId: '20:miruro:20' }], [{ query: 'd naruto', index: 2, episode: '4' }]]);
         });
 
         it('refuses an invalid request without asking ani-cli', async () => {

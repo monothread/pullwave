@@ -1,4 +1,5 @@
 import { ALL_SUBTITLES_NEEDS, patchAllSubtitles, patchSubtitleSelection, SUBTITLE_SELECTION_NEEDS } from './aniSubtitles';
+import { patchAnimeChoice } from './aniAnimeChoice';
 import { patchMenuIds } from './aniMenuIds';
 import { patchSearchPages, SEARCH_PAGES_NEEDS } from './aniSearchPages';
 import { patchSingleResult } from './aniSingleResult';
@@ -50,7 +51,7 @@ export function patchAniCli(source: string): string | null {
     PATCH_NAMES.forEach((name) => {
         result = PATCHES[name].apply(result) ?? result;
     });
-    [patchServerOrder, patchServerChoice, patchRetryWait].forEach((apply) => {
+    [patchAnimeChoice, patchServerOrder, patchServerChoice, patchRetryWait].forEach((apply) => {
         result = apply(result) ?? result;
     });
     return result === source ? null : result;

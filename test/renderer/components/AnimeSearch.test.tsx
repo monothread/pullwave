@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AnimeSearchResult } from '@shared/anime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
-import { AnimeSearch } from '@renderer/components/AnimeSearch';
+import { AnimeSearch, OTHERS_THAT_END_A_SEARCH } from '@renderer/components/AnimeSearch';
 import { INITIAL_SEARCH, UNSUPPORTED_STATUS, useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
 import { DEFAULT_SORT_PREFS, SORT_PREFS_STORAGE_KEY, useSortPrefsStore } from '@renderer/store/sortPrefsStore';
@@ -212,7 +212,7 @@ describe('AnimeSearch results', () => {
 
         await user.click(screen.getByRole('button', { name: 'OPEN: Cyberpunk: Edgerunners 2' }));
 
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('cyberpunk', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('cyberpunk', 2, undefined);
         expect(await screen.findByText('3 EPISODES', { selector: '.section-label' })).toBeInTheDocument();
         expect(screen.queryByLabelText('Anime name')).not.toBeInTheDocument();
     });
@@ -262,6 +262,70 @@ describe('AnimeSearch the next results', () => {
     function listed(overrides: Partial<ReturnType<typeof useAnimeStore.getState>['search']> = {}): void {
         useAnimeStore.setState({ search: { ...INITIAL_SEARCH, query: 'cyberpunk', status: 'done', results: RESULTS, searchedQuery: 'cyberpunk', hasNextPage: true, ...overrides } });
     }
+
+    describe('with results that are not of the search', () => {
+        const OTHER: AnimeSearchResult = { index: 3, title: 'Cyber City Oedo 808', sourceId: '3:oedo:3' };
+        const MANY_OTHERS: AnimeSearchResult[] = Array.from({ length: OTHERS_THAT_END_A_SEARCH }, (_unused, position) => {
+            return position === 0 ? OTHER : { index: position + 3, title: `Another ${position}` };
+        });
+        const toggle = (name: string): HTMLElement => {
+            return screen.getByRole('button', { name });
+        };
+
+        it('keeps them closed, with how many they are, and loads no more pages of them', () => {
+            listed({ results: [...RESULTS, ...MANY_OTHERS] });
+            render(<AnimeSearch />);
+            expect(screen.getByText('2 RESULTS')).toBeInTheDocument();
+            expect(toggle('OTHER RESULTS (10+)')).toHaveAttribute('aria-expanded', 'false');
+            expect(screen.queryByRole('button', { name: 'OPEN: Cyber City Oedo 808' })).not.toBeInTheDocument();
+            expect(screen.queryByTestId('anime-end-of-list')).not.toBeInTheDocument();
+        });
+
+        it('opens and closes them, and goes on loading while they are open', async () => {
+            const user = userEvent.setup();
+            listed({ results: [...RESULTS, ...MANY_OTHERS] });
+            render(<AnimeSearch />);
+            await user.click(toggle('OTHER RESULTS (10+)'));
+            expect(toggle('OTHER RESULTS (10+)')).toHaveAttribute('aria-expanded', 'true');
+            expect(toggle('OPEN: Cyber City Oedo 808')).toBeInTheDocument();
+            expect(screen.getByTestId('anime-end-of-list')).toBeInTheDocument();
+            await user.click(toggle('OTHER RESULTS (10+)'));
+            expect(screen.queryByRole('button', { name: 'OPEN: Cyber City Oedo 808' })).not.toBeInTheDocument();
+        });
+
+        it('opens the anime that was clicked, by its own place and id', async () => {
+            const user = userEvent.setup();
+            mock.api.listAnimeEpisodes.mockResolvedValue({ ok: true, episodes: ['1'] });
+            listed({ results: [...RESULTS, OTHER], hasNextPage: false });
+            render(<AnimeSearch />);
+            await user.click(toggle('OTHER RESULTS (1)'));
+            await user.click(toggle('OPEN: Cyber City Oedo 808'));
+            expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('cyberpunk', 3, '3:oedo:3');
+        });
+
+        it.each<[string, AnimeSearchResult[], string]>([
+            ['only a few at the end are not of the search', [...RESULTS, ...MANY_OTHERS.slice(1)], 'OTHER RESULTS (9+)'],
+            ['the last one is of the search', [RESULTS[0] as AnimeSearchResult, ...MANY_OTHERS, RESULTS[1] as AnimeSearchResult], 'OTHER RESULTS (10+)']
+        ])('goes on loading by itself while %s', (_case, results, button) => {
+            listed({ results });
+            render(<AnimeSearch />);
+            expect(toggle(button)).toBeInTheDocument();
+            expect(screen.getByTestId('anime-end-of-list')).toBeInTheDocument();
+        });
+
+        it('starts closed again in another search, and says the limit only with everything open', async () => {
+            const user = userEvent.setup();
+            listed({ results: [...RESULTS, OTHER], hasNextPage: false, limited: true });
+            render(<AnimeSearch />);
+            expect(screen.queryByTestId('anime-results-limit')).not.toBeInTheDocument();
+            await user.click(toggle('OTHER RESULTS (1)'));
+            expect(screen.getByTestId('anime-results-limit')).toBeInTheDocument();
+            act(() => {
+                listed({ results: [...RESULTS, OTHER], hasNextPage: false, searchedQuery: 'edgerunners' });
+            });
+            expect(toggle('OTHER RESULTS (1)')).toHaveAttribute('aria-expanded', 'false');
+        });
+    });
 
     it('has no end of the list to watch when the source has no more results', () => {
         listed({ hasNextPage: false });

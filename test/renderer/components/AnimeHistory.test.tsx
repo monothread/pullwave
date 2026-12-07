@@ -55,7 +55,7 @@ describe('AnimeHistory', () => {
         render(<AnimeHistory />);
 
         await user.click(screen.getByRole('button', { name: 'OPEN: Naruto' }));
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
         expect(useAnimeStore.getState()).toMatchObject({
             view: 'search',
             selection: { result: { index: 2, title: 'Naruto' }, query: 'naruto', status: 'ready', episodes: ['1', '2'] }
@@ -80,7 +80,7 @@ describe('AnimeHistory', () => {
         render(<AnimeHistory />);
 
         await user.click(screen.getByRole('button', { name: 'OPEN: Naruto' }));
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
         expect(useAnimeStore.getState()).toMatchObject({ view: 'search', librarySeries: null });
     });
 

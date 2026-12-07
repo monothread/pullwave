@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import type { AniCliInfo } from '@shared/anime';
+import { ANIME_ID_VARIABLE } from './aniAnimeChoice';
 import type { SiteClearance } from './aniClearance';
 import { patchAniCli } from './aniPatches';
 import { providerOf } from './aniProvider';
@@ -96,6 +97,7 @@ export interface AniEnvOptions {
     searchMin?: number;
     clearance?: SiteClearance | null;
     skipServers?: readonly string[];
+    sourceId?: string;
 }
 
 export function readTextFile(path: string): string | null {
@@ -319,6 +321,9 @@ export class AniCliLocator {
         }
         if (options.skipServers !== undefined && options.skipServers.length > 0) {
             env[SKIP_SERVERS_VARIABLE] = options.skipServers.join('|');
+        }
+        if (options.sourceId !== undefined) {
+            env[ANIME_ID_VARIABLE] = options.sourceId;
         }
         if (options.tools?.ytdlp.source === 'installed') {
             env.PULLWAVE_PLUGINS = this.forScript(this.path.join(this.locations.scriptsDir, YTDLP_PLUGINS_DIR));

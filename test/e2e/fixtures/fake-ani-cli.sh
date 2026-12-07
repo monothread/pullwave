@@ -4,6 +4,7 @@ mkdir -p "$ANI_CLI_HIST_DIR"
 printf '%s | %s\n' "$ANI_CLI_MODE" "$*" >> "$ANI_CLI_HIST_DIR/calls.log"
 printf '%s\n' "$PULLWAVE_SUB_LABELS" >> "$ANI_CLI_HIST_DIR/subtitle-labels.log"
 printf '%s\n' "$ANI_CLI_PLAYER" >> "$ANI_CLI_HIST_DIR/players.log"
+printf '%s | %s\n' "${PULLWAVE_ANIME_ID:--}" "$*" >> "$ANI_CLI_HIST_DIR/anime-ids.log"
 printf '%s | %s\n' "${PULLWAVE_SEARCH_MIN:--}" "$*" >> "$ANI_CLI_HIST_DIR/search-min.log"
 
 download=0
@@ -137,6 +138,10 @@ case "$query" in
             n=$((n + 1))
         done | "$ANI_CLI_MENU" 'Select anime: '
         [ "$listed" -lt "$total" ] && printf 'PULLWAVE_SEARCH_MORE\n' >&2
+        exit 1
+        ;;
+    *mixed*)
+        printf '1 pwid:1:a:1 Mixed Blood pwalso:Konketsu no Kizuna\n2 pwid:2:b:2 Konketsu no Kizuna 2\n3 pwid:3:c:3 Another Anime\n' | "$ANI_CLI_MENU" 'Select anime: '
         exit 1
         ;;
     *loneshown*)

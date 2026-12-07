@@ -444,7 +444,7 @@ export interface CyberApi {
     getDiskUsage: (section: DiskSection) => Promise<DiskUsage | null>;
     getAnimeStatus: () => Promise<AnimeStatus>;
     searchAnime: (query: string, loaded?: number) => Promise<AnimeSearchResponse>;
-    listAnimeEpisodes: (query: string, index: number) => Promise<AnimeEpisodesResponse>;
+    listAnimeEpisodes: (query: string, index: number, sourceId?: string) => Promise<AnimeEpisodesResponse>;
     downloadAnime: (request: AnimeDownloadRequest) => Promise<AnimeDownloadResponse>;
     listAnimeLibrary: () => Promise<LibraryAnime[]>;
     getAnimeLibraryEntry: (animeId: number) => Promise<LibraryAnime | null>;

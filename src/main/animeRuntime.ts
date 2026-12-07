@@ -509,8 +509,8 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         search: (query, atLeast) => {
             return service.search(query, atLeast);
         },
-        episodes: (query, index) => {
-            return service.episodes(query, index);
+        episodes: (query, index, sourceId) => {
+            return service.episodes(query, index, sourceId);
         },
         sourceProvider: currentProvider,
         isEnabled: () => {

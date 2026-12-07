@@ -3162,6 +3162,44 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
         });
     });
 
+    describe('an anime known by its id in the source', () => {
+        const GONE: DownloadResult = { status: 'error', error: { code: 'NOT_MATCHED', raw: 'The anime is not in the list!' } };
+
+        function known(results: AnimeSearchResult[]) {
+            const search = vi.fn(async () => {
+                return { status: 'done' as const, value: results };
+            });
+            const context = setup({}, {}, {}, { provider: 'miruro.cx', search });
+            const anime = context.db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 2, sourceId: '20:old:20', sourceProvider: 'miruro.cx' });
+            context.queue.downloadEpisodes(anime.id, ['1']);
+            return { ...context, anime, search };
+        }
+
+        it('is downloaded by the id, with no search before', () => {
+            const { downloads, search } = known([]);
+            expect(downloads.map((download) => {
+                return download.options;
+            })).toMatchObject([{ query: 'naruto', index: 2, sourceId: '20:old:20' }]);
+            expect(search).not.toHaveBeenCalled();
+        });
+
+        it('is looked up again when the id is gone, and downloaded with the new one', async () => {
+            const { downloads, db, anime } = known([{ index: 1, title: 'Other', sourceId: '1:other:1' }, { index: 5, title: 'Naruto', sourceId: '20:new:20' }]);
+            downloads[0]?.finish(GONE);
+            await flushAudioCheck();
+            expect(downloads[1]?.options).toMatchObject({ index: 5, sourceId: '20:new:20', episode: '1' });
+            expect(db.getAnime(anime.id)).toMatchObject({ searchIndex: 5, sourceId: '20:new:20' });
+        });
+
+        it('downloads nothing when no result is surely it', async () => {
+            const { downloads, db } = known([{ index: 2, title: 'Boruto', sourceId: '7:b:7' }]);
+            downloads[0]?.finish(GONE);
+            await flushAudioCheck();
+            expect(downloads).toHaveLength(1);
+            expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: NOT_MATCHED_ERROR });
+        });
+    });
+
     describe('resolving an anime whose searchIndex was reset after a provider switch', () => {
         it('searches by query, updates searchIndex and source identity, and downloads the matched result', async () => {
             const search = vi.fn(async () => {

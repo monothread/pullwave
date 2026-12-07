@@ -519,6 +519,7 @@ export const ja: Messages = {
     'anime.cover.none': 'カバーが見つかりません',
     'anime.result.unconfirmed': 'ソースが選んだアニメ：名前は未確認',
     'anime.results.label': '{count} 件の結果',
+    'anime.results.others': 'その他の結果（{count}）',
     'anime.results.none': '// 見つかりませんでした。',
     'anime.results.loading': '読み込み中…',
     'anime.results.limit': '最初の {count} 件を表示しています。他の結果を見るには検索語を絞り込んでください。',

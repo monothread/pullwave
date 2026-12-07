@@ -610,6 +610,7 @@ export class AnimeDownloadQueue {
             query: anime.query,
             index: anime.searchIndex,
             episode: job.episode,
+            ...(anime.sourceId === null ? {} : { sourceId: anime.sourceId }),
             downloadDir,
             skipServers: [...(this.serverFailures.get(job.episodeId)?.skipped ?? [])],
             onServer: (server) => {
@@ -625,9 +626,9 @@ export class AnimeDownloadQueue {
                 this.startJoin(job);
             }
         };
-        const handle = anime.searchIndex < 1 && this.deps.search !== undefined
-            ? this.resolveAndDownload(anime, downloadOptions, this.deps.search)
-            : this.deps.download(downloadOptions);
+        const handle = this.deps.search === undefined
+            ? this.deps.download(downloadOptions)
+            : this.findAndDownload(anime, downloadOptions, this.deps.search);
         this.handles.set(job.episodeId, handle);
         this.downloadDirs.set(job.episodeId, downloadDir);
         void handle.result.then((result) => {
@@ -668,15 +669,19 @@ export class AnimeDownloadQueue {
         return true;
     }
 
-    private resolveAndDownload(
+    private findAndDownload(
         anime: AnimeRecord,
         options: AniDownloadOptions,
         search: NonNullable<AnimeQueueDependencies['search']>
     ): AniDownloadHandle {
         const cancellation = new AbortController();
-        let inner: AniDownloadHandle | null = null;
-        const findAndDownload = async (): Promise<AniRunResult<{ filePath: string | null }>> => {
-            const found = await findInSource(anime, this.deps.db.uniqueAnilistId(anime.id), (query, atLeast) => {
+        let inner: AniDownloadHandle | null = anime.searchIndex < 1 ? null : this.deps.download(options);
+        const download = async (): Promise<AniRunResult<{ filePath: string | null }>> => {
+            const known = await inner?.result;
+            if (known !== undefined && (known.status !== 'error' || known.error.code !== 'NOT_MATCHED')) {
+                return known;
+            }
+            const found = await findInSource({ ...anime, searchIndex: 0 }, this.deps.db.uniqueAnilistId(anime.id), (query, atLeast) => {
                 return cancellation.signal.aborted ? Promise.resolve({ status: 'cancelled' }) : search(query, atLeast, cancellation.signal);
             });
             if (cancellation.signal.aborted) {
@@ -688,11 +693,12 @@ export class AnimeDownloadQueue {
             if (found.value === null || !this.deps.db.saveSource(anime.id, found.value, this.deps.sourceProvider?.() ?? null)) {
                 return { status: 'error', error: NOT_MATCHED_ERROR };
             }
-            inner = this.deps.download({ ...options, query: found.value.query, index: found.value.result.index });
+            const { query, result } = found.value;
+            inner = this.deps.download({ ...options, query, index: result.index, sourceId: result.sourceId });
             return inner.result;
         };
         return {
-            result: findAndDownload().catch((error: unknown) => {
+            result: download().catch((error: unknown) => {
                 return { status: 'error', error: unknownError(error) };
             }),
             cancel: (): void => {

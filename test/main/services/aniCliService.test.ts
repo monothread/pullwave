@@ -797,3 +797,38 @@ describe('AniCliService default runner', () => {
         expect(result).toMatchObject({ status: 'error', error: { code: 'BINARY_MISSING' } });
     });
 });
+
+describe('AniCliService and the id of the anime in the source', () => {
+    const request = { query: 'naruto', index: 4, episode: '1', sourceId: '20:miruro:20' };
+    const gone = outcome({ exitCode: 1, output: 'The anime is not in the list!\nInvalid anime selection\n' });
+
+    it('gives it to ani-cli in the downloads, the streams, the subtitles and the lists of episodes', async () => {
+        const { service, callsOf } = setup([done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 0 }))]);
+        await service.download({ ...request, downloadDir: '/d' }).result;
+        await service.resolveStream(request);
+        await service.resolveSubtitles(request);
+        await service.episodes('naruto', 4, '20:miruro:20');
+        expect(callsOf().map((call) => {
+            return [call.env?.PULLWAVE_ANIME_ID, call.env?.PULLWAVE_SEARCH_MIN];
+        })).toEqual(Array.from({ length: 5 }, () => {
+            return ['20:miruro:20', '4'];
+        }));
+    });
+
+    it('gives none when there is none, nor to a search', async () => {
+        const { service, callsOf } = setup([done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 1, output: 'No results found!' }))]);
+        await service.download({ query: 'naruto', index: 4, episode: '1', downloadDir: '/d' }).result;
+        await service.search('naruto');
+        callsOf().forEach((call) => {
+            expect(call.env).not.toHaveProperty('PULLWAVE_ANIME_ID');
+        });
+    });
+
+    it('looks in the whole search when the anime is not where it was, and says when it is nowhere', async () => {
+        const { service, callsOf } = setup([done(gone), done(gone)]);
+        expect(await service.download({ ...request, downloadDir: '/d' }).result).toMatchObject({ status: 'error', error: { code: 'NOT_MATCHED' } });
+        expect(callsOf().map((call) => {
+            return call.env?.PULLWAVE_SEARCH_MIN;
+        })).toEqual(['4', String(MAX_SEARCH_RESULTS)]);
+    });
+});

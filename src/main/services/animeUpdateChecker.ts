@@ -21,7 +21,7 @@ export const BACKOFF_LIMIT_MS = 6 * 60 * 60 * 1000;
 export interface AnimeUpdateCheckerDependencies {
     db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'uniqueAnilistId' | 'saveSource'>;
     search: (query: string, atLeast?: number) => Promise<AniRunResult<AnimeSearchResult[]>>;
-    episodes: (query: string, index: number) => Promise<AniRunResult<string[]>>;
+    episodes: (query: string, index: number, sourceId?: string) => Promise<AniRunResult<string[]>>;
     sourceProvider?: () => string | null;
     isEnabled: () => boolean;
     autoDownload?: () => boolean;
@@ -234,7 +234,7 @@ export class AnimeUpdateChecker {
         if (found === null || !this.deps.db.saveSource(anime.id, found, this.deps.sourceProvider?.() ?? null)) {
             return { kind: 'skipped' };
         }
-        const listed = answerOf(await this.deps.episodes(found.query, found.result.index));
+        const listed = answerOf(await this.deps.episodes(found.query, found.result.index, found.result.sourceId));
         if (!listed.ok) {
             return listed.outcome;
         }

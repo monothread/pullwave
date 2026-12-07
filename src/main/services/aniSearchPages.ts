@@ -24,6 +24,8 @@ export const PATCHED_SEARCH = `miruro_search_fetch() {
 miruro_search_results() {
     printf "%s" "$_se_page" | grep 'items:\\[' | sed 's/.*items:\\[//; s/\\],entityItems:.*//; s/},{id:"/}\\n{id:"/g' |
         sed -nE 's/^\\{id:"([^"]+)".*external_ids:\\{(.*)\\},title:\\{(.*)\\},format:.*/\\1:\\n\\2\\n\\3/
+            s/^(.*\\n.*\\n)romaji:"(([^"\\\\]|\\\\.)+)",english:"(([^"\\\\]|\\\\.)+)".*/\\1\\4\\t\\2/
+            s/^(.*\\n.*\\n)(.*)\\t\\2$/\\1\\2/
             s/^(.*\\n.*\\n).*english:"(([^"\\\\]|\\\\.)+)".*/\\1\\2/
             s/^(.*\\n.*\\n).*romaji:"(([^"\\\\]|\\\\.)*)".*/\\1\\2/
             s/\\\\(["\\\\])/\\1/g
@@ -38,7 +40,7 @@ miruro_search_next_cursor() {
 miruro_search() {
     miruro_search_fetch "$1" || return 1
     if [ -z "\${${SEARCH_MIN_VARIABLE}:-}" ]; then
-        miruro_search_results
+        miruro_search_results | cut -f 1,2
         return
     fi
     _pw_page=1

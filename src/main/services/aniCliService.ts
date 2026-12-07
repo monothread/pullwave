@@ -2,7 +2,7 @@ import { MAX_SEARCH_RESULTS, type AniCliInfo, type AniRunResult, type AnimeSearc
 import type { ResolvedBinary } from './binaryResolver';
 import type { AniClearance, SiteClearance } from './aniClearance';
 import { runPastCloudflare } from './aniClearedRun';
-import { AniCliLocator, type AniTools } from './aniCliLocator';
+import { AniCliLocator, type AniEnvOptions, type AniTools } from './aniCliLocator';
 import {
     buildDownloadArgs,
     buildEpisodesArgs,
@@ -14,6 +14,7 @@ import {
 import { buildStreamArgs, parseStreamOutput, parseSubtitleList, type ResolvedStream, type ResolvedSubtitles } from './aniStream';
 import { tellResultsApart } from '@shared/animeSource';
 import { ANIME_PROMPT, EPISODE_PROMPT, mapAniError, parseAnimeChoice } from './aniOutputParser';
+import { runInWiderSearch } from './aniWiderRun';
 import { asDownloadResult, runAniCli, type AniRunHandle, type AniRunOptions, type AniRunOutcome, type MenuChoice } from './aniCliRunner';
 
 export interface AniServiceDependencies {
@@ -40,6 +41,8 @@ export interface AniDownloadHandle {
     result: Promise<AniRunResult<{ filePath: string | null }>>;
     cancel: () => void;
 }
+
+type AniRunScope = Pick<AniEnvOptions, 'player' | 'searchMin' | 'skipServers' | 'sourceId'>;
 
 function doNothing(): void {
     return undefined;
@@ -95,7 +98,7 @@ export class AniCliService {
         return this.deps.locator.isReady(this.deps.customScriptPath());
     }
 
-    private start(args: string[], downloadDir: string, extra: Partial<AniRunOptions> = {}, player?: string, searchMin?: number, skipServers?: readonly string[]): AniRunHandle | null {
+    private start(args: string[], downloadDir: string, extra: Partial<AniRunOptions> = {}, scope: AniRunScope = {}): AniRunHandle | null {
         const script: ResolvedBinary | null = this.deps.locator.script(this.deps.customScriptPath());
         if (script === null) {
             return null;
@@ -103,29 +106,42 @@ export class AniCliService {
         const tools = this.deps.tools();
         this.deps.locator.prepareTools(tools);
         const command = this.deps.locator.command(this.deps.locator.withPatches(script));
-        const launch = (clearance: SiteClearance | null): AniRunHandle => {
+        const launch = (clearance: SiteClearance | null, searchMin: number | undefined): AniRunHandle => {
             return this.run({
                 binary: command.binary,
                 args: [...command.args, ...args],
-                env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], player, tools, searchMin, clearance, skipServers }),
+                env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], tools, clearance, ...scope, searchMin }),
                 ...extra
             });
         };
         const site = this.deps.locator.provider;
         const { clearance } = this.deps;
-        if (clearance === undefined || site === null) {
-            return launch(null);
-        }
-        let used: SiteClearance | null = null;
-        return runPastCloudflare({
-            launch: () => {
-                used = clearance.current(site);
-                return launch(used);
-            },
-            renew: () => {
-                return clearance.renew(site, used);
+        const launchCleared = (searchMin: number | undefined): AniRunHandle => {
+            if (clearance === undefined || site === null) {
+                return launch(null, searchMin);
             }
-        });
+            let used: SiteClearance | null = null;
+            return runPastCloudflare({
+                launch: () => {
+                    used = clearance.current(site);
+                    return launch(used, searchMin);
+                },
+                renew: () => {
+                    return clearance.renew(site, used);
+                }
+            });
+        };
+        if (scope.sourceId === undefined) {
+            return launchCleared(scope.searchMin);
+        }
+        return runInWiderSearch(
+            () => {
+                return launchCleared(scope.searchMin);
+            },
+            () => {
+                return launchCleared(MAX_SEARCH_RESULTS);
+            }
+        );
     }
 
     get provider(): string | null {
@@ -141,7 +157,7 @@ export class AniCliService {
         if (sanitizeQuery(query).length === 0) {
             return failure('The search is empty.');
         }
-        const handle = this.start(buildSearchArgs(query), '.', { expectMenuExit: true }, undefined, Math.min(Math.max(FIRST_RESULT, Math.floor(atLeast)), MAX_SEARCH_RESULTS));
+        const handle = this.start(buildSearchArgs(query), '.', { expectMenuExit: true }, { searchMin: Math.min(Math.max(FIRST_RESULT, Math.floor(atLeast)), MAX_SEARCH_RESULTS) });
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
@@ -163,8 +179,8 @@ export class AniCliService {
         return { status: 'error', error: mapAniError(outcome.value.output, outcome.value.exitCode, { operation: 'Searching for the anime with ani-cli' }) };
     }
 
-    async episodes(query: string, index: number): Promise<AniRunResult<string[]>> {
-        const handle = this.start(buildEpisodesArgs(query, index), '.', { expectMenuExit: true }, undefined, index);
+    async episodes(query: string, index: number, sourceId?: string): Promise<AniRunResult<string[]>> {
+        const handle = this.start(buildEpisodesArgs(query, index), '.', { expectMenuExit: true }, { searchMin: index, sourceId });
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
@@ -177,13 +193,13 @@ export class AniCliService {
             return { status: 'done', value: episodes };
         }
         if (outcome.value.exitCode === 0) {
-            return this.singleEpisode(query, index);
+            return this.singleEpisode(query, index, sourceId);
         }
         return { status: 'error', error: mapAniError(outcome.value.output, outcome.value.exitCode, { operation: 'Listing the episodes of an anime with ani-cli' }) };
     }
 
-    private async singleEpisode(query: string, index: number): Promise<AniRunResult<string[]>> {
-        const handle = this.start([...buildEpisodesArgs(query, index).slice(0, 2), '-e', SINGLE_EPISODE, sanitizeQuery(query)], '.', {}, undefined, index);
+    private async singleEpisode(query: string, index: number, sourceId: string | undefined): Promise<AniRunResult<string[]>> {
+        const handle = this.start([...buildEpisodesArgs(query, index).slice(0, 2), '-e', SINGLE_EPISODE, sanitizeQuery(query)], '.', {}, { searchMin: index, sourceId });
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
@@ -202,7 +218,7 @@ export class AniCliService {
         if (invalid !== null) {
             return failure(invalid);
         }
-        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode), '.', {}, 'debug', request.index, request.skipServers);
+        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode), '.', {}, { player: 'debug', searchMin: request.index, skipServers: request.skipServers, sourceId: request.sourceId });
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
@@ -245,9 +261,7 @@ export class AniCliService {
                 onDestination: options.onDestination,
                 onServer: options.onServer
             },
-            undefined,
-            options.index,
-            options.skipServers
+            { searchMin: options.index, skipServers: options.skipServers, sourceId: options.sourceId }
         );
         if (handle === null) {
             return { result: Promise.resolve(failure(MISSING_SCRIPT)), cancel: doNothing };

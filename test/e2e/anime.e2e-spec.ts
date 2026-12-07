@@ -2893,6 +2893,24 @@ test.describe('a source behind the check of Cloudflare', () => {
     });
 });
 
+test('keeps the results that are not of the search closed, and opens and downloads the right one of them by its id', { tag: '@windows' }, async () => {
+    const { page, userData } = session;
+    await openAnimeTab(page);
+    await search(page, 'mixed');
+    await expect(page.getByText('2 RESULTS', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'OPEN: Mixed Blood', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'OPEN: Konketsu no Kizuna 2', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'OPEN: Another Anime', exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'OTHER RESULTS (1)', exact: true }).click();
+    await page.getByRole('button', { name: 'OPEN: Another Anime', exact: true }).click();
+    await downloadFromLibrary(page, [1], 'Another Anime');
+    await waitForDownloaded(page);
+
+    const calls = readFileSync(join(userData, 'anime', 'history', 'anime-ids.log'), 'utf-8').trim().split('\n');
+    expect(calls).toEqual(['- | mixed', '3:c:3 | -S 3 mixed', '3:c:3 | -d -S 3 -e 1 -q best mixed']);
+});
+
 test('downloads the episode from the next server when the first ones refuse it, with no error for the user', { tag: '@windows' }, async () => {
     const script = join(workDir, 'servers-ani-cli.sh');
     const log = join(workDir, 'servers.log');

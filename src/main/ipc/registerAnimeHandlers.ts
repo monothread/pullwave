@@ -407,12 +407,12 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         }
         return { ok: false, error: result.status === 'error' ? result.error : { code: 'UNKNOWN', raw: 'The search was cancelled.' } };
     });
-    ipcMain.handle(IPC.animeEpisodes, async (_event, query, index) => {
+    ipcMain.handle(IPC.animeEpisodes, async (_event, query, index, sourceId) => {
         const cleaned = validQuery(query);
         if (cleaned === null || typeof index !== 'number' || !isValidIndex(index)) {
             return invalid('The search or the position is invalid.');
         }
-        const result = await service.episodes(cleaned, index);
+        const result = await service.episodes(cleaned, index, asSourceId(sourceId) ?? undefined);
         if (result.status === 'done') {
             return { ok: true, episodes: result.value };
         }
@@ -745,7 +745,8 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
             return invalid('The search, the position or the episode is invalid.');
         }
         const skipServers = validServers(raw.skipServers);
-        const result = await service.resolveStream({ query, index, episode, ...(skipServers.length > 0 ? { skipServers } : {}) });
+        const sourceId = asSourceId(raw.sourceId);
+        const result = await service.resolveStream({ query, index, episode, ...(sourceId === null ? {} : { sourceId }), ...(skipServers.length > 0 ? { skipServers } : {}) });
         if (result.status === 'done') {
             return { ok: true, stream: deps.streams.create(result.value) };
         }

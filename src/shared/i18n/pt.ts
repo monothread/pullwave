@@ -524,6 +524,7 @@ export const pt: Messages = {
     'anime.cover.none': 'CAPA NÃO ENCONTRADA',
     'anime.result.unconfirmed': 'ANIME ESCOLHIDO PELA FONTE: NOME NÃO CONFIRMADO',
     'anime.results.label': '{count} RESULTADOS',
+    'anime.results.others': 'OUTROS RESULTADOS ({count})',
     'anime.results.none': '// NADA ENCONTRADO.',
     'anime.results.loading': 'CARREGANDO…',
     'anime.results.limit': 'Mostrando os primeiros {count} resultados. Deixe a busca mais específica para ver os outros.',

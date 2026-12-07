@@ -1073,7 +1073,7 @@ describe('AnimeLibrary', () => {
         await user.click(screen.getByRole('button', { name: 'GO TO SOURCE: Naruto' }));
 
         expect(useAnimeStore.getState().view).toBe('search');
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 1);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 1, undefined);
         expect(useAnimeStore.getState().selection).toMatchObject({ result: { index: 1, title: 'Naruto' }, status: 'ready', episodes: ['1', '2'] });
     });
 

@@ -203,7 +203,7 @@ describe('patchReport', () => {
 describe('the id of the source in the lists of the menu', () => {
     it('lets the id through, between the number and the title, when that part of the script fits', () => {
         const patched = patchAniCli(MENU) as string;
-        expect(patched).toContain(`cut -f 1,2,3 | sed -E 's/^([^\\t]*)\\t([^\\t]*)\\t/\\1 pwid:\\2 /' | tr '\\t' ' ' | menu "$_prompt"`);
+        expect(patched).toContain(`cut -f 1,2,3,4 | sed -E 's/^([^\\t]*\\t[^\\t]*\\t[^\\t]*)\\t([^\\t])/\\1 pwalso:\\2/; s/^([^\\t]*)\\t([^\\t]*)\\t/\\1 pwid:\\2 /' | tr '\\t' ' ' | menu "$_prompt"`);
         expect(patched).not.toContain('cut -f 1,3');
         expect(patchReport(MENU)).toEqual(only('menuIds'));
     });
@@ -222,14 +222,14 @@ describe('the id of the source in the lists of the menu', () => {
 
     it.skipIf(process.platform === 'win32')('gives every line of the list with its id marked, also the last one that has no new line after it', () => {
         const patched = patchAniCli(MENU) as string;
-        const pipeline = /\| (cut -f 1,2,3 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patched)?.[1] as string;
-        const list = '1\\t18897:abc123:18897\\tNisekoi: False Love\\n2\\t20876:def456:28979\\tNisekoi: False Love\\n3\\t21:xyz789:21\\tOne Piece';
+        const pipeline = /\| (cut -f 1,2,3,4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patched)?.[1] as string;
+        const list = '1\\t18897:abc123:18897\\tNisekoi: False Love\\n2\\t20876:def456:28979\\tNisekoi: False Love\\n3\\t21:xyz789:21\\tOne Piece\\tWan Pisu';
         const output = execFileSync('sh', ['-c', `printf '${list}' | ${pipeline}`]).toString();
-        expect(output).toBe('1 pwid:18897:abc123:18897 Nisekoi: False Love\n2 pwid:20876:def456:28979 Nisekoi: False Love\n3 pwid:21:xyz789:21 One Piece\n');
+        expect(output).toBe('1 pwid:18897:abc123:18897 Nisekoi: False Love\n2 pwid:20876:def456:28979 Nisekoi: False Love\n3 pwid:21:xyz789:21 One Piece pwalso:Wan Pisu\n');
     });
 
     it.skipIf(process.platform === 'win32')('leaves a list that has a single column, like the episodes, as it is', () => {
-        const pipeline = `cut -f 1,2,3 | sed -E 's/^([^\\t]*)\\t([^\\t]*)\\t/\\1 pwid:\\2 /' | tr '\\t' ' '`;
+        const pipeline = /\| (cut -f 1,2,3,4 \| sed -E '[^']*' \| tr '\\t' ' ')/.exec(patchAniCli(MENU) as string)?.[1] as string;
         expect(execFileSync('sh', ['-c', `printf '1\\n2\\n3' | ${pipeline}`]).toString()).toBe('1\n2\n3\n');
     });
 });

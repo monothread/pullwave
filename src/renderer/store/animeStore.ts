@@ -643,7 +643,7 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
             };
             set({ selection });
             recordHistory({ title: result.title, query: selection.query, index: result.index, episode: null });
-            const response = await window.api.listAnimeEpisodes(selection.query, result.index);
+            const response = await window.api.listAnimeEpisodes(selection.query, result.index, result.sourceId);
             set((state) => {
                 if (state.selection?.result !== result) {
                     return state;
@@ -1034,7 +1034,8 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 nextEpisode: nextListedEpisode(selection.episodes, episode)
             };
             recordHistory({ title: selection.result.title, query: selection.query, index: selection.result.index, episode });
-            await openStream(loading, { query: selection.query, index: selection.result.index, episode });
+            const { sourceId } = selection.result;
+            await openStream(loading, { query: selection.query, index: selection.result.index, episode, ...(sourceId === undefined ? {} : { sourceId }) });
         },
 
         changeServer: async (startAt) => {

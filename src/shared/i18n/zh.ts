@@ -518,6 +518,7 @@ export const zh: Messages = {
     'anime.cover.none': '未找到封面',
     'anime.result.unconfirmed': '来源自动选择的动画：名称未确认',
     'anime.results.label': '{count} 个结果',
+    'anime.results.others': '其他结果（{count}）',
     'anime.results.none': '// 没有找到结果。',
     'anime.results.loading': '加载中…',
     'anime.results.limit': '正在显示前 {count} 个结果。请缩小搜索范围以查看其他结果。',

@@ -494,8 +494,8 @@ const api: CyberApi = {
     searchAnime: (query, loaded) => {
         return ipcRenderer.invoke(IPC.animeSearch, query, loaded);
     },
-    listAnimeEpisodes: (query, index) => {
-        return ipcRenderer.invoke(IPC.animeEpisodes, query, index);
+    listAnimeEpisodes: (query, index, sourceId) => {
+        return ipcRenderer.invoke(IPC.animeEpisodes, query, index, sourceId);
     },
     downloadAnime: (request) => {
         return ipcRenderer.invoke(IPC.animeDownload, request);

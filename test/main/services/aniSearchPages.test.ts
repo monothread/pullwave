@@ -185,6 +185,14 @@ describe.skipIf(process.platform === 'win32')('the search of the patched script,
         expect(after.fetched).toEqual(before.fetched);
     });
 
+    it('adds the other title of an anime only to the lists the app asks for', () => {
+        const twoTitles = (): Page => {
+            return { titles: [{ ...a1, title: 'Romaji",english:"The \\"English\\" One",native:"' }, a2], nextCursor: null };
+        };
+        expect(runSearch(patched, twoTitles, { PULLWAVE_SEARCH_MIN: '1' }).stdout).toBe('101:m1:201\tThe "English" One\tRomaji\n102:m2:202\tA Two\n');
+        expect(runSearch(patched, twoTitles).stdout).toBe('101:m1:201\tThe "English" One\n102:m2:202\tA Two\n');
+    });
+
     it('stops at the first page when it already has the results asked for, and says there are more', () => {
         const run = runSearch(patched, three, { PULLWAVE_SEARCH_MIN: '2' });
         expect(run.status).toBe(0);

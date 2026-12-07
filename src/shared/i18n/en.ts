@@ -521,6 +521,7 @@ export const en = {
     'anime.cover.none': 'COVER NOT FOUND',
     'anime.result.unconfirmed': 'ANIME PICKED BY THE SOURCE: THE NAME COULD NOT BE CONFIRMED',
     'anime.results.label': '{count} RESULTS',
+    'anime.results.others': 'OTHER RESULTS ({count})',
     'anime.results.none': '// NOTHING FOUND.',
     'anime.results.loading': 'LOADING…',
     'anime.results.limit': 'Showing the first {count} results. Make the search more specific to see the others.',

@@ -1,7 +1,7 @@
 import type { ErrorDetails } from '@shared/errorDetails';
 import type { AniDownloadProgress, AniError, AniErrorCode, AniPartStart, AnimeSearchResult } from '@shared/anime';
 import type { DownloadPartKind } from '@shared/types';
-import { SOURCE_ID_MARKER } from './aniMenuIds';
+import { OTHER_TITLE_MARKER, SOURCE_ID_MARKER } from './aniMenuIds';
 import { SERVER_MARKER } from './aniServerChoice';
 import { SEARCH_MORE_MARKER } from './aniSearchPages';
 import { describeError } from './errorDetails';
@@ -30,6 +30,7 @@ interface ErrorRule {
 
 const ERROR_RULES: ErrorRule[] = [
     { code: 'TOO_MANY_REQUESTS', patterns: [/too many requests \(http 429\)/i, /request failed: http 429/i] },
+    { code: 'NOT_MATCHED', patterns: [/the anime is not in the list/i] },
     { code: 'NO_SERVERS', patterns: [/no server left/i] },
     { code: 'NO_RESULTS', patterns: [/no results found/i] },
     { code: 'BLOCKED', patterns: [/blocked by cloudflare/i] },
@@ -90,7 +91,8 @@ export function parseAnimeChoice(choice: string): AnimeSearchResult | null {
     const rest = (match[2] ?? '').trim();
     const marked = new RegExp(`^${SOURCE_ID_MARKER}(\\S+) (.+)$`).exec(rest);
     if (marked) {
-        return { index: Number(match[1]), title: (marked[2] ?? '').trim(), sourceId: marked[1] as string };
+        const [title = '', otherTitle] = (marked[2] as string).split(OTHER_TITLE_MARKER);
+        return { index: Number(match[1]), title: title.trim(), sourceId: marked[1] as string, ...(otherTitle === undefined ? {} : { otherTitle }) };
     }
     return { index: Number(match[1]), title: rest };
 }

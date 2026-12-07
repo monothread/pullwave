@@ -864,7 +864,7 @@ describe('openResult and closeResult', () => {
         expect(useAnimeStore.getState().selection).toEqual({ result: RESULT, query: 'naruto', status: 'loading', episodes: [], error: null });
         await opening;
 
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
         expect(useAnimeStore.getState().selection).toEqual({ result: RESULT, query: 'naruto', status: 'ready', episodes: ['1', '2'], error: null });
     });
 
@@ -923,7 +923,7 @@ describe('openLibraryAnime', () => {
         await opening;
 
         expect(mock.api.listAnimeEpisodes).toHaveBeenCalledTimes(1);
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto shippuden', 3);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto shippuden', 3, undefined);
         expect(mock.api.searchAnime).not.toHaveBeenCalled();
         expect(useAnimeStore.getState().selection).toEqual({ result: OPENED, query: 'naruto shippuden', status: 'ready', episodes: ['1', '2', '3'], error: null });
     });
@@ -1495,6 +1495,21 @@ describe('watching without downloading', () => {
         expect(useAnimeStore.getState().streaming).toEqual({ title: 'Naruto', episode: '1', status: 'error', stream: null, error, nextEpisode: '2' });
     });
 
+    it('asks for the episodes and the video by the id of the source, also from another server', async () => {
+        const found = { index: 2, title: 'Naruto', sourceId: '20:miruro:20' };
+        mock.api.listAnimeEpisodes.mockResolvedValue({ ok: true, episodes: ['1'] });
+        mock.api.openAnimeStream.mockResolvedValue({ ok: true, stream: { ...STREAM, server: '1080p A' } });
+        useAnimeStore.setState({ search: { ...useAnimeStore.getState().search, searchedQuery: 'naruto', results: [found], status: 'done' } });
+        await useAnimeStore.getState().openResult(found);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, '20:miruro:20');
+        await useAnimeStore.getState().watchEpisode('1');
+        await useAnimeStore.getState().changeServer(5);
+        expect(mock.api.openAnimeStream.mock.calls).toEqual([
+            [{ query: 'naruto', index: 2, episode: '1', sourceId: '20:miruro:20' }],
+            [{ query: 'naruto', index: 2, episode: '1', sourceId: '20:miruro:20', skipServers: ['1080p A'] }]
+        ]);
+    });
+
     describe('when the server fails', () => {
         const FIRST = { ...STREAM, server: '1080p A' };
         const SECOND = { ...STREAM, sessionId: 's2', server: '1080p B' };
@@ -1925,7 +1940,7 @@ describe('the history', () => {
         useAnimeStore.setState({ view: 'history' });
         await useAnimeStore.getState().openLibraryAnime(ENTRY);
 
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
         expect(useAnimeStore.getState()).toMatchObject({
             view: 'search',
             returnView: 'search',
@@ -1968,7 +1983,7 @@ describe('openHistoryEntry', () => {
         useAnimeStore.setState({ view: 'history', library: [] });
         await useAnimeStore.getState().openHistoryEntry(ENTRY);
 
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
         expect(useAnimeStore.getState()).toMatchObject({
             view: 'search',
             returnView: 'search',
@@ -1981,7 +1996,7 @@ describe('openHistoryEntry', () => {
         useAnimeStore.setState({ library: [makeAnime([], { id: 7, title: 'Bleach' })] });
         await useAnimeStore.getState().openHistoryEntry(ENTRY);
         expect(useAnimeStore.getState()).toMatchObject({ view: 'search', librarySeries: null });
-        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2);
+        expect(mock.api.listAnimeEpisodes).toHaveBeenCalledWith('naruto', 2, undefined);
     });
 });
 

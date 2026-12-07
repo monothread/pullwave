@@ -140,7 +140,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
             expect(context.search).toHaveBeenCalledTimes(1);
             expect(context.search).toHaveBeenCalledWith('naruto', 45);
             expect(context.episodes).toHaveBeenCalledTimes(1);
-            expect(context.episodes).toHaveBeenCalledWith('naruto', 45);
+            expect(context.episodes).toHaveBeenCalledWith('naruto', 45, undefined);
         });
 
         it('asks ani-cli for the search of the anime, and for the episodes of the place it has in the results', async () => {
@@ -154,7 +154,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
             expect(context.search).toHaveBeenCalledTimes(1);
             expect(context.search).toHaveBeenCalledWith('naruto', 2);
             expect(context.episodes).toHaveBeenCalledTimes(1);
-            expect(context.episodes).toHaveBeenCalledWith('naruto', 2);
+            expect(context.episodes).toHaveBeenCalledWith('naruto', 2, undefined);
         });
 
         it('leaves the episodes the library already has as they are', async () => {
@@ -436,7 +436,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             await context.checker.checkNow('auto');
 
-            expect(context.episodes).toHaveBeenCalledWith('naruto', 3);
+            expect(context.episodes).toHaveBeenCalledWith('naruto', 3, undefined);
             expect(context.db.getAnime(id)?.searchIndex).toBe(3);
         });
 
@@ -449,7 +449,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
             const response = await context.checker.checkNow('auto');
 
             expect(response).toMatchObject({ count: 1, titles: ['Naruto'] });
-            expect(context.episodes).toHaveBeenCalledWith('naruto', 3);
+            expect(context.episodes).toHaveBeenCalledWith('naruto', 3, undefined);
             expect(context.db.getAnime(id)?.searchIndex).toBe(3);
         });
 
@@ -484,7 +484,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             await context.checker.checkNow('auto');
 
-            expect(context.episodes).toHaveBeenCalledWith('dandadan', 1);
+            expect(context.episodes).toHaveBeenCalledWith('dandadan', 1, undefined);
             expect(context.db.getAnime(id)?.searchIndex).toBe(1);
         });
 
@@ -523,8 +523,8 @@ describe('AnimeUpdateChecker.checkNow', () => {
             const response = await context.checker.checkNow('auto');
 
             expect(response).toMatchObject({ failed: 0, skipped: 0 });
-            expect(context.episodes).toHaveBeenCalledWith('nisekoi', 2);
-            expect(context.episodes).toHaveBeenCalledWith('nisekoi', 3);
+            expect(context.episodes).toHaveBeenCalledWith('nisekoi', 2, 'nisekoi-false-love-603');
+            expect(context.episodes).toHaveBeenCalledWith('nisekoi', 3, 'nisekoi-false-love-season-2-605');
             expect(context.db.getAnime(first)?.searchIndex).toBe(2);
             expect(context.db.getAnime(second)?.searchIndex).toBe(3);
             expect(context.db.getLibraryAnime(first)?.episodes).toHaveLength(2);
