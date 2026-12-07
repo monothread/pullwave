@@ -72,6 +72,7 @@ const ANI_CLI_SOURCE = {
     sha256: '60f10c12f2397811d137a76156555803d0913985fe73499dafda1a84771fe917'
 };
 const BUSYBOX_W32_BASE = 'https://frippery.org/files/busybox';
+const BUSYBOX_W32_FALLBACK_BASE = 'https://github.com/monothread/pullwave/releases/download/ci-binaries';
 const ANI_TOOLS = {
     linux: {
         busybox: {
@@ -88,6 +89,7 @@ const ANI_TOOLS = {
     win32: {
         busybox: {
             url: `${BUSYBOX_W32_BASE}/busybox-w64u-FRP-6075-g169694ebd.exe`,
+            fallbackUrl: `${BUSYBOX_W32_FALLBACK_BASE}/busybox-w64u-FRP-6075-g169694ebd.exe`,
             sha256: '6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c',
             publishedSums: `${BUSYBOX_W32_BASE}/SHA256SUM`,
             publishedName: 'busybox-w64u-FRP-6075-g169694ebd.exe'
@@ -309,8 +311,20 @@ function isAniCurrent() {
     });
 }
 
+async function downloadWithFallback(source, label) {
+    try {
+        return await download(source.url);
+    } catch (error) {
+        if (!source.fallbackUrl) {
+            throw error;
+        }
+        console.warn(`${label}: primary download failed (${error.message}); using fallback`);
+        return download(source.fallbackUrl);
+    }
+}
+
 async function fetchVerified(source, label) {
-    const data = await download(source.url);
+    const data = await downloadWithFallback(source, label);
     verify('sha256', data, source.sha256, label);
     return data;
 }
@@ -319,7 +333,14 @@ async function crossCheckPublishedHash(source, label) {
     if (!source.publishedSums) {
         return;
     }
-    const line = (await download(source.publishedSums)).toString('utf-8').split('\n').find((candidate) => {
+    let sumsText;
+    try {
+        sumsText = (await download(source.publishedSums)).toString('utf-8');
+    } catch (error) {
+        console.warn(`${label}: could not reach ${source.publishedSums} (${error.message}); trusting the pinned hash`);
+        return;
+    }
+    const line = sumsText.split('\n').find((candidate) => {
         return candidate.trim().endsWith(source.publishedName);
     });
     if (!line) {
