@@ -429,4 +429,15 @@ describe('createStreamHandler', () => {
         expect(response.headers.get('content-type')).toBe('application/vnd.apple.mpegurl');
         expect(await response.text()).toBe(`#EXTM3U\n${proxyUrl('sess', 'https://cdn.example/moved/seg.ts')}`);
     });
+
+    it('still knows a playlist by the address that was asked for when it is sent on to one that does not look like it', async () => {
+        const redirected = new Response('#EXTM3U\nseg.ts', { headers: { 'Content-Type': 'application/octet-stream' } });
+        Object.defineProperty(redirected, 'url', { value: 'https://edge.example/token/abc' });
+        const { get } = setup(() => {
+            return redirected;
+        });
+        const response = await get('https://cdn.example/v/master.m3u8');
+        expect(response.headers.get('content-type')).toBe('application/vnd.apple.mpegurl');
+        expect(await response.text()).toBe(`#EXTM3U\n${proxyUrl('sess', 'https://edge.example/token/seg.ts')}`);
+    });
 });

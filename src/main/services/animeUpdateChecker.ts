@@ -11,7 +11,7 @@ import {
     type LibraryAnime
 } from '@shared/anime';
 import type { AnimeDb } from './animeDb';
-import { resolveMatchedResult } from './animeSourceMatch';
+import { findInSource } from './animeSourceLookup';
 
 export const CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 export const FIRST_CHECK_DELAY_MS = 2 * 60 * 1000;
@@ -19,8 +19,7 @@ export const RETRY_BASE_MS = 60 * 60 * 1000;
 export const BACKOFF_LIMIT_MS = 6 * 60 * 60 * 1000;
 
 export interface AnimeUpdateCheckerDependencies {
-    db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'updateSearchIndex'> &
-        Partial<Pick<AnimeDb, 'updateSourceIdentity'>>;
+    db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'uniqueAnilistId' | 'saveSource'>;
     search: (query: string, atLeast?: number) => Promise<AniRunResult<AnimeSearchResult[]>>;
     episodes: (query: string, index: number) => Promise<AniRunResult<string[]>>;
     sourceProvider?: () => string | null;
@@ -227,22 +226,15 @@ export class AnimeUpdateChecker {
     }
 
     private async check(anime: LibraryAnime, origin: AnimeArrivalOrigin, news: AnimeNewEpisodes): Promise<Outcome> {
-        const searched = answerOf(await this.deps.search(anime.query, anime.searchIndex));
+        const searched = answerOf(await findInSource(anime, this.deps.db.uniqueAnilistId(anime.id), this.deps.search));
         if (!searched.ok) {
             return searched.outcome;
         }
-        const matched = resolveMatchedResult(anime, searched.value);
-        if (matched === null) {
+        const found = searched.value;
+        if (found === null || !this.deps.db.saveSource(anime.id, found, this.deps.sourceProvider?.() ?? null)) {
             return { kind: 'skipped' };
         }
-        if (matched.index !== anime.searchIndex) {
-            this.deps.db.updateSearchIndex(anime.id, matched.index);
-        }
-        const provider = this.deps.sourceProvider?.() ?? null;
-        if (matched.sourceId || provider !== null) {
-            this.deps.db.updateSourceIdentity?.(anime.id, matched.sourceId ?? null, provider);
-        }
-        const listed = answerOf(await this.deps.episodes(anime.query, matched.index));
+        const listed = answerOf(await this.deps.episodes(found.query, found.result.index));
         if (!listed.ok) {
             return listed.outcome;
         }

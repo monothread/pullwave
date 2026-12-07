@@ -225,7 +225,7 @@ describe('AnimeDb with the id of the source', () => {
     it('goes on finding the anime by the id when it is listed at another place', () => {
         const db = makeDb();
         const season = db.upsertAnime(SEASON_2);
-        db.updateSearchIndex(season.id, 9);
+        db.saveSource(season.id, { query: season.query, result: { index: 9, title: season.title } }, null);
         expect(db.findAnime('whatever', 'nisekoi-false-love-season-2-605')?.id).toBe(season.id);
         expect(db.upsertAnime({ ...SEASON_2, searchIndex: 4 }).id).toBe(season.id);
     });
@@ -1921,23 +1921,64 @@ describe('AnimeDb.clearUpdates', () => {
     });
 });
 
-describe('AnimeDb.updateSearchIndex', () => {
-    it('changes the place of the anime in its search and nothing else', () => {
+describe('AnimeDb.saveSource', () => {
+    it('keeps the search, the place and the id the anime was found with, and nothing of the others', () => {
         const db = makeDb();
         const anime = db.upsertAnime(NARUTO);
-
-        db.updateSearchIndex(anime.id, 4);
-
-        expect(db.getAnime(anime.id)).toEqual({ ...anime, searchIndex: 4 });
+        const other = db.upsertAnime({ title: 'Bleach', query: 'bleach', searchIndex: 1 });
+        expect(db.saveSource(anime.id, { query: 'Naruto', result: { index: 4, title: 'NARUTO', sourceId: '20:a:20' } }, 'miruro.cx')).toBe(true);
+        expect(db.getAnime(anime.id)).toEqual({ ...anime, query: 'Naruto', searchIndex: 4, sourceId: '20:a:20' });
+        expect(db.getAnime(other.id)).toEqual(other);
     });
 
-    it('does nothing for an anime that does not exist', () => {
+    it('changes nothing when the id belongs to another anime, or when the anime is unknown', () => {
         const db = makeDb();
-        db.upsertAnime(NARUTO);
+        db.upsertAnime({ title: 'Bleach', query: 'bleach', searchIndex: 1, sourceId: '20:a:20', sourceProvider: 'miruro.cx' });
+        const anime = db.upsertAnime(NARUTO);
+        const found = { query: 'Naruto', result: { index: 4, title: 'NARUTO', sourceId: '20:a:20' } };
+        expect(db.saveSource(anime.id, found, 'miruro.cx')).toBe(false);
+        expect(db.saveSource(999, found, 'miruro.cx')).toBe(false);
+        expect(db.getAnime(anime.id)).toEqual(anime);
+    });
+});
 
-        db.updateSearchIndex(999, 4);
+describe('AnimeDb and the id of AniList after the source changed', () => {
+    function withOld(titles: Array<[string, number]>) {
+        const db = makeDb();
+        const ids = titles.map(([title, anilistId]) => {
+            const { id } = db.upsertAnime({ title, query: title, searchIndex: 1, sourceId: `${title}-1`, sourceProvider: 'hianime.at' });
+            db.saveAiring(id, anilistId, 'ongoing');
+            return id;
+        });
+        db.invalidateOtherProvider('miruro.cx');
+        return { db, ids };
+    }
+    const RENAMED = { title: 'A Certain Dark Item', query: 'dark item', searchIndex: 2, sourceId: '186742:x:1', sourceProvider: 'miruro.cx' };
 
-        expect(db.list()[0]?.searchIndex).toBe(1);
+    it('joins an anime added from the new source to the one of the library, under its old name, instead of making another', () => {
+        const { db, ids } = withOld([['Toaru Anbu no ITEM', 186742]]);
+        expect(db.findAnime(RENAMED.title, RENAMED.sourceId, 'miruro.cx')?.id).toBe(ids[0]);
+        expect(db.upsertAnime(RENAMED)).toMatchObject({ id: ids[0], title: 'Toaru Anbu no ITEM', query: 'dark item', searchIndex: 2, sourceId: '186742:x:1' });
+        expect(db.list()).toHaveLength(1);
+    });
+
+    it.each<[string, Array<[string, number]>]>([
+        ['two anime of the library have it', [['Pseudo Harem', 186742], ['Giji Harem', 186742]]],
+        ['the title is told apart by its brackets', [['Dark Item (Part 2)', 186742]]]
+    ])('makes another when %s', (_case, titles) => {
+        const { db } = withOld(titles);
+        expect(db.findAnime(RENAMED.title, RENAMED.sourceId, 'miruro.cx')).toBeNull();
+        db.upsertAnime(RENAMED);
+        expect(db.list()).toHaveLength(titles.length + 1);
+    });
+
+    it('is only given when no other anime of the library has it', () => {
+        const { db, ids } = withOld([['Pseudo Harem', 1], ['Giji Harem', 1], ['Naruto', 20]]);
+        expect(ids.map((id) => {
+            return db.uniqueAnilistId(id);
+        })).toEqual([null, null, 20]);
+        expect(db.uniqueAnilistId(db.upsertAnime({ title: 'New', query: 'new', searchIndex: 1 }).id)).toBeNull();
+        expect(db.uniqueAnilistId(999)).toBeNull();
     });
 });
 
@@ -3130,5 +3171,35 @@ describe('AnimeDb with a dubbed anime kept by an earlier version of the app', ()
             { id: first.id, source_id: 'new-id', source_provider: 'provider-a' },
             { id: second.id, source_id: 'taken-id', source_provider: 'provider-a' }
         ]);
+    });
+});
+
+describe('AnimeDb.updateSourceIdentity when the source changes', () => {
+    it('forgets the id of the old source when the new one gives none', () => {
+        const db = new AnimeDb(':memory:');
+        const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1, sourceId: 'naruto-1', sourceProvider: 'hianime.at' });
+        expect(db.updateSourceIdentity(anime.id, null, 'miruro.cx')).toBe(true);
+        expect(db.getAnime(anime.id)?.sourceId).toBeNull();
+        db.close();
+    });
+
+    it('says no, and changes nothing, when another anime of the library has the id', () => {
+        const db = new AnimeDb(':memory:');
+        db.upsertAnime({ title: 'Frieren', query: 'frieren', searchIndex: 1, sourceId: '1:a:1', sourceProvider: 'miruro.cx' });
+        const second = db.upsertAnime({ title: 'Frieren Season 2', query: 'frieren', searchIndex: 2, sourceId: 'old-2', sourceProvider: 'hianime.at' });
+        expect(db.updateSourceIdentity(second.id, '1:a:1', 'miruro.cx')).toBe(false);
+        expect(db.getAnime(second.id)?.sourceId).toBe('old-2');
+        db.close();
+    });
+});
+
+describe('AnimeDb.importAnime after the source changed twice', () => {
+    it('lets the place it brings be reset, since it can come from another source', () => {
+        const db = makeDb();
+        const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1, sourceId: '20:a:20', sourceProvider: 'miruro.cx' });
+        db.invalidateOtherProvider('other.example');
+        db.importAnime({ title: 'Naruto', query: 'naruto', searchIndex: 7 });
+        db.invalidateOtherProvider('miruro.cx');
+        expect(db.getAnime(anime.id)?.searchIndex).toBe(0);
     });
 });

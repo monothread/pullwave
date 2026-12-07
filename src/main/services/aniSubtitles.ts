@@ -114,11 +114,10 @@ const READ_FIELDS_PATCHED = `    IFS='|' read -r _result refr origin hls audio_l
 
 const SAVE_ANCHOR_V520 =
     '    [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$download_dir/$_name.vtt"\n';
-const RETRY_FLAGS = '--retry 3 --retry-delay 1 --retry-all-errors';
-const SAVE_PATCHED_V520 = SAVE_ANCHOR_V520.replace(' --max-time 10', ` ${RETRY_FLAGS} --max-time 10`);
+const PARALLEL_FLAGS = '-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10';
 const EMBED_ANCHOR_V521 =
     '    [ -f "$_vtt" ] && command -v "ffmpeg" >/dev/null && ffmpeg -y -loglevel error -i "$download_dir/$_name.mp4" -i "$_vtt" -map 0 -map -0:s -map 1 -c copy -c:s mov_text "$_subbed" && mv "$_subbed" "$download_dir/$_name.mp4" && rm "$_vtt"\n';
-const SAVE_CALL = '    pullwave_save_subtitles "$download_dir/$_name"\n';
+const SAVE_CALL = '    pullwave_save_subtitles "$download_dir/$_name" "$sub_link"\n';
 
 export const SUBTITLE_SELECTION_NEEDS = ['_me_prov', '_me_hoisted', '_me_sub'] as const;
 export const ALL_SUBTITLES_NEEDS = ['curl_exe', 'agent', 'refr', 'origin', 'download_dir', '_name', 'sub_link'] as const;
@@ -129,11 +128,18 @@ export const SAVE_SUBTITLES_FUNCTION = `pullwave_decode_subs() {
 }
 
 pullwave_save_subtitles() {
-    printf "%s\\n" "\${pullwave_all_subs:-}" | while IFS= read -r _line; do
+    _pw_target="$1"
+    _pw_chosen="$2"
+    set --
+    [ -n "$_pw_chosen" ] && set -- -o "$_pw_target.vtt" "$_pw_chosen"
+    while IFS= read -r _line; do
         _src="$(printf "%s" "$_line" | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"
         _label="$(printf "%s" "$_line" | sed -nE 's|.*"label":"([^"]*)".*|\\1|p' | sed 's|[^A-Za-z0-9 ._()-]|_|g; s| *$||')"
-        [ -n "$_src" ] && [ -n "$_label" ] && $curl_exe -fsSL -A "$agent" -e "$refr" \${origin:+-H "Origin: $origin"} ${RETRY_FLAGS} --max-time 10 "$_src" -o "$1.subtitle-$_label.vtt"
-    done
+        [ -n "$_src" ] && [ -n "$_label" ] && set -- "$@" -o "$_pw_target.subtitle-$_label.vtt" "$_src"
+    done <<PULLWAVE_SUBTITLES
+\${pullwave_all_subs:-}
+PULLWAVE_SUBTITLES
+    [ $# -gt 0 ] && $curl_exe ${PARALLEL_FLAGS} -A "$agent" -e "$refr" \${origin:+-H "Origin: $origin"} "$@"
     return 0
 }
 
@@ -150,7 +156,7 @@ function patchDownloadSubtitles(source: string): string | null {
     }
     if (source.includes(SAVE_ANCHOR_V520)) {
         return source.replace(SAVE_ANCHOR_V520, () => {
-            return `${SAVE_PATCHED_V520}${SAVE_CALL}`;
+            return SAVE_CALL;
         });
     }
     return null;

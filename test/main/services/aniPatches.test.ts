@@ -15,7 +15,6 @@ import {
     SELECTION_PART,
     SINGLE_RESULT_PART,
     SUBTITLE_SAVE_LINE,
-    SUBTITLE_SAVE_LINE_WITH_RETRY,
     VIDEO_LINK_LINE
 } from '../../helpers/aniCliScripts';
 
@@ -58,7 +57,7 @@ describe('PATCHES', () => {
             expect(PATCHES[name].apply('a different script')).toBeNull();
         });
         expect(PATCHES.subtitleSelection.apply(SUBTITLES)).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
-        expect(PATCHES.allSubtitles.apply(ALL_SUBTITLES)).toContain('pullwave_save_subtitles "$download_dir/$_name"');
+        expect(PATCHES.allSubtitles.apply(ALL_SUBTITLES)).toContain('pullwave_save_subtitles "$download_dir/$_name" "$sub_link"');
         expect(PATCHES.debugReferer.apply(DEBUG)).toContain(PATCHED_DEBUG);
         expect(PATCHES.menuIds.apply(MENU)).toContain('cut -f 1,2,3');
         expect(PATCHES.singleResult.apply(SINGLE_RESULT)).toContain('[ "$1" != "Select anime: " ]');
@@ -86,16 +85,17 @@ describe('patchAniCli', () => {
         expect(patchAniCli(DEBUG)).not.toContain('pullwave_pick_subtitle');
     });
 
-    it('saves all the subtitles right after the one ani-cli picked, and removes mov_text muxing in 5.2.1', () => {
+    it('saves all the subtitles together with the one ani-cli picked, and removes mov_text muxing in 5.2.1', () => {
         const patched = patchAniCli(`${SELECTION_PART}\n${ALL_SUBTITLES_PART}`) as string;
-        expect(patched).toContain(`${SUBTITLE_SAVE_LINE_WITH_RETRY}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
+        expect(patched).toContain('    pullwave_save_subtitles "$download_dir/$_name" "$sub_link"\n');
+        expect(patched).not.toContain(SUBTITLE_SAVE_LINE);
         expect(patched).toContain('pullwave_all_subs=');
         expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
 
         const v521 = `${SELECTION_PART}\ndownload() {\n${EMBED_SUBTITLE_LINE_V521}\n    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"\n}`;
         const patched521 = patchAniCli(v521) as string;
         expect(patched521).not.toContain('mov_text');
-        expect(patched521).toContain('pullwave_save_subtitles "$download_dir/$_name"');
+        expect(patched521).toContain('pullwave_save_subtitles "$download_dir/$_name" "$sub_link"');
         expect(patched521).toContain('[ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
     });
 

@@ -1,62 +1,44 @@
 import {
     MAX_SUBTITLE_BYTES,
+    NOT_MATCHED_ERROR,
     type AniError,
     type AniRunResult,
     type AnimeEpisodeRecord,
     type AnimeRecord,
-    type AnimeSearchResult,
     type AnimeSubtitleCheckResponse
 } from '@shared/anime';
 import type { AniStreamOptions } from './aniCliService';
 import type { ResolvedSubtitles, SourceSubtitle } from './aniStream';
-import { comparableTitle } from './animeSourceMatch';
+import { findInSource, type FoundInSource, type SourceSearch } from './animeSourceLookup';
 import { defaultSubtitleFileSystem, listSubtitleFiles, sourceLabelKey, sourceLabelOf, sourceSubtitlePath, sourceSubtitleToWebVtt, type SubtitleFileSystem } from './subtitleFiles';
 
 export interface SubtitleCheckDependencies {
     resolveSubtitles: (request: AniStreamOptions) => Promise<AniRunResult<ResolvedSubtitles>>;
-    search: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>;
+    search: SourceSearch;
+    anilistId?: () => number | null;
     fetchText: (url: string, referer: string | null, origin?: string | null) => Promise<string | null>;
-    sourceProvider?: () => string | null;
-    updateAnimeSource?: (animeId: number, searchIndex: number, sourceId: string | null, sourceProvider: string | null) => void;
+    saveSource?: (found: FoundInSource) => boolean;
     files?: SubtitleFileSystem;
 }
+
+const CANCELLED_ERROR: AniError = { code: 'UNKNOWN', raw: 'The request was cancelled.' };
 
 function failed(error: AniError): AnimeSubtitleCheckResponse {
     return { ok: false, reason: 'failed', error };
 }
 
-function matchSearchResult(anime: AnimeRecord, results: readonly AnimeSearchResult[]): AnimeSearchResult | undefined {
-    const wanted = comparableTitle(anime.title);
-    let exactMatch: AnimeSearchResult | undefined;
-    let normalizedMatch: AnimeSearchResult | undefined;
-    for (const result of results) {
-        if (anime.sourceId !== null && result.sourceId === anime.sourceId) {
-            return result;
-        }
-        if (exactMatch === undefined && result.title === anime.title) {
-            exactMatch = result;
-        }
-        if (normalizedMatch === undefined && wanted.length > 0 && comparableTitle(result.title) === wanted) {
-            normalizedMatch = result;
-        }
-    }
-    return exactMatch ?? normalizedMatch;
-}
-
-async function positionOf(anime: AnimeRecord, dependencies: SubtitleCheckDependencies): Promise<number | AniError> {
+async function placeOf(anime: AnimeRecord, dependencies: SubtitleCheckDependencies): Promise<AniRunResult<Pick<AniStreamOptions, 'query' | 'index'>>> {
     if (anime.searchIndex >= 1) {
-        return anime.searchIndex;
+        return { status: 'done', value: { query: anime.query, index: anime.searchIndex } };
     }
-    const found = await dependencies.search(anime.query);
-    if (found.status === 'error') {
-        return found.error;
+    const found = await findInSource(anime, dependencies.anilistId?.() ?? null, dependencies.search);
+    if (found.status !== 'done') {
+        return found;
     }
-    const match = found.status === 'done' ? matchSearchResult(anime, found.value) : undefined;
-    if (match === undefined) {
-        return { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' };
+    if (found.value === null || dependencies.saveSource?.(found.value) === false) {
+        return { status: 'error', error: NOT_MATCHED_ERROR };
     }
-    dependencies.updateAnimeSource?.(anime.id, match.index, match.sourceId ?? null, dependencies.sourceProvider?.() ?? null);
-    return match.index;
+    return { status: 'done', value: { query: found.value.query, index: found.value.result.index } };
 }
 
 function missingSubtitles(offered: readonly SourceSubtitle[], haveKeys: ReadonlySet<string>): SourceSubtitle[] {
@@ -81,20 +63,19 @@ export async function checkSubtitles(
         return { ok: false, reason: 'missing' };
     }
     const files = dependencies.files ?? defaultSubtitleFileSystem;
-    const position = await positionOf(anime, dependencies);
-    if (typeof position !== 'number') {
-        return failed(position);
+    const place = await placeOf(anime, dependencies);
+    if (place.status !== 'done') {
+        return failed(place.status === 'error' ? place.error : CANCELLED_ERROR);
     }
     const resolved = await dependencies.resolveSubtitles({
-        query: anime.query,
-        index: position,
+        ...place.value,
         episode: episode.number
     });
     if (resolved.status === 'error') {
         return failed(resolved.error);
     }
     if (resolved.status === 'cancelled') {
-        return failed({ code: 'UNKNOWN', raw: 'The request was cancelled.' });
+        return failed(CANCELLED_ERROR);
     }
     const haveKeys = new Set(
         listSubtitleFiles(videoPath, files)

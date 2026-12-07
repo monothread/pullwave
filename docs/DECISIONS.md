@@ -1425,4 +1425,8 @@ New setting `jsRuntime` → `--js-runtimes <value>` (YouTube needs a JS runtime 
   - It uses the FlareSolverr of the manga section (the container of the app or the address of the user). Nothing is pulled on its own: while it is not installed, or without Docker, the error `HELPER_MISSING` says what is needed, and holds the queue like `BLOCKED`.
   - The install, the address, the updates and the log of FlareSolverr moved to the global settings; the manga settings keep its status.
   - The setting `animeQuality` is gone: ani-cli is always asked for `best`. The track with separate subtitles still comes first.
-  - The download of a subtitle is tried up to 3 more times.
+  - The subtitles are downloaded together before the video, so a server that does not answer costs about 10 s in all; what failed is tried again and nothing cut is left.
+  - An anime saved from another source is only matched when it is certain: by the id, the whole title (brackets and last marks count), the name inside the id of the old source, or an id of AniList that no other entry has (`animeSourceMatch.ts`, `animeSourceLookup.ts`). Otherwise `NOT_MATCHED` asks for a new search and nothing is downloaded.
+  - When the source changes, what unfinished downloads left is removed, since yt-dlp would go on with the other video.
+  - DOWNLOAD AGAIN works in the folder `replacement`, and the old video is only replaced when the new one is complete.
+  - `FlareSolverrDocker.ensureResponding()` starts a new container when the one it had died; a stop during a start also stops the container that was starting; the commands of Docker, except the pull, give up after 60 s.

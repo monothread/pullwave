@@ -22,8 +22,7 @@ import {
     LINK_PRINT_LINES,
     READ_FIELDS_LINES,
     SELECTION_LINES,
-    SUBTITLE_SAVE_LINE,
-    SUBTITLE_SAVE_LINE_WITH_RETRY
+    SUBTITLE_SAVE_LINE
 } from '../../helpers/aniCliScripts';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
@@ -192,7 +191,8 @@ describe('patchAllSubtitles', () => {
         const patched = patchAllSubtitles(original) as string;
         expect(patched).toContain('"${_pw_subs_b64:-}" "$_me_sub"');
         expect(patched).toContain('pullwave_all_subs="$(pullwave_decode_subs "${_pw_subs_b64:-}")"');
-        expect(patched).toContain(`${SUBTITLE_SAVE_LINE_WITH_RETRY}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
+        expect(patched).toContain('    pullwave_save_subtitles "$download_dir/$_name" "$sub_link"\n');
+        expect(patched).not.toContain(SUBTITLE_SAVE_LINE);
         expect(patched.indexOf('pullwave_save_subtitles() {')).toBeLessThan(patched.indexOf('miruro_media() {'));
         expect(patched).toContain(SAVE_SUBTITLES_FUNCTION);
         expect(patched.startsWith('something before\n')).toBe(true);
@@ -213,7 +213,7 @@ describe('patchAllSubtitles', () => {
         ].join('\n');
         const patched = patchAllSubtitles(v521) as string;
         expect(patched).not.toContain('mov_text');
-        expect(patched).toContain('    pullwave_save_subtitles "$download_dir/$_name"\n    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
+        expect(patched).toContain('    pullwave_save_subtitles "$download_dir/$_name" "$sub_link"\n    [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
     });
 
     it('says what its code reads from the script', () => {
@@ -248,7 +248,7 @@ describe('patchAllSubtitles', () => {
             '{"label":"No source","default":false}'
         ].join('\n');
 
-        function save(source: string): string[] {
+        function save(source: string, chosen = ''): string[] {
             const directory = makeTempDir();
             const tools = join(directory, 'tools');
             mkdirSync(tools);
@@ -268,7 +268,7 @@ describe('patchAllSubtitles', () => {
                     'origin=https://ref.example',
                     'b64="$(printf "%s" "$SUBS" | base64 | tr -d \'\\r\\n\')"',
                     'pullwave_all_subs="$(pullwave_decode_subs "$b64")"',
-                    'pullwave_save_subtitles "/dl/Naruto Episode 1"',
+                    `pullwave_save_subtitles "/dl/Naruto Episode 1" "${chosen}"`,
                     'echo "rc=$?"'
                 ].join('\n')
             );
@@ -279,39 +279,53 @@ describe('patchAllSubtitles', () => {
             return output.trim().split('\n');
         }
 
-        it('saves every subtitle that has a source, with origin header, named after the video and its language, and succeeds', () => {
-            expect(save(subs)).toEqual([
-                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --retry 3 --retry-delay 1 --retry-all-errors --max-time 10 https://s/en.vtt -o /dl/Naruto Episode 1.subtitle-English.vtt',
-                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --retry 3 --retry-delay 1 --retry-all-errors --max-time 10 https://s/ja.vtt -o /dl/Naruto Episode 1.subtitle-Japanese.vtt',
-                '-fsSL -A ua -e https://ref.example/ -H Origin: https://ref.example --retry 3 --retry-delay 1 --retry-all-errors --max-time 10 https://s/pt.vtt -o /dl/Naruto Episode 1.subtitle-Portuguese (- Portuguese(Brazil)).vtt',
+        const FLAGS = '-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10 -A ua -e https://ref.example/ -H Origin: https://ref.example';
+
+        it('asks at once for the chosen subtitle and every one that has a source, named after the video and its language, and succeeds', () => {
+            expect(save(subs, 'https://s/pt.vtt')).toEqual([
+                `${FLAGS} -o /dl/Naruto Episode 1.vtt https://s/pt.vtt -o /dl/Naruto Episode 1.subtitle-English.vtt https://s/en.vtt -o /dl/Naruto Episode 1.subtitle-Japanese.vtt https://s/ja.vtt -o /dl/Naruto Episode 1.subtitle-Portuguese (- Portuguese(Brazil)).vtt https://s/pt.vtt`,
                 'rc=0'
             ]);
         });
 
-        it.skipIf(process.platform === 'win32')('gets a subtitle whose first download failed, with the curl of the app', async () => {
+        it('leaves the chosen one out when there is none', () => {
+            expect(save('{"label":"English","src":"https://s/en.vtt"}')).toEqual([`${FLAGS} -o /dl/Naruto Episode 1.subtitle-English.vtt https://s/en.vtt`, 'rc=0']);
+        });
+
+        it.skipIf(process.platform === 'win32')('gets what failed the first time, and leaves nothing of what broke halfway, with the curl of the app', async () => {
             const directory = makeTempDir();
             ['sed', 'base64', 'tr'].forEach((name) => {
                 symlinkSync(BUSYBOX, join(directory, name));
             });
-            let asked = 0;
-            const server = createServer((_request, response) => {
-                asked += 1;
-                response.writeHead(asked === 1 ? 503 : 200);
-                response.end(asked === 1 ? 'busy' : 'WEBVTT');
+            const asked: Record<string, number> = {};
+            const server = createServer((request, response) => {
+                const name = String(request.url);
+                asked[name] = (asked[name] ?? 0) + 1;
+                if (name === '/cut[1].vtt') {
+                    response.writeHead(200, { 'Content-Length': '1000' });
+                    response.write('WEBVTT half', () => {
+                        response.destroy();
+                    });
+                    return;
+                }
+                response.writeHead(asked[name] === 1 ? 503 : 200);
+                response.end(asked[name] === 1 ? 'busy' : 'WEBVTT');
             });
             await new Promise<void>((resolve) => {
                 server.listen(0, '127.0.0.1', resolve);
             });
+            const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
             const file = join(directory, 'save.sh');
-            const src = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/en.vtt`;
-            writeFileSync(file, [SAVE_SUBTITLES_FUNCTION, `curl_exe="${join(ROOT, 'resources', 'bin', 'ani', 'curl')}"`, `pullwave_all_subs='{"label":"English","src":"${src}"}'`, `pullwave_save_subtitles "${directory}/Episode 1"`].join('\n'));
+            const list = `{"label":"English","src":"${origin}/en.vtt"}\n{"label":"Cut","src":"${origin}/cut[1].vtt"}`;
+            writeFileSync(file, [SAVE_SUBTITLES_FUNCTION, `curl_exe="${join(ROOT, 'resources', 'bin', 'ani', 'curl')}"`, `pullwave_all_subs='${list}'`, `pullwave_save_subtitles "${directory}/Episode 1" ""`].join('\n'));
             try {
                 await promisify(execFile)(BUSYBOX, ['sh', file], { env: { PATH: directory } });
             } finally {
                 server.close();
             }
-            expect(asked).toBe(2);
+            expect(asked).toEqual({ '/en.vtt': 2, '/cut[1].vtt': 4 });
             expect(readFileSync(join(directory, 'Episode 1.subtitle-English.vtt'), 'utf-8')).toBe('WEBVTT');
+            expect(existsSync(join(directory, 'Episode 1.subtitle-Cut.vtt'))).toBe(false);
         });
 
         it('saves nothing for a source without subtitles', () => {

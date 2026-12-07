@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
+import type { FoundInSource } from './animeSourceLookup';
+import { anilistIdOfSource, isToldByWords } from './animeSourceMatch';
 import { JOURNAL_PRAGMAS } from './sqliteJournal';
 import type {
     AniError,
@@ -116,6 +118,7 @@ const ARRIVAL_ORIGINS: readonly AnimeArrivalOrigin[] = ['auto', 'manual'];
 const EPISODE_STATUSES: readonly AnimeEpisodeStatus[] = ['idle', 'queued', 'downloading', 'paused', 'done', 'error', 'cancelled'];
 const ERROR_CODES: readonly AniErrorCode[] = [
     'NO_RESULTS',
+    'NOT_MATCHED',
     'BLOCKED',
     'HELPER_MISSING',
     'NETWORK',
@@ -384,7 +387,7 @@ export class AnimeDb {
                 `SELECT * FROM anime WHERE title = ? AND ((source_provider IS NOT NULL AND source_provider != ?) OR (source_provider IS NULL AND search_index = 0)) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
                 input.title,
                 provider
-            );
+            ) ?? this.movedByAnilistId(sourceId, provider);
             if (moved) {
                 return this.updateAnime(moved, 'source_id = ?, source_provider = ?, query = ?, search_index = ?', sourceId, provider, input.query, input.searchIndex);
             }
@@ -414,7 +417,7 @@ export class AnimeDb {
             return this.insertAnime(input.title, input.query, input.searchIndex);
         }
         if (numeric(known, 'search_index') < 1) {
-            return this.updateAnime(known, 'query = ?, search_index = ?', input.query, input.searchIndex);
+            return this.updateAnime(known, 'query = ?, search_index = ?, source_provider = NULL', input.query, input.searchIndex);
         }
         return toAnime(known);
     }
@@ -555,8 +558,36 @@ export class AnimeDb {
         this.run('UPDATE anime SET airing_override = ? WHERE id = ?', override, animeId);
     }
 
-    updateSearchIndex(animeId: number, searchIndex: number): void {
-        this.run('UPDATE anime SET search_index = ? WHERE id = ?', searchIndex, animeId);
+    uniqueAnilistId(animeId: number): number | null {
+        const row = this.one('SELECT anilist_id FROM anime WHERE id = ? AND (SELECT COUNT(*) FROM anime AS other WHERE other.anilist_id = anime.anilist_id) = 1', animeId);
+        return row === null ? null : nullableNumeric(row, 'anilist_id');
+    }
+
+    saveSource(animeId: number, found: FoundInSource, sourceProvider: string | null): boolean {
+        if (!this.updateSourceIdentity(animeId, found.result.sourceId ?? null, sourceProvider)) {
+            return false;
+        }
+        this.run('UPDATE anime SET query = ?, search_index = ? WHERE id = ?', found.query, found.result.index, animeId);
+        return true;
+    }
+
+    private movedByAnilistId(sourceId: string, provider: string | null): Row | null {
+        const anilistId = anilistIdOfSource(sourceId);
+        if (anilistId === null || provider === null) {
+            return null;
+        }
+        const rows = this.all('SELECT * FROM anime WHERE anilist_id = ?', anilistId);
+        const [only] = rows;
+        if (only === undefined || rows.length > 1 || !isToldByWords(text(only, 'title')) || nullableText(only, 'source_provider') === provider) {
+            return null;
+        }
+        return only;
+    }
+
+    animeOfOtherProvider(provider: string): number[] {
+        return this.all('SELECT id FROM anime WHERE search_index > 0 AND (source_provider IS NULL OR source_provider != ?)', provider).map((row) => {
+            return numeric(row, 'id');
+        });
     }
 
     invalidateOtherProvider(provider: string): void {
@@ -564,17 +595,18 @@ export class AnimeDb {
         this.run('UPDATE anime_history SET search_index = 0 WHERE search_index > 0 AND (source_provider IS NULL OR source_provider != ?)', provider);
     }
 
-    updateSourceIdentity(animeId: number, sourceId: string | null, sourceProvider: string | null): void {
+    updateSourceIdentity(animeId: number, sourceId: string | null, sourceProvider: string | null): boolean {
         const current = this.one('SELECT source_id, source_provider FROM anime WHERE id = ?', animeId);
         if (current === null) {
-            return;
+            return false;
         }
         const currentId = nullableText(current, 'source_id');
         const currentProvider = nullableText(current, 'source_provider');
-        const nextId = sourceId ?? currentId;
         const nextProvider = sourceProvider ?? currentProvider;
+        const movedSource = currentProvider !== null && nextProvider !== currentProvider;
+        const nextId = sourceId ?? (movedSource ? null : currentId);
         if (currentId === nextId && currentProvider === nextProvider) {
-            return;
+            return true;
         }
         if (nextId !== null) {
             const conflict = this.one(
@@ -585,10 +617,11 @@ export class AnimeDb {
                 nextProvider
             );
             if (conflict !== null) {
-                return;
+                return false;
             }
         }
         this.run('UPDATE anime SET source_id = ?, source_provider = ? WHERE id = ?', nextId, nextProvider, animeId);
+        return true;
     }
 
     updates(limit = 200): AnimeUpdateEntry[] {
@@ -695,7 +728,7 @@ export class AnimeDb {
                 provider,
                 provider,
                 sourceId
-            );
+            ) ?? this.movedByAnilistId(sourceId, provider);
             return row ? toAnime(row) : null;
         }
         const row = this.byTitle(title);
@@ -740,6 +773,18 @@ export class AnimeDb {
         this.run(`UPDATE episode SET status = 'queued', file_path = NULL, size_bytes = NULL, no_audio = NULL, error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND status = 'done'`, episodeId);
     }
 
+    markForReplacement(episodeId: number): void {
+        this.run(`UPDATE episode SET status = 'queued', error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND status = 'done'`, episodeId);
+    }
+
+    forgetOldVideo(episodeId: number): void {
+        this.run('UPDATE episode SET file_path = NULL, size_bytes = NULL, no_audio = NULL WHERE id = ?', episodeId);
+    }
+
+    keepOldVideo(episodeId: number): void {
+        this.run(`UPDATE episode SET status = 'done', error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND file_path IS NOT NULL`, episodeId);
+    }
+
     markDone(episodeId: number, filePath: string, sizeBytes: number | null): void {
         this.run(
             `UPDATE episode SET status = 'done', file_path = ?, size_bytes = ?, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
@@ -778,6 +823,7 @@ export class AnimeDb {
     }
 
     failInterrupted(): void {
+        this.run(`UPDATE episode SET status = 'done', error_code = NULL, error_raw = NULL, error_details = NULL WHERE status IN ('queued', 'downloading', 'paused') AND file_path IS NOT NULL`);
         this.run(
             `UPDATE episode SET status = 'error', error_code = 'UNKNOWN', error_raw = ?, error_details = NULL WHERE status IN ('queued', 'downloading')`,
             INTERRUPTED_MESSAGE

@@ -880,3 +880,121 @@ describe('who a container of the helper belongs to', () => {
     });
 });
 
+describe('FlareSolverrDocker when the container or Docker misbehaves', () => {
+    function runsOf(calls: string[][], command: string): string[][] {
+        return calls.filter((call) => {
+            return call[0] === command;
+        });
+    }
+
+    it('starts a new container when the one it had died', async () => {
+        let dead = false;
+        const fetchImpl = vi.fn(() => {
+            if (dead) {
+                dead = false;
+                return Promise.reject(new TypeError('fetch failed'));
+            }
+            return Promise.resolve(new Response('{}'));
+        }) as unknown as typeof fetch;
+        const { helper, docker } = setup({ imagePresent: true }, fetchImpl);
+        await helper.ensureRunning();
+        await expect(helper.ensureResponding()).resolves.toBe(ADDRESS);
+        expect(runsOf(docker.calls, 'run')).toHaveLength(1);
+        dead = true;
+        await expect(helper.ensureResponding()).resolves.toBe(ADDRESS);
+        expect(runsOf(docker.calls, 'run')).toHaveLength(2);
+        expect(helper.status).toBe('running');
+    });
+
+    it('does not kill a container that is only slow to answer', async () => {
+        let slow = false;
+        const fetchImpl = vi.fn(() => {
+            return slow ? Promise.reject(new DOMException('slow', 'TimeoutError')) : Promise.resolve(new Response('{}'));
+        }) as unknown as typeof fetch;
+        const { helper, docker } = setup({ imagePresent: true }, fetchImpl);
+        await helper.ensureRunning();
+        slow = true;
+        await expect(helper.ensureResponding()).resolves.toBe(ADDRESS);
+        expect(runsOf(docker.calls, 'stop')).toEqual([]);
+    });
+
+    it('stops the container that was still starting when it is told to stop', async () => {
+        const docker = fakeDocker({ imagePresent: true, containerId: 'late01' });
+        let release: () => void = () => {
+            return undefined;
+        };
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const helper = new FlareSolverrDocker({
+            docker: async (args, onLine) => {
+                const result = docker.runner(args, onLine);
+                if (args[0] === 'run') {
+                    await gate;
+                }
+                return result;
+            },
+            followLogs: docker.follower,
+            fetchImpl: okFetch(),
+            findFreePort: () => {
+                return Promise.resolve(45900);
+            }
+        });
+        const starting = expect(helper.ensureRunning()).rejects.toMatchObject({ code: 'START_FAILED' });
+        await vi.waitFor(() => {
+            expect(runsOf(docker.calls, 'run')).toHaveLength(1);
+        });
+        const stopping = helper.stop();
+        release();
+        await stopping;
+        await starting;
+        expect(runsOf(docker.calls, 'stop')).toEqual([['stop', '-t', '3', 'late01']]);
+        expect(helper.status).toBe('stopped');
+        expect(helper.baseUrl).toBeNull();
+    });
+
+    it('starts afresh when it is asked again after being stopped while it waited for an answer', async () => {
+        let answers = false;
+        const fetchImpl = vi.fn(() => {
+            return answers ? Promise.resolve(new Response('{}')) : Promise.reject(new Error('ECONNREFUSED'));
+        }) as unknown as typeof fetch;
+        const { helper, docker } = setup({ imagePresent: true }, fetchImpl);
+        const first = expect(helper.ensureRunning()).rejects.toMatchObject({ code: 'START_FAILED' });
+        await vi.waitFor(() => {
+            expect(fetchImpl).toHaveBeenCalled();
+        });
+        await helper.stop();
+        answers = true;
+        await expect(helper.ensureRunning()).resolves.toBe(ADDRESS);
+        await first;
+        expect(runsOf(docker.calls, 'run')).toHaveLength(2);
+        expect(helper.status).toBe('running');
+        expect(helper.failure).toBeNull();
+    });
+
+    it('gives up on a Docker that never answers, but not on a long pull', async () => {
+        vi.useFakeTimers();
+        try {
+            const children: FakeDockerChild[] = [];
+            const spawn = (() => {
+                const child = makeDockerChild();
+                children.push(child);
+                return child as unknown as ChildProcess;
+            }) as (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+            const run = createDockerRunner(spawn, () => {
+                return createFakeLogWriter().writer;
+            });
+            const version = run(['version']);
+            let pulled = false;
+            void run(['pull', 'image']).then(() => {
+                pulled = true;
+            });
+            await vi.advanceTimersByTimeAsync(3_600_000);
+            await expect(version).resolves.toEqual({ code: null, stdout: '', stderr: 'Docker did not answer in 60 seconds' });
+            expect(children[0]?.kill).toHaveBeenCalledTimes(1);
+            expect(pulled).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

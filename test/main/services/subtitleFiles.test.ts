@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { MAX_SUBTITLE_BYTES } from '@shared/anime';
 import {
     assToWebVtt,
@@ -650,3 +650,53 @@ describe('assToWebVtt, sourceSubtitleToWebVtt, and normalizeDownloadedSubtitles'
     });
 });
 
+describe('subtitles a source sends broken', () => {
+    const HEADER = '[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
+
+    function timed(text: string): { result: string | null; milliseconds: number } {
+        const start = performance.now();
+        const result = sourceSubtitleToWebVtt(text);
+        return { result, milliseconds: performance.now() - start };
+    }
+
+    it.each([
+        ['nothing but empty lines', '\n'.repeat(100_000), null],
+        ['nothing but spaces', ' '.repeat(100_000), null],
+        ['a line of braces that never close', `${HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,${'{'.repeat(100_000)}`, `WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n${'{'.repeat(100_000)}\n`],
+        ['a brace with drawings that never close', `${HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,{${'\\p1'.repeat(30_000)}`, `WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{${'\\p1'.repeat(30_000)}\n`]
+    ])('are read quickly: %s', (_case, text, expected) => {
+        const { result, milliseconds } = timed(text);
+        expect(result === expected).toBe(true);
+        expect(milliseconds).toBeLessThan(500);
+    });
+
+    it('still drops the tags and the drawings of a good one', () => {
+        const line = (text: string): string => {
+            return `Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,${text}\n`;
+        };
+        expect(sourceSubtitleToWebVtt(`${HEADER}${line('{\\i1}Hi{\\i0} {a}there')}${line('{\\an7\\p1}m 0 0 l 1 1{\\p0}')}`)).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi there\n');
+    });
+
+    it('do not stop the others when one cannot be written', () => {
+        const srt = '1\n00:00:01,000 --> 00:00:02,000\nHi\n';
+        const written: string[] = [];
+        normalizeDownloadedSubtitles('/a/E.mp4', {
+            list: () => {
+                return ['E.subtitle-A.vtt', 'E.subtitle-B.vtt'];
+            },
+            read: () => {
+                return srt;
+            },
+            size: () => {
+                return srt.length;
+            },
+            write: (path) => {
+                if (path.includes('subtitle-A')) {
+                    throw new Error('EACCES');
+                }
+                written.push(basename(path));
+            }
+        });
+        expect(written).toEqual(['E.subtitle-B.vtt']);
+    });
+});

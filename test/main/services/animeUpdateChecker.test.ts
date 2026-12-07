@@ -476,7 +476,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
             expect(context.db.hasEpisodesBaseline(id)).toBe(true);
         });
 
-        it('takes the only result as the anime, as ani-cli gives its search as the title', async () => {
+        it('takes the only result as the anime when its title is the same without the number of episodes', async () => {
             const context = setup();
             const id = context.addAnime('Dandadan (28 episodes)', 'dandadan', 4);
             context.results.dandadan = [{ index: 1, title: 'dandadan' }];

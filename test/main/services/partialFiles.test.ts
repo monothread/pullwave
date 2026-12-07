@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { findPartialFiles, removeFiles, type DirectoryEntry } from '@main/services/partialFiles';
+import { findPartialFiles, isSameFile, moveFilesVideoLast, removeDownloadLeftovers, removeFiles, type DirectoryEntry } from '@main/services/partialFiles';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
 afterEach(() => {
@@ -120,5 +120,73 @@ describe('removeFiles', () => {
         writeFileSync(present, 'x');
         removeFiles([present, join(dir, 'missing.part')]);
         expect(existsSync(present)).toBe(false);
+    });
+});
+
+describe('removeDownloadLeftovers', () => {
+    it('removes only what an unfinished download left', () => {
+        const directory = makeTempDir();
+        const leftovers = ['E.mp4.part', 'E.mp4.ytdl', 'E.mp4.part-Frag7', 'E.mp4.part-Frag7.part', 'E.mp4.video.mp4', 'E.mp4.audio.mp4', 'E.mp4.joined.mp4', 'E.mp4.video.mp4.part'];
+        const kept = ['E.import-mine.vtt', 'E.mp4', 'E.vtt', 'pullwave.json'];
+        [...leftovers, ...kept].forEach((name) => {
+            writeFileSync(join(directory, name), '');
+        });
+        mkdirSync(join(directory, 'folder.part'));
+        removeDownloadLeftovers(directory);
+        expect(readdirSync(directory).sort()).toEqual([...kept, 'folder.part'].sort());
+    });
+
+    it('does nothing for a folder that does not exist', () => {
+        expect(() => {
+            removeDownloadLeftovers(join(makeTempDir(), 'none'));
+        }).not.toThrow();
+    });
+});
+
+describe('isSameFile', () => {
+    it('goes by the file on the disk and not by its name', () => {
+        const directory = makeTempDir();
+        const [first, second, other] = ['a.mp4', 'A.mp4', 'b.mp4'].map((name) => {
+            return join(directory, name);
+        }) as [string, string, string];
+        writeFileSync(first, 'x');
+        if (!existsSync(second)) {
+            linkSync(first, second);
+        }
+        writeFileSync(other, 'x');
+        expect(isSameFile(first, second)).toBe(true);
+        expect(isSameFile(first, other)).toBe(false);
+        expect(isSameFile(first, join(directory, 'none.mp4'))).toBe(false);
+    });
+});
+
+describe('moveFilesVideoLast', () => {
+    it('moves everything over what was there', () => {
+        const to = makeTempDir();
+        const from = join(to, 'replacement');
+        mkdirSync(from);
+        writeFileSync(join(to, 'E.mp4'), 'old');
+        writeFileSync(join(to, 'E.import-mine.vtt'), 'mine');
+        writeFileSync(join(from, 'E.mp4'), 'new');
+        writeFileSync(join(from, 'E.vtt'), 'sub');
+        moveFilesVideoLast(from, to);
+        expect(readdirSync(from)).toEqual([]);
+        expect(readFileSync(join(to, 'E.mp4'), 'utf-8')).toBe('new');
+        expect(readFileSync(join(to, 'E.vtt'), 'utf-8')).toBe('sub');
+        expect(readFileSync(join(to, 'E.import-mine.vtt'), 'utf-8')).toBe('mine');
+    });
+
+    it('leaves the old video when something before it cannot be moved', () => {
+        const to = makeTempDir();
+        const from = join(to, 'replacement');
+        mkdirSync(join(to, 'E.vtt', 'taken'), { recursive: true });
+        mkdirSync(from);
+        writeFileSync(join(to, 'E.mp4'), 'old');
+        writeFileSync(join(from, 'E.mp4'), 'new');
+        writeFileSync(join(from, 'E.vtt'), 'sub');
+        expect(() => {
+            moveFilesVideoLast(from, to);
+        }).toThrow();
+        expect(readFileSync(join(to, 'E.mp4'), 'utf-8')).toBe('old');
     });
 });

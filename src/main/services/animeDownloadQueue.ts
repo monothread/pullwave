@@ -15,7 +15,7 @@ import type {
     AnimeSearchResult,
     LibraryAnime
 } from '@shared/anime';
-import { ANIME_JOIN_STEP, isSiteClosed } from '@shared/anime';
+import { ANIME_JOIN_STEP, isSiteClosed, NOT_MATCHED_ERROR } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import type { AnimeDb } from './animeDb';
@@ -29,14 +29,14 @@ import {
     seasonDownloadDirectory
 } from './animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from './aniCliService';
-import { resolveMatchedResult } from './animeSourceMatch';
+import { findInSource } from './animeSourceLookup';
 
 const MIN_PERCENT_STEP = 0.5;
 
 export interface AnimeQueueDependencies {
     db: AnimeDb;
     download: (options: AniDownloadOptions) => AniDownloadHandle;
-    search?: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>;
+    search?: (query: string, atLeast: number, signal: AbortSignal) => Promise<AniRunResult<AnimeSearchResult[]>>;
     getSettings: () => Settings;
     defaultDownloadDir: string;
     ensureDirectory: (path: string) => void;
@@ -51,6 +51,9 @@ export interface AnimeQueueDependencies {
     onHeldChange?: (held: boolean) => void;
     removeDirectory?: (path: string) => void;
     removeFile?: (path: string) => void;
+    removePartials?: (directory: string) => void;
+    moveFiles?: (from: string, to: string) => void;
+    isSameFile?: (first: string, second: string) => boolean;
     platform?: NodeJS.Platform;
     sourceProvider?: () => string | null;
     maxConcurrent?: number;
@@ -60,13 +63,17 @@ interface PendingReplacement {
     animeId: number;
     episodeNumber: string;
     filePath: string;
-    sizeBytes: number | null;
-    noAudio: boolean;
+    stagingDir: string | null;
 }
 
 export const ANIME_SHUTDOWN_TIMEOUT_MS = 5000;
 export const ANIME_MAX_TRIES = 3;
-const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+export const REPLACEMENT_FOLDER = 'replacement';
+const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+
+function unknownError(error: unknown): AniError {
+    return { code: 'UNKNOWN', raw: error instanceof Error ? error.message : String(error) };
+}
 
 function isActive(job: AnimeJob): boolean {
     return job.status === 'queued' || job.status === 'running';
@@ -84,7 +91,6 @@ export class AnimeDownloadQueue {
     private held = false;
     private readonly startsWhileHeld = new Set<number>();
     private readonly pendingReplacements = new Map<number, PendingReplacement>();
-    private readonly replacementDirs = new Map<number, string>();
 
     constructor(private readonly deps: AnimeQueueDependencies) {}
 
@@ -159,6 +165,10 @@ export class AnimeDownloadQueue {
     retry(episodeId: number): void {
         const episode = this.deps.db.getEpisode(episodeId);
         const anime = episode ? this.deps.db.getAnime(episode.animeId) : null;
+        if (episode?.status === 'done' && this.jobs.get(episodeId)?.status === 'error') {
+            this.redownload(episodeId);
+            return;
+        }
         if (!episode || !anime || episode.status === 'done' || this.isActiveJob(episodeId)) {
             return;
         }
@@ -178,27 +188,16 @@ export class AnimeDownloadQueue {
             return;
         }
         if (!this.isFileMissing(episode) && episode.filePath !== null) {
-            if (this.hasFreeSlot()) {
-                const platform = this.deps.platform ?? process.platform;
-                const downloadDir = this.downloadDirectoryOf(anime, episode.number, platform);
-                try {
-                    this.deps.ensureDirectory(downloadDir);
-                    this.deps.removeFile?.(episode.filePath);
-                } catch {
-                    return;
-                }
-                this.replacementDirs.set(episodeId, downloadDir);
-            } else {
-                this.pendingReplacements.set(episodeId, {
-                    animeId: anime.id,
-                    episodeNumber: episode.number,
-                    filePath: episode.filePath,
-                    sizeBytes: episode.sizeBytes,
-                    noAudio: episode.noAudio
-                });
-            }
+            this.pendingReplacements.set(episodeId, {
+                animeId: anime.id,
+                episodeNumber: episode.number,
+                filePath: episode.filePath,
+                stagingDir: null
+            });
+            this.deps.db.markForReplacement(episodeId);
+        } else {
+            this.deps.db.markForRedownload(episodeId);
         }
-        this.deps.db.markForRedownload(episodeId);
         this.queueEpisode(anime, this.deps.db.ensureEpisode(anime.id, episode.number));
         this.deps.onLibraryEntryChanged(anime.id);
         this.pump();
@@ -303,8 +302,7 @@ export class AnimeDownloadQueue {
         }
         const replacement = this.pendingReplacements.get(episodeId);
         if (replacement !== undefined) {
-            this.pendingReplacements.delete(episodeId);
-            this.restoreReplacement(episodeId, replacement);
+            this.abandonReplacement(episodeId, replacement);
             this.startsWhileHeld.delete(episodeId);
             this.tries.delete(episodeId);
             this.update(job, { status: 'cancelled' });
@@ -333,8 +331,8 @@ export class AnimeDownloadQueue {
             const episode = this.deps.db.getEpisode(episodeId);
             const replacement = this.pendingReplacements.get(episodeId);
             if (replacement !== undefined) {
-                this.pendingReplacements.delete(episodeId);
-                this.restoreReplacement(episodeId, replacement);
+                this.abandonReplacement(episodeId, replacement);
+                handle?.cancel();
             } else if (handle) {
                 handle.cancel();
             } else if (episode && episode.status !== 'done') {
@@ -346,7 +344,6 @@ export class AnimeDownloadQueue {
             this.pauseRequested.delete(episodeId);
             this.startsWhileHeld.delete(episodeId);
             this.tries.delete(episodeId);
-            this.replacementDirs.delete(episodeId);
         });
         this.pump();
     }
@@ -357,10 +354,9 @@ export class AnimeDownloadQueue {
 
     async shutdown(timeoutMs: number = ANIME_SHUTDOWN_TIMEOUT_MS): Promise<void> {
         this.closed = true;
-        this.pendingReplacements.forEach((replacement, episodeId) => {
-            this.restoreReplacement(episodeId, replacement);
+        this.pendingReplacements.forEach((_replacement, episodeId) => {
+            this.deps.db.keepOldVideo(episodeId);
         });
-        this.pendingReplacements.clear();
         if (this.held) {
             this.list().forEach((job) => {
                 if (job.status === 'queued' && !this.handles.has(job.episodeId)) {
@@ -375,7 +371,7 @@ export class AnimeDownloadQueue {
         const discarded: string[] = [];
         this.handles.forEach((handle, episodeId) => {
             const directory = this.downloadDirs.get(episodeId);
-            if (this.pauseRequested.has(episodeId)) {
+            if (this.pauseRequested.has(episodeId) && !this.pendingReplacements.has(episodeId)) {
                 this.deps.db.markPaused(episodeId);
             } else if (directory !== undefined) {
                 discarded.push(directory);
@@ -394,7 +390,7 @@ export class AnimeDownloadQueue {
             clearTimeout(timer);
         }
         discarded.forEach((directory) => {
-            this.deps.removeDirectory?.(directory);
+            this.clearDirectory(directory);
         });
     }
 
@@ -416,11 +412,6 @@ export class AnimeDownloadQueue {
             this.held = held;
             this.deps.onHeldChange?.(held);
         }
-    }
-
-    private hasFreeSlot(): boolean {
-        const limit = this.deps.maxConcurrent ?? CONCURRENT_DOWNLOADS;
-        return !this.closed && !this.held && this.handles.size < limit;
     }
 
     private canStart(job: AnimeJob): boolean {
@@ -463,11 +454,22 @@ export class AnimeDownloadQueue {
         return episode.noAudio && episode.filePath !== null && this.deps.removeFile !== undefined;
     }
 
-    private restoreReplacement(episodeId: number, replacement: PendingReplacement): void {
-        this.deps.db.markDone(episodeId, replacement.filePath, replacement.sizeBytes);
-        if (replacement.noAudio) {
-            this.deps.db.markAudioChecked(episodeId, replacement.filePath, false);
+    private abandonReplacement(episodeId: number, replacement: PendingReplacement): void {
+        this.pendingReplacements.delete(episodeId);
+        this.deps.db.keepOldVideo(episodeId);
+        if (replacement.stagingDir !== null && !this.handles.has(episodeId)) {
+            this.clearDirectory(replacement.stagingDir);
         }
+    }
+
+    private stagingDirectoryOf(replacement: PendingReplacement, directory: string, platform: NodeJS.Platform): string {
+        if (replacement.stagingDir === null) {
+            replacement.stagingDir = (platform === 'win32' ? win32 : posix).join(directory, REPLACEMENT_FOLDER);
+            if (this.deps.directoryExists(replacement.stagingDir)) {
+                this.clearDirectory(replacement.stagingDir);
+            }
+        }
+        return replacement.stagingDir;
     }
 
     private queueEpisode(anime: AnimeRecord, episode: AnimeEpisodeRecord): void {
@@ -484,10 +486,30 @@ export class AnimeDownloadQueue {
         return episodeDownloadDirectory(animeDirectory, episode, platform);
     }
 
+    discardPartials(animeIds: readonly number[]): void {
+        const platform = this.deps.platform ?? process.platform;
+        animeIds.forEach((animeId) => {
+            const anime = this.deps.db.getLibraryAnime(animeId);
+            anime?.episodes.forEach((episode) => {
+                if (episode.status !== 'done' && !this.handles.has(episode.id)) {
+                    this.deps.removePartials?.(this.downloadDirectoryOf(anime, episode.number, platform));
+                }
+            });
+        });
+    }
+
+    private clearDirectory(path: string): void {
+        try {
+            this.deps.removeDirectory?.(path);
+        } catch {
+            return;
+        }
+    }
+
     private removePartial(animeId: number, episode: string): void {
         const anime = this.deps.db.getAnime(animeId);
         if (anime) {
-            this.deps.removeDirectory?.(this.downloadDirectoryOf(anime, episode, this.deps.platform ?? process.platform));
+            this.clearDirectory(this.downloadDirectoryOf(anime, episode, this.deps.platform ?? process.platform));
         }
     }
 
@@ -522,31 +544,16 @@ export class AnimeDownloadQueue {
             return false;
         }
         const platform = this.deps.platform ?? process.platform;
-        const overrideDir = this.replacementDirs.get(job.episodeId);
-        this.replacementDirs.delete(job.episodeId);
-        const downloadDir = overrideDir ?? this.downloadDirectoryOf(anime, job.episode, platform);
+        const episodeDir = this.downloadDirectoryOf(anime, job.episode, platform);
         const replacement = this.pendingReplacements.get(job.episodeId);
-        if (replacement !== undefined) {
-            this.pendingReplacements.delete(job.episodeId);
-            try {
-                this.deps.ensureDirectory(downloadDir);
-                this.deps.removeFile?.(replacement.filePath);
-            } catch {
-                this.restoreReplacement(job.episodeId, replacement);
-                this.startsWhileHeld.delete(job.episodeId);
-                this.update(job, { status: 'cancelled' });
-                this.jobs.delete(job.episodeId);
-                this.deps.onLibraryEntryChanged(job.animeId);
-                return false;
-            }
-        } else {
-            try {
-                this.deps.ensureDirectory(downloadDir);
-            } catch (error) {
-                this.finishWithError(job, { code: 'UNKNOWN', raw: error instanceof Error ? error.message : String(error) });
-                this.deps.onLibraryEntryChanged(job.animeId);
-                return false;
-            }
+        const downloadDir = replacement === undefined ? episodeDir : this.stagingDirectoryOf(replacement, episodeDir, platform);
+        try {
+            this.deps.ensureDirectory(downloadDir);
+        } catch (error) {
+            this.finishWithError(job, unknownError(error));
+            this.startsWhileHeld.delete(job.episodeId);
+            this.deps.onLibraryEntryChanged(job.animeId);
+            return false;
         }
         db.markDownloading(job.episodeId);
         this.lastReported.delete(job.episodeId);
@@ -579,16 +586,20 @@ export class AnimeDownloadQueue {
             this.currentParts.delete(job.episodeId);
             const paused = this.pauseRequested.delete(job.episodeId);
             if (!this.jobs.has(job.episodeId)) {
-                this.deps.removeDirectory?.(downloadDir);
+                this.clearDirectory(downloadDir);
                 this.pump();
                 return;
             }
-            if (result.status === 'cancelled' && paused) {
+            const unfinished = this.pendingReplacements.get(job.episodeId);
+            if (result.status === 'cancelled' && unfinished !== undefined && (!paused || this.closed)) {
+                this.abandonReplacement(job.episodeId, unfinished);
+                this.update(job, { status: 'cancelled', speed: '', eta: '', postProcess: null });
+            } else if (result.status === 'cancelled' && paused) {
                 db.markPaused(job.episodeId);
                 this.update(job, { status: 'paused', speed: '', eta: '', postProcess: null });
             } else if (result.status === 'cancelled') {
                 if (!this.closed) {
-                    this.deps.removeDirectory?.(downloadDir);
+                    this.clearDirectory(downloadDir);
                 }
                 db.markFailed(job.episodeId, 'cancelled', null);
                 this.update(job, { status: 'cancelled', speed: '', eta: '', postProcess: null });
@@ -609,34 +620,32 @@ export class AnimeDownloadQueue {
     private resolveAndDownload(
         anime: AnimeRecord,
         options: AniDownloadOptions,
-        search: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>
+        search: NonNullable<AnimeQueueDependencies['search']>
     ): AniDownloadHandle {
-        let cancelled = false;
+        const cancellation = new AbortController();
         let inner: AniDownloadHandle | null = null;
-        const result = (async (): Promise<AniRunResult<{ filePath: string | null }>> => {
-            const searched = await search(anime.query);
-            if (cancelled) {
+        const findAndDownload = async (): Promise<AniRunResult<{ filePath: string | null }>> => {
+            const found = await findInSource(anime, this.deps.db.uniqueAnilistId(anime.id), (query, atLeast) => {
+                return cancellation.signal.aborted ? Promise.resolve({ status: 'cancelled' }) : search(query, atLeast, cancellation.signal);
+            });
+            if (cancellation.signal.aborted) {
                 return { status: 'cancelled' };
             }
-            if (searched.status !== 'done') {
-                return searched;
+            if (found.status !== 'done') {
+                return found;
             }
-            const matched = resolveMatchedResult(anime, searched.value);
-            if (matched === null) {
-                return { status: 'error', error: { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' } };
+            if (found.value === null || !this.deps.db.saveSource(anime.id, found.value, this.deps.sourceProvider?.() ?? null)) {
+                return { status: 'error', error: NOT_MATCHED_ERROR };
             }
-            this.deps.db.updateSearchIndex(anime.id, matched.index);
-            const provider = this.deps.sourceProvider?.() ?? null;
-            if (matched.sourceId || provider !== null) {
-                this.deps.db.updateSourceIdentity(anime.id, matched.sourceId ?? null, provider);
-            }
-            inner = this.deps.download({ ...options, index: matched.index });
+            inner = this.deps.download({ ...options, query: found.value.query, index: found.value.result.index });
             return inner.result;
-        })();
+        };
         return {
-            result,
+            result: findAndDownload().catch((error: unknown) => {
+                return { status: 'error', error: unknownError(error) };
+            }),
             cancel: (): void => {
-                cancelled = true;
+                cancellation.abort();
                 inner?.cancel();
             }
         };
@@ -738,12 +747,53 @@ export class AnimeDownloadQueue {
             this.finishWithError(job, { code: 'UNKNOWN', raw: `The downloaded file was not found: ${path}` });
             return;
         }
+        let finalPath: string;
+        try {
+            finalPath = this.putInPlace(job.episodeId, path, platform);
+        } catch (error) {
+            this.finishWithError(job, unknownError(error));
+            return;
+        }
         this.tries.delete(job.episodeId);
-        this.deps.db.markDone(job.episodeId, path, size);
-        this.deps.onEpisodeDownloaded?.(job.episodeId);
+        this.deps.db.markDone(job.episodeId, finalPath, size);
+        this.tellDownloaded(job.episodeId);
         this.update(job, { status: 'done', percent: 100, speed: '', eta: '', postProcess: null });
         this.jobs.delete(job.episodeId);
-        void this.afterDownload(job.animeId, job.episodeId, path);
+        void this.afterDownload(job.animeId, job.episodeId, finalPath);
+    }
+
+    private putInPlace(episodeId: number, path: string, platform: NodeJS.Platform): string {
+        const replacement = this.pendingReplacements.get(episodeId);
+        if (replacement === undefined || replacement.stagingDir === null) {
+            return path;
+        }
+        const { dirname, basename, join } = platform === 'win32' ? win32 : posix;
+        const directory = dirname(replacement.stagingDir);
+        this.deps.moveFiles?.(replacement.stagingDir, directory);
+        this.pendingReplacements.delete(episodeId);
+        this.deps.db.forgetOldVideo(episodeId);
+        this.clearDirectory(replacement.stagingDir);
+        const finalPath = join(directory, basename(path));
+        if (finalPath !== replacement.filePath && this.deps.isSameFile?.(replacement.filePath, finalPath) !== true) {
+            this.removeOldVideo(replacement.filePath);
+        }
+        return finalPath;
+    }
+
+    private removeOldVideo(path: string): void {
+        try {
+            this.deps.removeFile?.(path);
+        } catch {
+            return;
+        }
+    }
+
+    private tellDownloaded(episodeId: number): void {
+        try {
+            this.deps.onEpisodeDownloaded?.(episodeId);
+        } catch {
+            return;
+        }
     }
 
     private async afterDownload(animeId: number, episodeId: number, path: string): Promise<void> {
@@ -782,7 +832,12 @@ export class AnimeDownloadQueue {
     }
 
     private finishWithError(job: AnimeJob, error: AniError): void {
-        this.deps.db.markFailed(job.episodeId, 'error', error);
+        const replacement = this.pendingReplacements.get(job.episodeId);
+        if (replacement === undefined) {
+            this.deps.db.markFailed(job.episodeId, 'error', error);
+        } else {
+            this.abandonReplacement(job.episodeId, replacement);
+        }
         this.update(job, { status: 'error', speed: '', eta: '', error, postProcess: null });
     }
 }

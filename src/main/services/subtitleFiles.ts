@@ -11,10 +11,9 @@ const MAX_LABEL_LENGTH = 60;
 const SUBTITLE_EXTENSIONS = ['.vtt', '.srt'];
 const SRT_TIMING = /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/;
 const SRT_STAMP = /(\d{1,2}):(\d{2}:\d{2})[,.](\d{1,3})/g;
-const ASS_HEADER = /^\s*\[(?:Script Info|Events)\]\s*$/im;
+const ASS_HEADER = /^[ \t]*\[(?:Script Info|Events)\][ \t]*$/im;
 const ASS_TIME = /^(\d+):(\d{2}):(\d{2})[.:](\d{2,3})$/;
-const ASS_DRAWING_TAG = /\{[^}]*\\p[1-9][^}]*\}/;
-const ASS_OVERRIDE_TAGS = /\{[^}]*\}/g;
+const ASS_DRAWING = /\\p[1-9]/;
 const UNSAFE_LABEL_CHARACTERS = /[^\p{L}\p{N} ._()-]/gu;
 
 export interface SubtitleFileSystem {
@@ -231,12 +230,31 @@ function splitAssFields(payload: string, columnCount: number, textIndex: number)
     return parts;
 }
 
+function withoutAssTags(raw: string): string | null {
+    let kept = '';
+    let offset = 0;
+    let open = raw.indexOf('{');
+    while (open !== -1) {
+        const close = raw.indexOf('}', open);
+        if (close === -1) {
+            break;
+        }
+        if (ASS_DRAWING.test(raw.slice(open, close))) {
+            return null;
+        }
+        kept += raw.slice(offset, open);
+        offset = close + 1;
+        open = raw.indexOf('{', offset);
+    }
+    return kept + raw.slice(offset);
+}
+
 function cleanAssDialogue(raw: string): string | null {
-    if (ASS_DRAWING_TAG.test(raw)) {
+    const spoken = withoutAssTags(raw);
+    if (spoken === null) {
         return null;
     }
-    const cleaned = raw
-        .replace(ASS_OVERRIDE_TAGS, '')
+    const cleaned = spoken
         .replace(/\\[Nn]/g, '\n')
         .replace(/\\h/g, ' ')
         .replace(/&/g, '&amp;')
@@ -302,6 +320,14 @@ export function sourceSubtitleToWebVtt(text: string): string | null {
     return toWebVtt(text) ?? assToWebVtt(text);
 }
 
+function writeIfPossible(path: string, content: string, files: SubtitleFileSystem): void {
+    try {
+        files.write(path, content);
+    } catch {
+        return;
+    }
+}
+
 export function normalizeDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
     subtitleFilesOf(videoPath, files).forEach((path) => {
         const size = files.size(path);
@@ -318,7 +344,7 @@ export function normalizeDownloadedSubtitles(videoPath: string, files: SubtitleF
         }
         const converted = sourceSubtitleToWebVtt(stripped);
         if (converted !== null) {
-            files.write(path, converted);
+            writeIfPossible(path, converted, files);
         }
     });
 }

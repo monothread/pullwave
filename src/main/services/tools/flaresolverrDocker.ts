@@ -13,6 +13,8 @@ export const FLARESOLVERR_CONTAINER_PORT = 8191;
 export const FLARESOLVERR_START_TIMEOUT_MS = 90_000;
 export const FLARESOLVERR_POLL_INTERVAL_MS = 500;
 export const FLARESOLVERR_STOP_SECONDS = 3;
+export const FLARESOLVERR_ALIVE_TIMEOUT_MS = 5000;
+export const DOCKER_COMMAND_TIMEOUT_MS = 60_000;
 const OUTPUT_LINES = 20;
 
 const LAYER_DOWNLOADED = /Download complete|Verifying Checksum|Extracting/;
@@ -59,9 +61,11 @@ export function createDockerRunner(spawn: DockerSpawn = nodeSpawn, openLog: () =
             let stdout = '';
             let stderr = '';
             let settled = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
             const finish = (code: number | null, failure: string | null = null): void => {
                 if (!settled) {
                     settled = true;
+                    clearTimeout(timer);
                     feeds.out.flush();
                     feeds.err.flush();
                     if (failure === null) {
@@ -73,6 +77,13 @@ export function createDockerRunner(spawn: DockerSpawn = nodeSpawn, openLog: () =
                 }
             };
             const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+            if (args[0] !== 'pull') {
+                timer = setTimeout(() => {
+                    stderr = `Docker did not answer in ${String(DOCKER_COMMAND_TIMEOUT_MS / 1000)} seconds`;
+                    finish(null, stderr);
+                    child.kill();
+                }, DOCKER_COMMAND_TIMEOUT_MS);
+            }
             const read = (chunk: Buffer, into: 'out' | 'err'): void => {
                 const text = chunk.toString('utf-8');
                 feeds[into].push(text);
@@ -195,6 +206,8 @@ export class FlareSolverrDocker {
     private currentStatus: MangaServerStatus = 'stopped';
     private address: string | null = null;
     private starting: Promise<string> | null = null;
+    private launching: Promise<DockerResult> | null = null;
+    private generation = 0;
     private preparing: Promise<ToolState> | null = null;
     private lastError: string | null = null;
     private problem: 'no-docker' | 'start-failed' | null = null;
@@ -330,13 +343,51 @@ export class FlareSolverrDocker {
         if (this.currentStatus === 'running' && this.address !== null) {
             return Promise.resolve(this.address);
         }
-        this.starting ??= this.start().finally(() => {
-            this.starting = null;
-        });
+        if (this.starting === null) {
+            const starting = this.start(this.generation).finally(() => {
+                if (this.starting === starting) {
+                    this.starting = null;
+                }
+            });
+            this.starting = starting;
+        }
         return this.starting;
     }
 
+    async ensureResponding(): Promise<string> {
+        const address = await this.ensureRunning();
+        if (await this.isAlive(address)) {
+            return address;
+        }
+        await this.stop();
+        return this.ensureRunning();
+    }
+
+    private async isAlive(address: string): Promise<boolean> {
+        try {
+            await (this.deps.fetchImpl ?? fetch)(`${address}/`, { signal: AbortSignal.timeout(FLARESOLVERR_ALIVE_TIMEOUT_MS) });
+            return true;
+        } catch (error) {
+            return error instanceof Error && error.name === 'TimeoutError';
+        }
+    }
+
     async stop(): Promise<void> {
+        this.generation += 1;
+        this.starting = null;
+        const { launching } = this;
+        await this.stopContainer();
+        const late = await launching;
+        if (late?.code === 0) {
+            await this.stopById(late.stdout.trim());
+        }
+    }
+
+    private async stopById(id: string): Promise<void> {
+        await this.docker(['stop', '-t', String(FLARESOLVERR_STOP_SECONDS), id]);
+    }
+
+    private async stopContainer(): Promise<void> {
         const id = this.containerId;
         this.containerId = null;
         this.stopFollowing?.();
@@ -344,7 +395,7 @@ export class FlareSolverrDocker {
         this.address = null;
         this.currentStatus = 'stopped';
         if (id !== null) {
-            await this.docker(['stop', '-t', String(FLARESOLVERR_STOP_SECONDS), id]);
+            await this.stopById(id);
         }
     }
 
@@ -374,7 +425,22 @@ export class FlareSolverrDocker {
         }
     }
 
-    private async start(): Promise<string> {
+    private assertWanted(generation: number): void {
+        if (generation !== this.generation) {
+            throw new FlareSolverrDockerError('START_FAILED', 'FlareSolverr was stopped while it was starting');
+        }
+    }
+
+    private async launchContainer(args: string[]): Promise<DockerResult> {
+        this.launching = this.docker(args);
+        try {
+            return await this.launching;
+        } finally {
+            this.launching = null;
+        }
+    }
+
+    private async start(generation: number): Promise<string> {
         this.currentStatus = 'starting';
         this.lastError = null;
         this.problem = null;
@@ -387,7 +453,8 @@ export class FlareSolverrDocker {
             }
             await this.removeOrphans();
             const port = await (this.deps.findFreePort ?? findFreePort)();
-            const run = await this.docker([
+            this.assertWanted(generation);
+            const run = await this.launchContainer([
                 'run',
                 '--detach',
                 '--rm',
@@ -401,34 +468,37 @@ export class FlareSolverrDocker {
                 'LOG_LEVEL=info',
                 this.image
             ]);
+            this.assertWanted(generation);
             if (run.code !== 0) {
                 throw new FlareSolverrDockerError('START_FAILED', lastLines(run.stderr) || 'The container of FlareSolverr did not start');
             }
             this.containerId = run.stdout.trim();
             this.stopFollowing = this.followLogs(this.containerId);
             const address = `http://127.0.0.1:${port}`;
-            await this.waitUntilReady(address);
+            await this.waitUntilReady(address, generation);
             this.address = address;
             this.currentStatus = 'running';
             return address;
         } catch (error) {
+            this.assertWanted(generation);
             const detail = error instanceof Error ? error.message : String(error);
             const logs = this.containerId === null ? null : await this.docker(['logs', '--tail', String(OUTPUT_LINES), this.containerId]);
             this.lastError = logs === null ? detail : `${detail}\n${lastLines(`${logs.stdout}\n${logs.stderr}`)}`;
             this.problem ??= 'start-failed';
-            await this.stop();
+            await this.stopContainer();
             this.currentStatus = 'error';
             throw error instanceof FlareSolverrDockerError ? error : new FlareSolverrDockerError('START_FAILED', detail);
         }
     }
 
-    private async waitUntilReady(address: string): Promise<void> {
+    private async waitUntilReady(address: string, generation: number): Promise<void> {
         const fetchImpl = this.deps.fetchImpl ?? fetch;
         const deadline = Date.now() + (this.deps.startTimeoutMs ?? FLARESOLVERR_START_TIMEOUT_MS);
         while (Date.now() < deadline) {
+            this.assertWanted(generation);
             try {
                 const response = await fetchImpl(`${address}/`, { signal: AbortSignal.timeout(3000) });
-                if (response.ok) {
+                if (response.ok && generation === this.generation) {
                     return;
                 }
             } catch {

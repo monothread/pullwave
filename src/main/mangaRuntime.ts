@@ -194,7 +194,11 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
     const externalHelper = (): string => {
         return options.getSettings().mangaFlaresolverrUrl;
     };
+    let closed = false;
     const solverUrl = async (): Promise<string> => {
+        if (closed) {
+            throw new FlareSolverrDockerError('DISABLED', 'The app is closing');
+        }
         const own = externalHelper();
         if (own.length > 0) {
             return own;
@@ -202,7 +206,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         if (helper === null || !options.getSettings().mangaFlaresolverrEnabled) {
             throw new FlareSolverrDockerError('DISABLED', 'FlareSolverr is not installed in the global settings');
         }
-        return helper.ensureRunning();
+        return helper.ensureResponding();
     };
     const monitor =
         helper === null
@@ -570,6 +574,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
             checker.start();
         },
         shutdown: async () => {
+            closed = true;
             checker.stop();
             await Promise.all([queue.shutdown(), repair.shutdown(), service.shutdown(), monitor?.stop()]);
         }

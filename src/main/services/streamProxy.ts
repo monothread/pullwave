@@ -143,8 +143,13 @@ function reply(status: number, headers: Record<string, string> = {}, body: BodyI
     return new Response(body, { status, headers: { 'Access-Control-Allow-Origin': '*', ...headers } });
 }
 
-function isPlaylist(contentType: string, remote: URL): boolean {
-    return /mpegurl/i.test(contentType) || /\.m3u8$/i.test(remote.pathname);
+function isPlaylist(contentType: string, addresses: readonly string[]): boolean {
+    return (
+        /mpegurl/i.test(contentType) ||
+        addresses.some((address) => {
+            return /\.m3u8$/i.test(new URL(address).pathname);
+        })
+    );
 }
 
 function httpOrigin(value: string): string | null {
@@ -225,9 +230,8 @@ export function createStreamHandler(sessions: StreamSessions, fetchRemote: Strea
             return reply(200, { 'Content-Type': contentType }, converted);
         }
         const effectiveUrl = upstream.url || parsed.remoteUrl;
-        const remote = new URL(effectiveUrl);
         const contentType = upstream.headers.get('content-type') ?? '';
-        if (isPlaylist(contentType, remote)) {
+        if (isPlaylist(contentType, [parsed.remoteUrl, effectiveUrl])) {
             return reply(200, { 'Content-Type': PLAYLIST_TYPE }, rewritePlaylist(await upstream.text(), effectiveUrl, session));
         }
         const headers: Record<string, string> = {};

@@ -899,7 +899,7 @@ describe('AnimeLibrary', () => {
             await user.click(within(silent as HTMLElement).getByRole('button', { name: 'DOWNLOAD AGAIN: Naruto EP 1' }));
 
             expect(mock.api.redownloadAnimeEpisode).not.toHaveBeenCalled();
-            expect(within(confirmDialog('Download again?')).getByText('The video of this episode has no audio. It is deleted (only the video) and the episode is downloaded again. If the source gives the same video, it will still have no audio.')).toBeInTheDocument();
+            expect(within(confirmDialog('Download again?')).getByText('The video of this episode has no audio. The episode is downloaded again, and the old video is only deleted when the new one is complete. If the source gives the same video, it will still have no audio.')).toBeInTheDocument();
         });
 
         it('downloads the episode again once the user confirms', async () => {

@@ -18,7 +18,7 @@ tput() {
 PULLWAVE_DOWNLOAD_FAILED=PULLWAVE_DOWNLOAD_FAILED
 
 pullwave_fetch() {
-    _pw_fragments="${PULLWAVE_FRAGMENTS:-4}"
+    _pw_fragments="${PULLWAVE_FRAGMENTS:-16}"
     if [ -n "${4:-}" ]; then
         yt-dlp --referer "$1" --add-header "$4" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
         return
@@ -82,12 +82,21 @@ ffmpeg() {
 
 pullwave_asks_site() {
     [ -n "${PULLWAVE_SITE:-}" ] || return 1
+    _pw_previous=""
+    _pw_found=1
     for _pw_argument; do
-        case "$_pw_argument" in
-            "$PULLWAVE_SITE"/*) return 0 ;;
+        case "$_pw_previous" in
+            -e | --referer) ;;
+            *)
+                case "$_pw_argument" in
+                    "$PULLWAVE_SITE"/*) _pw_found=0 ;;
+                    http://* | https://*) return 1 ;;
+                esac
+                ;;
         esac
+        _pw_previous="$_pw_argument"
     done
-    return 1
+    return "$_pw_found"
 }
 
 curl() {

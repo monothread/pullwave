@@ -67,6 +67,18 @@ function failure<T>(raw: string): AniRunResult<T> {
     return { status: 'error', error: { code: 'UNKNOWN', raw } };
 }
 
+async function resultUntil(handle: AniRunHandle, signal: AbortSignal | undefined): Promise<AniRunResult<AniRunOutcome>> {
+    if (signal?.aborted === true) {
+        handle.cancel();
+    }
+    signal?.addEventListener('abort', handle.cancel, { once: true });
+    try {
+        return await handle.result;
+    } finally {
+        signal?.removeEventListener('abort', handle.cancel);
+    }
+}
+
 export class AniCliService {
     private readonly run: (options: AniRunOptions) => AniRunHandle;
 
@@ -119,12 +131,12 @@ export class AniCliService {
         return this.deps.locator.provider;
     }
 
-    async search(query: string, atLeast = FIRST_RESULT): Promise<AniRunResult<AnimeSearchResult[]>> {
-        const listing = await this.searchListing(query, atLeast);
+    async search(query: string, atLeast = FIRST_RESULT, signal?: AbortSignal): Promise<AniRunResult<AnimeSearchResult[]>> {
+        const listing = await this.searchListing(query, atLeast, signal);
         return listing.status === 'done' ? { status: 'done', value: listing.value.results } : listing;
     }
 
-    async searchListing(query: string, atLeast = FIRST_RESULT): Promise<AniRunResult<AnimeSearchListing>> {
+    async searchListing(query: string, atLeast = FIRST_RESULT, signal?: AbortSignal): Promise<AniRunResult<AnimeSearchListing>> {
         if (sanitizeQuery(query).length === 0) {
             return failure('The search is empty.');
         }
@@ -132,7 +144,7 @@ export class AniCliService {
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
-        const outcome = await handle.result;
+        const outcome = await resultUntil(handle, signal);
         if (outcome.status !== 'done') {
             return outcome;
         }

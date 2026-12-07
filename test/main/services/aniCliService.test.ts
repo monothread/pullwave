@@ -358,6 +358,26 @@ describe('AniCliService.isAvailable', () => {
 });
 
 describe('AniCliService.search', () => {
+    it.each(['before', 'while'] as const)('stops ani-cli when it is given up %s it runs', async (moment) => {
+        const { service, cancel } = setup([done(outcome({ menuChoices: animeChoices('Naruto') }))]);
+        const giveUp = new AbortController();
+        if (moment === 'before') {
+            giveUp.abort();
+        }
+        const searching = service.search('naruto', 1, giveUp.signal);
+        giveUp.abort();
+        await searching;
+        expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves ani-cli alone when it is given up after it ended', async () => {
+        const { service, cancel } = setup([done(outcome({ menuChoices: animeChoices('Naruto') }))]);
+        const giveUp = new AbortController();
+        await service.search('naruto', 1, giveUp.signal);
+        giveUp.abort();
+        expect(cancel).not.toHaveBeenCalled();
+    });
+
     it('runs ani-cli with the cleaned query in an isolated environment', async () => {
         const { service, callsOf, prepareTools } = setup([done(outcome({ menuChoices: animeChoices('Naruto') }))]);
         await service.search('-d naruto &');

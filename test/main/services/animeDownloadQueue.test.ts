@@ -1,10 +1,10 @@
 import { join } from 'node:path';
 import type { AniDownloadProgress, AniRunResult, AnimeAddRequest, AnimeDownloadRequest, AnimeJob, AnimeSearchResult } from '@shared/anime';
-import { ANIME_JOIN_STEP } from '@shared/anime';
+import { ANIME_JOIN_STEP, MAX_SEARCH_RESULTS, NOT_MATCHED_ERROR } from '@shared/anime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import { AnimeDb } from '@main/services/animeDb';
-import { ANIME_MAX_TRIES, AnimeDownloadQueue } from '@main/services/animeDownloadQueue';
+import { ANIME_MAX_TRIES, AnimeDownloadQueue, REPLACEMENT_FOLDER, type AnimeQueueDependencies } from '@main/services/animeDownloadQueue';
 import { DEFAULT_ANIME_FOLDER } from '@main/services/animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from '@main/services/aniCliService';
 import type { RepairResult } from '@main/services/imageHeaderRepair';
@@ -24,12 +24,13 @@ function setup(
     settings: Partial<Settings> & { maxConcurrent?: number } = {},
     files: Record<string, number> = {},
     system: { platform?: NodeJS.Platform; downloads?: string; directories?: string[] } = {},
-    site: { provider: string | null; search?: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>> } = { provider: null },
+    site: { provider: string | null; search?: AnimeQueueDependencies['search'] } = { provider: null },
     audio: {
         hasAudio?: (path: string) => Promise<boolean | null>;
         repairVideo?: (path: string) => Promise<RepairResult>;
         removeFile?: (path: string) => void;
         withoutRemoveFile?: boolean;
+        onEpisodeDownloaded?: (episodeId: number) => void;
     } = {}
 ) {
     const { maxConcurrent, ...restSettings } = settings;
@@ -49,6 +50,17 @@ function setup(
             audio.removeFile(path);
         }
         delete state.files[path];
+    });
+    const isSameFile = vi.fn((first: string, second: string) => {
+        return first === second;
+    });
+    const moveFiles = vi.fn((from: string, to: string) => {
+        Object.entries(state.files).forEach(([path, size]) => {
+            if (path.startsWith(join(from, '/'))) {
+                state.files[join(to, path.slice(from.length))] = size;
+                delete state.files[path];
+            }
+        });
     });
     const hasAudio = audio.hasAudio ? vi.fn(audio.hasAudio) : undefined;
     const repairVideo = audio.repairVideo ? vi.fn(audio.repairVideo) : undefined;
@@ -77,6 +89,8 @@ function setup(
         search: site.search,
         ensureDirectory,
         removeDirectory,
+        moveFiles,
+        isSameFile,
         removeFile: audio.withoutRemoveFile ? undefined : removeFile,
         hasAudio,
         repairVideo,
@@ -88,6 +102,7 @@ function setup(
         },
         onEpisodeDownloaded: (episodeId) => {
             state.downloaded.push(episodeId);
+            audio.onEpisodeDownloaded?.(episodeId);
         },
         onJobUpdate: (job) => {
             updates.push(job);
@@ -102,7 +117,7 @@ function setup(
             heldChanges.push(held);
         }
     });
-    return { db, queue, downloads, updates, state, ensureDirectory, removeDirectory, removeFile, hasAudio, repairVideo, site, heldChanges };
+    return { db, queue, downloads, updates, state, ensureDirectory, removeDirectory, removeFile, moveFiles, isSameFile, hasAudio, repairVideo, site, heldChanges };
 }
 
 async function settleResults(): Promise<void> {
@@ -890,36 +905,23 @@ describe('AnimeDownloadQueue.redownload', () => {
         expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, sizeBytes: 4096, noAudio: true });
     });
 
-    it('deletes the old file right before launch on replace and restores the DB record if deletion fails', async () => {
-        const failDelete = vi.fn(() => {
-            throw new Error('EACCES');
-        });
-        const { queue, downloads, updates, db, state } = setup({ maxConcurrent: 1 }, { [FILE]: 4096 }, {}, { provider: null }, { removeFile: failDelete });
+    it('keeps the old video, and says why, when the folder of the new one cannot be made', async () => {
+        const { queue, downloads, db, state, ensureDirectory, removeFile } = setup({ maxConcurrent: 1 }, { [FILE]: 4096 });
         queue.enqueue({ ...REQUEST, episodes: ['1'] });
         downloads[0]?.finish(doneAt(FILE));
         await settleResults();
         db.markAudioChecked(1, FILE, false);
+        ensureDirectory.mockImplementation(() => {
+            throw new Error('EACCES');
+        });
 
-        queue.enqueue({ ...REQUEST, episodes: ['2'] });
         queue.redownload(1);
-        expect(failDelete).not.toHaveBeenCalled();
 
-        const entriesBefore = state.entryChanges.length;
-        downloads[1]?.finish(doneAt('/dl/Anime/Season 1/Episode 2/ep2.mp4'));
-        await settleResults();
-
-        expect(failDelete).toHaveBeenCalledWith(FILE);
-        expect(downloads).toHaveLength(2);
+        expect(downloads).toHaveLength(1);
+        expect(removeFile).not.toHaveBeenCalled();
         expect(state.files[FILE]).toBe(4096);
         expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, sizeBytes: 4096, noAudio: true });
-        expect(state.entryChanges.slice(entriesBefore)).toContain(1);
-        expect(
-            updates
-                .filter((job) => {
-                    return job.episodeId === 1;
-                })
-                .at(-1)?.status
-        ).toBe('cancelled');
+        expect(queue.list()).toMatchObject([{ episodeId: 1, status: 'error', error: { code: 'UNKNOWN', raw: 'EACCES' } }]);
     });
 
     it('restores a queued replacement on forget and ignores redownload after shutdown', async () => {
@@ -1177,6 +1179,9 @@ describe('AnimeDownloadQueue repairs a video that was hidden behind a picture', 
 
 describe('AnimeDownloadQueue.redownload of an episode whose video has no audio', () => {
     const FILE = '/a/Naruto Episode 1.mp4';
+    const FOLDER = join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1');
+    const NEW_FILE = join(FOLDER, REPLACEMENT_FOLDER, 'Naruto Episode 1.mp4');
+    const PLACED = join(FOLDER, 'Naruto Episode 1.mp4');
 
     async function withSilentEpisode(audio: Parameters<typeof setup>[4] = {}, maxConcurrent = 1) {
         const context = setup({ maxConcurrent }, { [FILE]: 4096 }, {}, { provider: null }, audio);
@@ -1187,19 +1192,18 @@ describe('AnimeDownloadQueue.redownload of an episode whose video has no audio',
         return context;
     }
 
-    it('deletes the video, and only the video, and downloads the episode again', async () => {
+    it('downloads the episode again, and leaves the old video alone meanwhile', async () => {
         const { queue, downloads, db, removeFile, removeDirectory, state } = await withSilentEpisode();
         const libraryChanges = state.libraryChanges;
         const entriesBefore = state.entryChanges.length;
 
         queue.redownload(1);
 
-        expect(removeFile).toHaveBeenCalledTimes(1);
-        expect(removeFile).toHaveBeenCalledWith(FILE);
+        expect(removeFile).not.toHaveBeenCalled();
         expect(removeDirectory).not.toHaveBeenCalled();
         expect(downloads).toHaveLength(2);
         expect(downloads[1]?.options).toMatchObject({ query: 'naruto', index: 2, episode: '1' });
-        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: null, sizeBytes: null, noAudio: false });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: FILE, sizeBytes: 4096, noAudio: true });
         expect(state.libraryChanges).toBe(libraryChanges);
         expect(state.entryChanges.slice(entriesBefore)).toEqual([1, 1]);
     });
@@ -1207,46 +1211,44 @@ describe('AnimeDownloadQueue.redownload of an episode whose video has no audio',
     it('looks at the new video when it finishes', async () => {
         const { queue, downloads, db, state } = await withSilentEpisode({ hasAudio: async () => { return true; } });
         queue.redownload(1);
-        state.files[FILE] = 8192;
+        state.files[NEW_FILE] = 8192;
 
-        downloads[1]?.finish(doneAt(FILE));
+        downloads[1]?.finish(doneAt(NEW_FILE));
         await settleResults();
         await flushAudioCheck();
 
-        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, sizeBytes: 8192, noAudio: false });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: PLACED, sizeBytes: 8192, noAudio: false });
         expect(db.episodesToCheckAudio()).toEqual([]);
     });
 
     it('marks the episode again, and keeps offering to download it again, when the source gives the same video with no audio', async () => {
         const { queue, downloads, db, state } = await withSilentEpisode({ hasAudio: async () => { return false; } });
         queue.redownload(1);
-        state.files[FILE] = 4096;
+        state.files[NEW_FILE] = 4096;
 
-        downloads[1]?.finish(doneAt(FILE));
+        downloads[1]?.finish(doneAt(NEW_FILE));
         await settleResults();
         await flushAudioCheck();
 
-        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, noAudio: true });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: PLACED, noAudio: true });
         queue.redownload(1);
         expect(downloads).toHaveLength(3);
-        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: null, noAudio: false });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: PLACED, noAudio: true });
     });
 
-    it('leaves the video as it is when it cannot be deleted', async () => {
+    it('keeps the new video when the old one, which has another name, cannot be deleted', async () => {
         const { queue, downloads, db, state } = await withSilentEpisode({
             removeFile: () => {
                 throw new Error('EACCES: permission denied');
             }
         });
-        const libraryChanges = state.libraryChanges;
-        const entriesBefore = state.entryChanges.length;
-
         queue.redownload(1);
+        state.files[NEW_FILE] = 8192;
+        downloads[1]?.finish(doneAt(NEW_FILE));
+        await settleResults();
 
-        expect(downloads).toHaveLength(1);
-        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, noAudio: true });
-        expect(state.libraryChanges).toBe(libraryChanges);
-        expect(state.entryChanges.slice(entriesBefore)).toEqual([]);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: PLACED, sizeBytes: 8192, noAudio: false });
+        expect(state.files[FILE]).toBe(4096);
     });
 
     it('leaves the video as it is when the queue has no way to delete a file', async () => {
@@ -1302,11 +1304,11 @@ describe('AnimeDownloadQueue.redownloadEpisodes', () => {
 
         queue.redownloadEpisodes([1, 2, 3, 99]);
 
-        expect(removeFile.mock.calls).toEqual([[SILENT]]);
+        expect(removeFile).not.toHaveBeenCalled();
         expect(downloads.slice(3).map((download) => {
             return download.options.episode;
         })).toEqual(['1', '2']);
-        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: null });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: SILENT });
         expect(db.getEpisode(2)).toMatchObject({ status: 'downloading', filePath: null });
         expect(db.getEpisode(3)).toMatchObject({ status: 'done', filePath: FINE, noAudio: false });
     });
@@ -2611,7 +2613,7 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(downloads[3]?.options.episode).toBe('2');
     });
 
-    it.each(['NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING'] as const)('does not try again a failure that asking again will not fix (%s)', async (code) => {
+    it.each(['NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING'] as const)('does not try again a failure that asking again will not fix (%s)', async (code) => {
         const { queue, downloads, db } = setup({ maxConcurrent: 1 });
         queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
 
@@ -3076,19 +3078,19 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             expect(db.getAnime(anime.id)?.searchIndex).toBe(0);
 
             queue.downloadEpisodes(anime.id, ['1']);
-            await settleResults();
+            await flushAudioCheck();
 
-            expect(search).toHaveBeenCalledWith('naruto');
+            expect(search).toHaveBeenCalledWith('naruto', MAX_SEARCH_RESULTS, expect.any(AbortSignal));
             expect(downloads).toHaveLength(1);
             expect(downloads[0]?.options.index).toBe(4);
             expect(db.getAnime(anime.id)).toMatchObject({ searchIndex: 4, sourceId: '20:miruro:20' });
 
             downloads[0]?.finish(doneAt(join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1', 'Naruto Episode 1.mp4')));
-            await settleResults();
+            await flushAudioCheck();
             expect(db.getEpisode(1)?.status).toBe('done');
         });
 
-        it('fails with NO_RESULTS when the anime cannot be matched on the new provider', async () => {
+        it('fails with NOT_MATCHED when the anime cannot be matched on the new provider', async () => {
             const search = vi.fn(async () => {
                 return {
                     status: 'done' as const,
@@ -3102,10 +3104,10 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 0 });
 
             queue.downloadEpisodes(anime.id, ['1']);
-            await settleResults();
+            await flushAudioCheck();
 
             expect(downloads).toHaveLength(0);
-            expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_RESULTS', raw: 'The anime was not found in the search.' } });
+            expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: NOT_MATCHED_ERROR });
         });
 
         it('propagates search errors, supports cancelling before or after search resolves, and persists provider even without sourceId', async () => {
@@ -3115,7 +3117,7 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             const failed = setup({}, {}, {}, { provider: 'miruro.cx', search: failingSearch });
             const failedAnime = failed.db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 0 });
             failed.queue.downloadEpisodes(failedAnime.id, ['1']);
-            await settleResults();
+            await flushAudioCheck();
             expect(failed.db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_SOURCES', raw: 'no sources' } });
 
             let finishSearch: (result: AniRunResult<AnimeSearchResult[]>) => void = () => {
@@ -3131,7 +3133,7 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             cancelling.queue.downloadEpisodes(cancellingAnime.id, ['1']);
             cancelling.queue.cancel(1);
             finishSearch({ status: 'done', value: [{ index: 1, title: 'Bleach', sourceId: '269:b:269' }] });
-            await settleResults();
+            await flushAudioCheck();
             expect(cancelling.downloads).toHaveLength(0);
             expect(cancelling.db.getEpisode(1)?.status).toBe('cancelled');
 
@@ -3141,7 +3143,7 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             const innerCancel = setup({}, {}, {}, { provider: 'miruro.cx', search: noIdSearch });
             const opAnime = innerCancel.db.upsertAnime({ title: 'One Piece', query: 'one piece', searchIndex: 0 });
             innerCancel.queue.downloadEpisodes(opAnime.id, ['1']);
-            await settleResults();
+            await flushAudioCheck();
             expect(innerCancel.downloads).toHaveLength(1);
             innerCancel.db.invalidateOtherProvider('miruro.cx');
             expect(innerCancel.db.getAnime(opAnime.id)?.searchIndex).toBe(3);
@@ -3149,5 +3151,256 @@ describe('AnimeDownloadQueue pause, resume and cancel by anime', () => {
             innerCancel.queue.cancel(1);
             expect(innerCancel.downloads[0]?.cancel).toHaveBeenCalledTimes(1);
         });
+    });
+});
+
+describe('AnimeDownloadQueue finding an old anime in a new source', () => {
+    type Search = (query: string, atLeast: number, signal: AbortSignal) => Promise<AniRunResult<AnimeSearchResult[]>>;
+
+    function migrated(search: Search, title = 'Naruto', maxConcurrent = 1) {
+        const context = setup({ maxConcurrent }, {}, {}, { provider: 'miruro.cx', search });
+        const anime = context.db.upsertAnime({ title, query: 'naruto', searchIndex: 2, sourceId: 'old-1', sourceProvider: 'hianime.at' });
+        context.db.invalidateOtherProvider('miruro.cx');
+        return { ...context, anime };
+    }
+
+    it('reads every page of the search, so an anime past the first one is found', async () => {
+        const search = vi.fn<Search>(async (_query, atLeast) => {
+            return { status: 'done', value: atLeast >= 40 ? [{ index: 1, title: 'Other' }, { index: 40, title: 'Naruto' }] : [{ index: 1, title: 'Other' }] };
+        });
+        const { queue, downloads, anime } = migrated(search);
+        queue.downloadEpisodes(anime.id, ['1']);
+        await flushAudioCheck();
+        expect(search).toHaveBeenCalledWith('naruto', MAX_SEARCH_RESULTS, expect.any(AbortSignal));
+        expect(downloads[0]?.options.index).toBe(40);
+    });
+
+    it('asks the user to search again, and downloads nothing, when the only result has another title', async () => {
+        const { queue, downloads, db, anime } = migrated(async () => {
+            return { status: 'done', value: [{ index: 1, title: 'Frieren', sourceId: '1:a:1' }] };
+        }, 'Frieren Season 2');
+        queue.downloadEpisodes(anime.id, ['5']);
+        await flushAudioCheck();
+        expect(downloads).toHaveLength(0);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NOT_MATCHED' } });
+        expect(db.getAnime(anime.id)).toMatchObject({ searchIndex: 0, sourceId: 'old-1' });
+    });
+
+    it('asks the user to search again when the result found belongs to another anime of the library', async () => {
+        const { queue, downloads, db, anime } = migrated(async () => {
+            return { status: 'done', value: [{ index: 3, title: 'Naruto', sourceId: '20:a:20' }] };
+        });
+        db.upsertAnime({ title: 'Naruto again', query: 'naruto', searchIndex: 3, sourceId: '20:a:20', sourceProvider: 'miruro.cx' });
+        queue.downloadEpisodes(anime.id, ['1']);
+        await flushAudioCheck();
+        expect(downloads).toHaveLength(0);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NOT_MATCHED' } });
+        expect(db.getAnime(anime.id)?.searchIndex).toBe(0);
+    });
+
+    it.each(['cancel', 'pause'] as const)('ends the search at once on %s, and frees its place in the queue', async (action) => {
+        const { queue, db, anime } = migrated((_query, _atLeast, signal) => {
+            return new Promise((resolve) => {
+                signal?.addEventListener('abort', () => {
+                    resolve({ status: 'cancelled' });
+                });
+            });
+        });
+        queue.downloadEpisodes(anime.id, ['1']);
+        expect(queue.hasRunsToEnd()).toBe(true);
+        queue[action](1);
+        await flushAudioCheck();
+        expect(db.getEpisode(1)?.status).toBe(action === 'cancel' ? 'cancelled' : 'paused');
+        expect(queue.hasRunsToEnd()).toBe(false);
+    });
+
+    it('fails the episode, and goes on with the next, when the search breaks', async () => {
+        const { queue, db, anime } = migrated(() => {
+            return Promise.reject(new Error('ENOSPC'));
+        });
+        queue.downloadEpisodes(anime.id, ['1']);
+        for (let run = 0; run < ANIME_MAX_TRIES; run += 1) {
+            await flushAudioCheck();
+        }
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'UNKNOWN', raw: 'ENOSPC' } });
+        expect(queue.hasRunsToEnd()).toBe(false);
+    });
+});
+
+describe('AnimeDownloadQueue when what comes after a download fails', () => {
+    it('keeps the episode as downloaded and starts the next one', async () => {
+        const context = setup({ maxConcurrent: 1 }, { '/a/1.mp4': 10 }, {}, { provider: null }, {
+            onEpisodeDownloaded: () => {
+                throw new Error('EACCES');
+            }
+        });
+        context.queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
+        context.downloads[0]?.finish(doneAt('/a/1.mp4'));
+        await flushAudioCheck();
+        expect(context.db.getEpisode(1)?.status).toBe('done');
+        expect(context.downloads).toHaveLength(2);
+        expect(context.queue.list()).toMatchObject([{ episode: '2', status: 'running' }]);
+    });
+});
+
+describe('AnimeDownloadQueue keeps the old video until its replacement is complete', () => {
+    const FOLDER = join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1');
+    const FILE = join(FOLDER, 'Naruto Episode 1.mp4');
+    const STAGING = join(FOLDER, REPLACEMENT_FOLDER);
+    const KEPT = { status: 'done', filePath: FILE, sizeBytes: 4096, noAudio: true };
+
+    async function replacing() {
+        const context = setup({ maxConcurrent: 1 }, { [FILE]: 4096 }, { directories: [join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto')] });
+        context.queue.enqueue({ ...REQUEST, episodes: ['1'] });
+        context.downloads[0]?.finish(doneAt(FILE));
+        await settleResults();
+        context.db.markAudioChecked(1, FILE, false);
+        context.queue.redownload(1);
+        return context;
+    }
+
+    it('downloads beside it, without touching it', async () => {
+        const { downloads, removeFile, state, db } = await replacing();
+        expect(downloads[1]?.options.downloadDir).toBe(STAGING);
+        expect(removeFile).not.toHaveBeenCalled();
+        expect(state.files[FILE]).toBe(4096);
+        expect(db.getEpisode(1)?.status).toBe('downloading');
+    });
+
+    it.each(['NO_RESULTS', 'HELPER_MISSING', 'NO_SOURCES'] as const)('keeps it when the new download fails (%s), shows why, and can be tried again', async (code) => {
+        const { queue, downloads, db, state, removeDirectory, removeFile } = await replacing();
+        downloads[1]?.finish({ status: 'error', error: { code, raw: 'why' } });
+        await settleResults();
+        expect(removeFile).not.toHaveBeenCalled();
+        expect(state.files[FILE]).toBe(4096);
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+        expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
+        expect(queue.list()).toMatchObject([{ status: 'error', error: { code, raw: 'why' } }]);
+        queue.retry(1);
+        expect(downloads).toHaveLength(3);
+        expect(downloads[2]?.options.downloadDir).toBe(STAGING);
+    });
+
+    it('keeps it when the new download is cancelled while it runs', async () => {
+        const { queue, downloads, db, state, removeDirectory } = await replacing();
+        queue.cancel(1);
+        expect(downloads[1]?.cancel).toHaveBeenCalledTimes(1);
+        downloads[1]?.finish({ status: 'cancelled' });
+        await settleResults();
+        expect(state.files[FILE]).toBe(4096);
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+        expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
+    });
+
+    it('goes on in the same place after a pause, and keeps the old video when it is cancelled while paused', async () => {
+        const { queue, downloads, db, removeDirectory } = await replacing();
+        queue.pause(1);
+        downloads[1]?.finish({ status: 'cancelled' });
+        await settleResults();
+        expect(db.getEpisode(1)?.status).toBe('paused');
+        queue.resume(1);
+        expect(downloads[2]?.options.downloadDir).toBe(STAGING);
+        queue.pause(1);
+        downloads[2]?.finish({ status: 'cancelled' });
+        await settleResults();
+        queue.cancel(1);
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+        expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
+    });
+
+    it('puts the new one in its place when it is complete', async () => {
+        const { downloads, db, state, moveFiles, removeDirectory } = await replacing();
+        const fresh = join(STAGING, 'Naruto Episode 1.mp4');
+        state.files[fresh] = 8192;
+        downloads[1]?.finish(doneAt(fresh));
+        await settleResults();
+        expect(moveFiles.mock.calls).toEqual([[STAGING, FOLDER]]);
+        expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, sizeBytes: 8192, noAudio: false });
+    });
+
+    it('deletes the old video when the new one has another name', async () => {
+        const { downloads, db, state, removeFile } = await replacing();
+        const fresh = join(STAGING, 'NARUTO Episode 1.mp4');
+        state.files[fresh] = 8192;
+        downloads[1]?.finish(doneAt(fresh));
+        await settleResults();
+        expect(removeFile.mock.calls).toEqual([[FILE]]);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: join(FOLDER, 'NARUTO Episode 1.mp4') });
+    });
+
+    it.each(['cancelled', 'error', 'done'] as const)('never loses a video when its temporary folder cannot be deleted (%s), not even when it is cancelled again', async (end) => {
+        const { queue, downloads, db, state, removeDirectory } = await replacing();
+        removeDirectory.mockImplementation((path: string) => {
+            if (path === STAGING) {
+                throw new Error('EBUSY');
+            }
+        });
+        const fresh = join(STAGING, 'Naruto Episode 1.mp4');
+        state.files[fresh] = 8192;
+        downloads[1]?.finish(end === 'done' ? doneAt(fresh) : end === 'error' ? { status: 'error', error: { code: 'NO_SOURCES', raw: 'why' } } : { status: 'cancelled' });
+        await flushAudioCheck();
+        queue.cancel(1);
+        expect(queue.hasRunsToEnd()).toBe(false);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: FILE, sizeBytes: end === 'done' ? 8192 : 4096 });
+        expect(removeDirectory.mock.calls.every(([path]) => {
+            return path === STAGING;
+        })).toBe(true);
+    });
+
+    it('does not delete the new video when the disk takes its name and the old one for the same file', async () => {
+        const { downloads, db, state, removeFile, isSameFile } = await replacing();
+        isSameFile.mockReturnValue(true);
+        const fresh = join(STAGING, 'NARUTO Episode 1.mp4');
+        state.files[fresh] = 8192;
+        downloads[1]?.finish(doneAt(fresh));
+        await settleResults();
+        expect(isSameFile).toHaveBeenCalledWith(FILE, join(FOLDER, 'NARUTO Episode 1.mp4'));
+        expect(removeFile).not.toHaveBeenCalled();
+        expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: join(FOLDER, 'NARUTO Episode 1.mp4') });
+    });
+
+    it('still knows the old video when the app dies in the middle', async () => {
+        const { db } = await replacing();
+        expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: FILE });
+        db.failInterrupted();
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+    });
+
+    it('keeps the old video when the new one cannot be moved into its place', async () => {
+        const { queue, downloads, db, state, moveFiles, removeFile } = await replacing();
+        moveFiles.mockImplementation(() => {
+            throw new Error('EBUSY');
+        });
+        const fresh = join(STAGING, 'Naruto Episode 1.mp4');
+        state.files[fresh] = 8192;
+        downloads[1]?.finish(doneAt(fresh));
+        await settleResults();
+        expect(removeFile).not.toHaveBeenCalled();
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+        expect(queue.list()).toMatchObject([{ status: 'error', error: { code: 'UNKNOWN', raw: 'EBUSY' } }]);
+    });
+
+    it.each([false, true])('keeps it when the app closes during the download (being paused: %s)', async (paused) => {
+        const { queue, downloads, db, state } = await replacing();
+        if (paused) {
+            queue.pause(1);
+        }
+        const closing = queue.shutdown();
+        downloads[1]?.finish({ status: 'cancelled' });
+        await closing;
+        await settleResults();
+        expect(state.files[FILE]).toBe(4096);
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+    });
+
+    it('stops the download when the episode is taken out of the library', async () => {
+        const { queue, downloads, db, removeDirectory } = await replacing();
+        queue.forget([1]);
+        expect(downloads[1]?.cancel).toHaveBeenCalledTimes(1);
+        expect(db.getEpisode(1)).toMatchObject(KEPT);
+        downloads[1]?.finish({ status: 'cancelled' });
+        await settleResults();
+        expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
     });
 });

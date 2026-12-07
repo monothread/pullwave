@@ -28,7 +28,7 @@ import type { AniCliCheck, ProgramTools } from './services/tools/programTools';
 import { probeAniCli } from './services/aniUpdateProbe';
 import type { MediaSource } from './services/mediaProtocol';
 import { createStreamHandler, resolveOriginHeader, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
-import { removeFiles } from './services/partialFiles';
+import { isSameFile, moveFilesVideoLast, removeDownloadLeftovers, removeFiles } from './services/partialFiles';
 import { refreshEpisodeMetadata } from './services/episodeMetadata';
 import { importLibrary } from './services/libraryImport';
 import { scanLibraryFolder, type ScanFileSystem } from './services/libraryScan';
@@ -187,11 +187,11 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         const provider = locator.readProvider(customScriptPath());
         if (provider !== null && provider !== syncedProvider) {
             syncedProvider = provider;
+            queue.discardPartials(db.animeOfOtherProvider(provider));
             db.invalidateOtherProvider(provider);
         }
         return provider;
     };
-    currentProvider();
     const checkScript: AniCliCheck = (scriptPath, onStep) => {
         const probeLocator = new AniCliLocator(
             { scriptsDir: options.scriptsDir, dataDir: join(animeDir, 'update-check') },
@@ -218,8 +218,8 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
     const queue = new AnimeDownloadQueue({
         db,
         sourceProvider: currentProvider,
-        search: (query) => {
-            return service.search(query);
+        search: (query, atLeast, signal) => {
+            return service.search(query, atLeast, signal);
         },
         download: (request) => {
             return service.download(request);
@@ -240,6 +240,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         removeFile: (path) => {
             rmSync(path, { force: true });
         },
+        removePartials: removeDownloadLeftovers,
+        moveFiles: moveFilesVideoLast,
+        isSameFile,
         onEpisodeDownloaded: (episodeId) => {
             const episode = db.getEpisode(episodeId);
             const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
@@ -268,6 +271,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             options.send(IPC.eventAnimeQueueHeld, held);
         }
     });
+    currentProvider();
     queue.restore();
     const downloadedFile = (episodeId: number): string | null => {
         const episode = db.getEpisode(episodeId);
@@ -657,6 +661,8 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                         refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
                     }
                 });
+                syncedProvider = null;
+                currentProvider();
                 return { ok: true, ...summary };
             },
             migrateFolder: async () => {
@@ -768,15 +774,14 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                         resolveSubtitles: (request) => {
                             return service.resolveSubtitles(request);
                         },
-                        search: (query) => {
-                            return service.search(query);
+                        search: (query, atLeast) => {
+                            return service.search(query, atLeast);
                         },
-                        sourceProvider: currentProvider,
-                        updateAnimeSource: (animeId, searchIndex, sourceId, sourceProvider) => {
-                            db.updateSearchIndex(animeId, searchIndex);
-                            if (sourceId !== null || sourceProvider !== null) {
-                                db.updateSourceIdentity(animeId, sourceId, sourceProvider);
-                            }
+                        anilistId: () => {
+                            return db.uniqueAnilistId(anime.id);
+                        },
+                        saveSource: (found) => {
+                            return db.saveSource(anime.id, found, currentProvider());
                         },
                         fetchText: options.fetchSubtitleText ?? ((url, referer, origin) => {
                             return fetchSubtitleText(url, referer, SUBTITLE_FETCH_TIMEOUT_MS, origin ?? null);

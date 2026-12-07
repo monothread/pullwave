@@ -12,6 +12,7 @@ export interface AnimeSearchResult {
 
 export type AniErrorCode =
     | 'NO_RESULTS'
+    | 'NOT_MATCHED'
     | 'BLOCKED'
     | 'HELPER_MISSING'
     | 'NETWORK'
@@ -20,6 +21,8 @@ export type AniErrorCode =
     | 'INVALID_SELECTION'
     | 'BINARY_MISSING'
     | 'UNKNOWN';
+
+export const NOT_MATCHED_ERROR: AniError = { code: 'NOT_MATCHED', raw: 'No result of the search is surely this anime.' };
 
 export function isSiteClosed(code: AniErrorCode): boolean {
     return code === 'BLOCKED' || code === 'HELPER_MISSING';

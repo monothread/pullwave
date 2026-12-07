@@ -10,6 +10,7 @@ export const WATCHED_RATIO = 0.75;
 
 const ERROR_KEYS: Record<AniErrorCode, MessageKey> = {
     NO_RESULTS: 'anime.error.NO_RESULTS',
+    NOT_MATCHED: 'anime.error.NOT_MATCHED',
     BLOCKED: 'anime.error.BLOCKED',
     HELPER_MISSING: 'anime.error.HELPER_MISSING',
     NETWORK: 'anime.error.NETWORK',

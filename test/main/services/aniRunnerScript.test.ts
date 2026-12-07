@@ -76,7 +76,7 @@ const AUDIO = 'https://cdn.example/aud/a0/index.m3u8';
 const download = (picture: string, audio: string): string => {
     return `ffmpeg -extension_picky 0 -referer "https://site.example/" -loglevel error -stats -i "${picture}" -extension_picky 0 -referer "https://site.example/" -i "${audio}" -c copy "$OUT/Reborn Episode 5.mp4"`;
 };
-const FETCH = (address: string, file: string, fragments = '4'): string[] => {
+const FETCH = (address: string, file: string, fragments = '16'): string[] => {
     return ['--referer', 'https://site.example/', address, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', fragments, '-o', file];
 };
 
@@ -199,8 +199,8 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             const run = runScript(shell, `${cmd}\nprintf 'exit %s\\n' "$?"`);
             const file = run.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
             expect(run.ytdlpCalls).toEqual([
-                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', PICTURE, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '4', '-o', `${file}.video.mp4`],
-                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', AUDIO, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '4', '-o', `${file}.audio.mp4`]
+                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', PICTURE, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '16', '-o', `${file}.video.mp4`],
+                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', AUDIO, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '16', '-o', `${file}.audio.mp4`]
             ]);
             expect(run.files).toEqual(['Reborn Episode 5.mp4']);
 
@@ -247,6 +247,8 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
         it.each([
             ['nothing got past the check yet', PAGE, {}],
             ['it goes to a video server, even with the site as its referer', ['-H', 'Referer: https://site.example/', 'https://cdn.example/master.m3u8'], CLEARED],
+            ['it goes to a subtitle server with the site as its referer', ['-fsSL', '-e', 'https://site.example/watch/1', 'https://subs.example/en.vtt'], CLEARED],
+            ['it goes to the site and to another server at once', ['https://site.example/en.vtt', 'https://subs.example/pt.vtt'], CLEARED],
             ['it goes to a host that only starts like the site', ['https://site.example.evil/search'], CLEARED]
         ])('leaves a request as it is when %s', (_case, args, env) => {
             expect(runCurl(args, env)).toEqual({ stdout: 'page|exit 7', calls: [args] });

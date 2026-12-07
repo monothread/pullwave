@@ -114,6 +114,34 @@ describe('createAnimeRuntime', () => {
         expect(runtime?.db.getEpisode(episode.id)?.status).toBe('cancelled');
     });
 
+    it('throws away the half of a download that came from another source, which would be joined to the new one, and nothing else', () => {
+        const { root, options: given } = options();
+        const previous = new AnimeDb(join(root, 'data', 'anime', 'anime.db'));
+        const add = (title: string, provider: string): string => {
+            const anime = previous.upsertAnime({ title, query: title, searchIndex: 1, sourceId: `${title}-1`, sourceProvider: provider });
+            previous.markPaused(previous.ensureEpisode(anime.id, '1').id);
+            const folder = join(root, 'Downloads', 'Pullwave Anime', title, 'Episode 1');
+            mkdirSync(folder, { recursive: true });
+            [`${title} Episode 1.mp4.part`, `${title} Episode 1.mp4.ytdl`, `${title} Episode 1.mp4.part-Frag7.part`, `${title} Episode 1.mp4.video.mp4`, `${title} Episode 1.mp4.audio.mp4.part`, `${title} Episode 1.import-mine.vtt`].forEach((name) => {
+                writeFileSync(join(folder, name), 'x');
+            });
+            return folder;
+        };
+        const old = add('Naruto', 'hianime.at');
+        const current = add('Bleach', 'miruro.cx');
+        previous.close();
+        const script = join(root, 'ani-cli');
+        writeFileSync(script, 'miruro_base="https://miruro.cx"\n');
+
+        const runtime = open({ ...given, customScriptPath: () => { return script; } });
+
+        expect(readdirSync(old)).toEqual(['Naruto Episode 1.import-mine.vtt']);
+        expect(readdirSync(current)).toHaveLength(6);
+        expect(runtime?.queue.list().map((job) => {
+            return [job.animeTitle, job.status];
+        })).toEqual([['Naruto', 'paused'], ['Bleach', 'paused']]);
+    });
+
     it('serves the video and the subtitles of a downloaded episode only', () => {
         const runtime = open(options().options);
         const db = runtime?.db as AnimeDb;
@@ -1413,6 +1441,18 @@ describe('createAnimeRuntime', () => {
             })).toMatchObject({ number: '2', status: 'done', sizeBytes: 6, positionSeconds: 50, watched: true });
         });
 
+        it('does not bring back the place an anime had in the search of another source', async () => {
+            const { root, options: given } = options();
+            const folder = folderOfAnime(root);
+            const script = join(root, 'ani-cli');
+            writeFileSync(script, 'miruro_base="https://miruro.cx"\n');
+            const runtime = open({ ...given, customScriptPath: () => { return script; }, chooseLibraryFolder: async () => { return folder; } });
+            await runtime?.handlers.importLibrary();
+            expect(runtime?.db.list().map((anime) => {
+                return [anime.title, anime.searchIndex];
+            })).toEqual([['Naruto', 0]]);
+        });
+
         it('writes the metadata of what it added, so the next time they are known exactly', async () => {
             const { root, options: given } = options();
             const folder = folderOfAnime(root);
@@ -1700,7 +1740,7 @@ describe('createAnimeRuntime', () => {
             });
         });
 
-        it('deletes only the video of an episode with no audio when it is downloaded again, and keeps what is beside it', async () => {
+        it('keeps the video of an episode with no audio, and what is beside it, when the new download cannot be made', async () => {
             const { runtime, db, paths, root } = withFiles(['one'], answering({}));
             const subtitle = join(root, 'one.vtt');
             writeFileSync(subtitle, 'WEBVTT');
@@ -1709,9 +1749,12 @@ describe('createAnimeRuntime', () => {
             runtime?.queue.redownload(1);
             await flush();
 
-            expect(existsSync(paths[0] as string)).toBe(false);
+            await vi.waitFor(() => {
+                expect(runtime?.queue.list()).toMatchObject([{ episodeId: 1, status: 'error' }]);
+            });
+            expect(existsSync(paths[0] as string)).toBe(true);
             expect(existsSync(subtitle)).toBe(true);
-            expect(db.getEpisode(1)).toMatchObject({ filePath: null, noAudio: false });
+            expect(db.getEpisode(1)).toMatchObject({ status: 'done', filePath: paths[0], noAudio: true });
         });
     });
 
