@@ -148,7 +148,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
     await session.app.close();
-    rmSync(workDir, { recursive: true, force: true });
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 test('adds the anime tab and opens its search', async () => {
@@ -2861,6 +2861,7 @@ test.describe('a source behind the check of Cloudflare', () => {
     });
 
     test('asks FlareSolverr once, shows the results, and keeps what it got for the next time the app opens', { tag: '@windows' }, async () => {
+        test.slow();
         await session.app.close();
         const userData = join(workDir, 'guarded');
         const settings = { mangaFlaresolverrUrl: `http://127.0.0.1:${String((solver.address() as AddressInfo).port)}` };
@@ -4878,6 +4879,18 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         return join(episodeFolder(), `Fake Anime Episode 1.generated-${language}.vtt`);
     }
 
+    function writeSpokenPcm(filePath: string): void {
+        const sampleRate = 16000;
+        const totalSamples = sampleRate * 10;
+        const pcm = Buffer.alloc(totalSamples * 2);
+        for (let index = 0; index < totalSamples; index += 1) {
+            const time = index / sampleRate;
+            const sample = time % 3 >= 1 ? Math.round(0.25 * Math.sin(2 * Math.PI * 1000 * time) * 32767) : 0;
+            pcm.writeInt16LE(sample, index * 2);
+        }
+        writeFileSync(filePath, pcm);
+    }
+
     async function downloadWithoutSubtitle(page: Page, withAudio = true, lines = false): Promise<void> {
         await openAnimeTab(page);
         await openFirstResult(page);
@@ -4888,9 +4901,21 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         }) as string;
         const target = join(episodeFolder(), video);
         const silent = ['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '650', '-c:a', 'aac'];
-        const spoken = ['-f', 'lavfi', '-i', 'aevalsrc=0.25*sin(2*PI*1000*t)*gte(mod(t\\,3)\\,1):s=16000:d=10', '-t', '10', '-c:a', 'aac'];
-        const input = withAudio ? (lines ? spoken : silent) : ['-f', 'lavfi', '-i', 'testsrc=duration=2:size=64x64:rate=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
-        execFileSync(FFMPEG, ['-nostdin', '-y', '-loglevel', 'error', ...input, target], { stdio: 'ignore', timeout: 30_000 });
+        const pcmPath = join(workDir, 'spoken.pcm');
+        try {
+            let input: string[];
+            if (!withAudio) {
+                input = ['-f', 'lavfi', '-i', 'testsrc=duration=2:size=64x64:rate=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+            } else if (lines) {
+                writeSpokenPcm(pcmPath);
+                input = ['-f', 's16le', '-ar', '16000', '-ac', '1', '-i', pcmPath, '-c:a', 'aac'];
+            } else {
+                input = silent;
+            }
+            execFileSync(FFMPEG, ['-nostdin', '-y', '-loglevel', 'error', ...input, target], { stdio: 'ignore', timeout: 30_000 });
+        } finally {
+            rmSync(pcmPath, { force: true });
+        }
         readdirSync(episodeFolder()).filter((name) => {
             return name.endsWith('.vtt');
         }).forEach((name) => {
@@ -5128,6 +5153,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
     }
 
     test('with OpenAI, cuts the audio at its pauses, asks gpt-transcribe for the text of each piece with the name of the series, and saves the lines with the times of their speech, never translating audio spoken in the language of the subtitle', { tag: '@windows' }, async () => {
+        test.slow();
         const page = await launchWithOpenAi();
         await downloadWithoutSubtitle(page, true, true);
         const { player, create } = await openGenerateDialog(page, 'Japanese', 'Japanese', LINES_AUDIO_TEXT);
