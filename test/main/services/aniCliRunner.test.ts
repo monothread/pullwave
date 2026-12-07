@@ -229,6 +229,7 @@ describe('runAniCli', () => {
             binary: 'busybox',
             args: [],
             env: ENV,
+            platform: 'linux',
             spawnFn: () => {
                 return fake.child;
             },
@@ -268,6 +269,7 @@ describe('runAniCli', () => {
             binary: 'busybox',
             args: [],
             env: ENV,
+            platform: 'linux',
             spawnFn: () => {
                 return fake.child;
             },
@@ -346,7 +348,15 @@ describe('runAniCli', () => {
 
     it('works without progress, part, joining and destination callbacks', async () => {
         const fake = createFakeChild();
-        const handle = runAniCli({ binary: 'busybox', args: [], env: ENV, spawnFn: () => { return fake.child; } });
+        const handle = runAniCli({
+            binary: 'busybox',
+            args: [],
+            env: ENV,
+            platform: 'linux',
+            spawnFn: () => {
+                return fake.child;
+            }
+        });
         fake.stdout.write('PULLWAVE_PART\t0\tvideo,audio\n');
         fake.stdout.write('PULLWAVE_JOIN\n');
         fake.stdout.write('[download] Destination: /a.mp4\n');
