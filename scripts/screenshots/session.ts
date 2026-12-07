@@ -108,7 +108,6 @@ export async function launch(assets: Assets, options: LaunchOptions = {}): Promi
             verifyLiveEnd: false,
             downloadDir: downloads,
             animeDownloadDir: animeFolder,
-            animeQuality: '720p',
             mangaDirectory: join(work, 'manga'),
             ...options.settings
         })

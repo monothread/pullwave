@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import type { AniCliInfo } from '@shared/anime';
+import type { SiteClearance } from './aniClearance';
 import { patchAniCli } from './aniPatches';
 import { providerOf } from './aniProvider';
 import { parseAniCliVersion } from './aniVersion';
@@ -90,6 +91,7 @@ export interface AniEnvOptions {
     player?: string;
     tools?: AniTools;
     searchMin?: number;
+    clearance?: SiteClearance | null;
 }
 
 export function readTextFile(path: string): string | null {
@@ -310,6 +312,11 @@ export class AniCliLocator {
         };
         if (options.searchMin !== undefined) {
             env[SEARCH_MIN_VARIABLE] = String(options.searchMin);
+        }
+        if (options.clearance) {
+            env.PULLWAVE_SITE = `https://${options.clearance.host}`;
+            env.PULLWAVE_SITE_COOKIE = options.clearance.cookie;
+            env.PULLWAVE_SITE_USER_AGENT = options.clearance.userAgent;
         }
         const passed = this.platform === 'win32' ? [...WINDOWS_SYSTEM_VARIABLES, 'HOME', 'LANG', 'LC_ALL'] : ['HOME', 'LANG', 'LC_ALL', 'TMPDIR'];
         passed.forEach((key) => {

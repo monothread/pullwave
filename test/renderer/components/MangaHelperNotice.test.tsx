@@ -67,7 +67,7 @@ describe('MangaHelperNotice', () => {
         expect(alert).toHaveTextContent('It is not ready: the sites that Cloudflare protects will not work until it is.');
         expect(alert).toHaveAttribute('title', 'raw detail');
         expect(screen.getByText(hint)).toBeInTheDocument();
-        expect(screen.getByText('Or give the address of a FlareSolverr you already run, in SETTINGS → MANGA.')).toBeInTheDocument();
+        expect(screen.getByText('Or give the address of a FlareSolverr you already run, in SETTINGS (GLOBAL).')).toBeInTheDocument();
         expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     });
 
@@ -83,7 +83,7 @@ describe('MangaHelperNotice', () => {
         const alert = screen.getByRole('alert');
         expect(alert).toHaveTextContent('FlareSolverr did not start in Docker, so the sites that Cloudflare protects will not work.');
         expect(alert).toHaveAttribute('title', 'port is already allocated');
-        expect(screen.getByText('Or give the address of a FlareSolverr you already run, in SETTINGS → MANGA.')).toBeInTheDocument();
+        expect(screen.getByText('Or give the address of a FlareSolverr you already run, in SETTINGS (GLOBAL).')).toBeInTheDocument();
     });
 
     it('shows nothing when the image is there and no problem was found', () => {

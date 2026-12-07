@@ -37,6 +37,7 @@ export const SELECTION_PART = [
 
 export const SUBTITLE_SAVE_LINE =
     '    [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$download_dir/$_name.vtt"';
+export const SUBTITLE_SAVE_LINE_WITH_RETRY = SUBTITLE_SAVE_LINE.replace('--max-time 10', '--retry 3 --retry-delay 1 --retry-all-errors --max-time 10');
 export const YTDLP_LINE =
     '    { [ -z "$audio_link" ] || ! command -v "ffmpeg" >/dev/null; } && command -v "yt-dlp" >/dev/null && yt-dlp --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3 && return 0';
 export const FFMPEG_LINE =

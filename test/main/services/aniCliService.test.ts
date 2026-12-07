@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { patchAniCli } from '@main/services/aniPatches';
 import { SELECTION_LINES } from '../../helpers/aniCliScripts';
 import { MAX_SEARCH_RESULTS, type AniRunResult } from '@shared/anime';
+import type { AniClearance, SiteClearance } from '@main/services/aniClearance';
 import { AniCliLocator, type AniLocations, type AniPrograms, type AniTools, type AniToolsFs } from '@main/services/aniCliLocator';
 import { AniCliService, type AniDownloadOptions } from '@main/services/aniCliService';
 import type { AniRunHandle, AniRunOptions, AniRunOutcome, MenuChoice } from '@main/services/aniCliRunner';
@@ -62,6 +63,7 @@ interface Setup {
 interface SetupOptions {
     subtitleLabels?: () => string[];
     scriptText?: string;
+    clearance?: Pick<AniClearance, 'current' | 'renew'>;
 }
 
 const ALL_INSTALLED: AniPrograms = {
@@ -122,7 +124,7 @@ function setup(results: Array<AniRunResult<AniRunOutcome>>, scriptExists: Array<
         const next = queue.shift() ?? done(outcome());
         return { result: Promise.resolve(next), cancel };
     });
-    const service = new AniCliService({ locator, customScriptPath: () => { return ''; }, tools: () => { return TOOLS; }, subtitleLabels: options.subtitleLabels, run });
+    const service = new AniCliService({ locator, customScriptPath: () => { return ''; }, tools: () => { return TOOLS; }, subtitleLabels: options.subtitleLabels, clearance: options.clearance, run });
     return {
         service,
         run,
@@ -136,12 +138,64 @@ function setup(results: Array<AniRunResult<AniRunOutcome>>, scriptExists: Array<
     };
 }
 
+describe('AniCliService and a source behind the check of Cloudflare', () => {
+    const SITE_SCRIPT = 'miruro_base="https://miruro.cx"\n';
+    const BLOCKED = done(outcome({ output: 'Blocked by cloudflare.' }));
+    const OLD: SiteClearance = { host: 'miruro.cx', cookie: 'cf_clearance=old', userAgent: 'Browser 0' };
+    const NEW: SiteClearance = { host: 'miruro.cx', cookie: 'cf_clearance=new', userAgent: 'Browser 1' };
+
+    function cleared(first: SiteClearance | null) {
+        return {
+            current: vi.fn<AniClearance['current']>().mockReturnValueOnce(first).mockReturnValue(NEW),
+            renew: vi.fn<AniClearance['renew']>().mockResolvedValue(null)
+        };
+    }
+
+    it('runs with what is kept, and when it is refused renews it and runs the same again', async () => {
+        const clearance = cleared(OLD);
+        const { service, callsOf } = setup([BLOCKED, done(outcome({ menuChoices: animeChoices('Naruto') }))], [true], { scriptText: SITE_SCRIPT, clearance });
+        expect(await service.search('naruto')).toEqual({ status: 'done', value: [{ index: 1, title: 'Naruto' }] });
+        const [first, second] = callsOf();
+        expect(first?.env).toMatchObject({ PULLWAVE_SITE: 'https://miruro.cx', PULLWAVE_SITE_COOKIE: 'cf_clearance=old', PULLWAVE_SITE_USER_AGENT: 'Browser 0' });
+        expect(second?.env).toMatchObject({ PULLWAVE_SITE: 'https://miruro.cx', PULLWAVE_SITE_COOKIE: 'cf_clearance=new', PULLWAVE_SITE_USER_AGENT: 'Browser 1' });
+        expect(second?.args).toEqual(first?.args);
+        expect(clearance.current.mock.calls).toEqual([['miruro.cx'], ['miruro.cx']]);
+        expect(clearance.renew.mock.calls).toEqual([['miruro.cx', OLD]]);
+    });
+
+    it('does the same for a download, which keeps telling its progress', async () => {
+        const clearance = cleared(null);
+        const onProgress = vi.fn();
+        const { service, callsOf } = setup([BLOCKED, done(outcome({ exitCode: 0, destination: '/d/1.mp4' }))], [true], { scriptText: SITE_SCRIPT, clearance });
+        expect(await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d', onProgress }).result).toEqual({ status: 'done', value: { filePath: '/d/1.mp4' } });
+        expect(callsOf()[0]?.env).not.toHaveProperty('PULLWAVE_SITE_COOKIE');
+        expect(callsOf()[1]?.onProgress).toBe(onProgress);
+        expect(clearance.renew.mock.calls).toEqual([['miruro.cx', null]]);
+    });
+
+    it('gives the reason when it cannot be renewed', async () => {
+        const clearance = cleared(null);
+        clearance.renew.mockResolvedValue({ code: 'HELPER_MISSING', raw: 'no docker' });
+        const { service, run } = setup([BLOCKED], [true], { scriptText: SITE_SCRIPT, clearance });
+        expect(await service.episodes('naruto', 1)).toEqual({ status: 'error', error: { code: 'HELPER_MISSING', raw: 'no docker' } });
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it('only says it was blocked when the site of the script is not known', async () => {
+        const clearance = cleared(null);
+        const { service, run } = setup([BLOCKED], [true], { scriptText: 'no site here', clearance });
+        expect(await service.search('naruto')).toMatchObject({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(clearance.renew).not.toHaveBeenCalled();
+    });
+});
+
 describe('AniCliService subtitles', () => {
     const PATCHABLE = ['# header', 'miruro_media() {', SELECTION_LINES, '}'].join('\n');
 
     it('passes the languages to try to ani-cli', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0 }))], [true], { subtitleLabels: () => { return ['Portuguese', 'English']; } });
-        await service.download({ query: 'naruto', index: 1, episode: '1', quality: 'best', downloadDir: '/d' }).result;
+        await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d' }).result;
         expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SUB_LABELS: 'Portuguese|English' });
     });
 
@@ -153,21 +207,21 @@ describe('AniCliService subtitles', () => {
 
     it('runs the patched copy of the script when it can be patched', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0 }))], [true], { scriptText: PATCHABLE });
-        await service.download({ query: 'naruto', index: 1, episode: '1', quality: 'best', downloadDir: '/d' }).result;
+        await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d' }).result;
         const patched = patchAniCli(PATCHABLE) as string;
         expect(callsOf()[0]?.args.slice(0, 3)).toEqual(['sh', RUNNER, `/data/anime/ani-cli.${createHash('sha256').update(patched).digest('hex').slice(0, 16)}.patched`]);
     });
 
     it('runs the script as it is when it cannot be patched', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0 }))], [true], { scriptText: 'something else' });
-        await service.download({ query: 'naruto', index: 1, episode: '1', quality: 'best', downloadDir: '/d' }).result;
+        await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d' }).result;
         expect(callsOf()[0]?.args.slice(0, 3)).toEqual(['sh', RUNNER, SCRIPT]);
     });
 });
 
 describe('AniCliService.resolveSubtitles', () => {
     const LINK = 'https://hls.example.top/v/abc/1080/index.m3u8';
-    const request = { query: 'naruto', index: 2, episode: '4', quality: '720p' };
+    const request = { query: 'naruto', index: 2, episode: '4' };
     const ENGLISH = '{"label":"English","src":"https://s/en.vtt","default":true}';
     const PORTUGUESE = '{"label":"Portuguese","src":"https://s/pt.vtt"}';
     const printed = ['All links:', `1080 >${LINK}`, 'Selected link:', LINK, 'Subtitles:', 'https://s/en.vtt', 'Referer:', 'https://embed.example/', 'Subtitle list:', ENGLISH, PORTUGUESE].join('\n');
@@ -185,14 +239,14 @@ describe('AniCliService.resolveSubtitles', () => {
             }
         });
         const [call] = callsOf();
-        expect(call?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '2', '-e', '4', '-q', '720p', 'naruto']);
+        expect(call?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '2', '-e', '4', '-q', 'best', 'naruto']);
         expect(call?.env).toMatchObject({ ANI_CLI_PLAYER: 'debug', ANI_CLI_MODE: 'sub', ANI_CLI_DOWNLOAD_DIR: '.', PULLWAVE_SEARCH_MIN: '2' });
     });
 
     it('asks ani-cli to read the search up to the position of the anime whose subtitles are asked for', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0, output: printed }))]);
         await service.resolveSubtitles({ ...request, index: 33 });
-        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '33', '-e', '4', '-q', '720p', 'naruto']);
+        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '33', '-e', '4', '-q', 'best', 'naruto']);
         expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SEARCH_MIN: '33' });
     });
 
@@ -237,7 +291,7 @@ describe('AniCliService.resolveSubtitles', () => {
 
 describe('AniCliService.resolveStream', () => {
     const LINK = 'https://hls.example.top/v/abc/1080/index.m3u8';
-    const request = { query: 'naruto', index: 2, episode: '4', quality: '720p' };
+    const request = { query: 'naruto', index: 2, episode: '4' };
     const printed = ['All links:', `1080 >${LINK}`, 'Selected link:', LINK, 'Subtitles:', 'https://s/pt.vtt', 'Referer:', 'https://embed.example/'].join('\n');
 
     it('asks ani-cli to print the address, without downloading, and reads it', async () => {
@@ -245,14 +299,14 @@ describe('AniCliService.resolveStream', () => {
         expect(await service.resolveStream(request)).toEqual({ status: 'done', value: { url: LINK, subtitleUrl: 'https://s/pt.vtt', referer: 'https://embed.example/', subtitles: [] } });
 
         const [call] = callsOf();
-        expect(call?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '2', '-e', '4', '-q', '720p', 'naruto']);
+        expect(call?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '2', '-e', '4', '-q', 'best', 'naruto']);
         expect(call?.env).toMatchObject({ ANI_CLI_PLAYER: 'debug', ANI_CLI_MODE: 'sub', ANI_CLI_DOWNLOAD_DIR: '.', PULLWAVE_SEARCH_MIN: '2' });
     });
 
     it('asks ani-cli to read the search up to the position of the anime to watch', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0, output: printed }))]);
         await service.resolveStream({ ...request, index: 33 });
-        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '33', '-e', '4', '-q', '720p', 'naruto']);
+        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-S', '33', '-e', '4', '-q', 'best', 'naruto']);
         expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SEARCH_MIN: '33' });
     });
 
@@ -594,7 +648,6 @@ describe('AniCliService.download', () => {
         query: 'cyberpunk edgerunners',
         index: 1,
         episode: '3',
-        quality: '720p',
         downloadDir: '/home/me/Anime'
     };
 
@@ -604,14 +657,14 @@ describe('AniCliService.download', () => {
 
         expect(await handle.result).toEqual({ status: 'done', value: { filePath: '/home/me/Anime/Cyberpunk_ Edgerunners Episode 3.mp4' } });
         expect(prepareTools).toHaveBeenCalledWith(TOOLS);
-        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-d', '-S', '1', '-e', '3', '-q', '720p', 'cyberpunk edgerunners']);
+        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-d', '-S', '1', '-e', '3', '-q', 'best', 'cyberpunk edgerunners']);
         expect(callsOf()[0]?.env).toMatchObject({ ANI_CLI_MODE: 'sub', ANI_CLI_DOWNLOAD_DIR: '/home/me/Anime', ANI_CLI_TMP_DIR: '/home/me/Anime', PULLWAVE_SEARCH_MIN: '1' });
     });
 
     it('asks ani-cli to read the search up to the position of the anime to download', async () => {
         const { service, callsOf } = setup([done(outcome({ exitCode: 0 }))]);
         await service.download({ ...request, index: 61 }).result;
-        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-d', '-S', '61', '-e', '3', '-q', '720p', 'cyberpunk edgerunners']);
+        expect(callsOf()[0]?.args).toEqual(['sh', RUNNER, SCRIPT, '-d', '-S', '61', '-e', '3', '-q', 'best', 'cyberpunk edgerunners']);
         expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SEARCH_MIN: '61' });
     });
 

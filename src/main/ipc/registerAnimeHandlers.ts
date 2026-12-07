@@ -61,7 +61,6 @@ export interface AnimeHandlerDependencies {
     updates: Pick<AnimeUpdateChecker, 'checkNow' | 'checkAnime' | 'state'>;
     schedule: { list: (request: AnimeScheduleRequest) => Promise<AnimeScheduleResponse> };
     streams: Pick<StreamSessions, 'create' | 'close'>;
-    streamQuality: () => string;
     queue: AnimeDownloadQueue;
     db: AnimeDb;
     removeFiles: (paths: string[]) => void;
@@ -735,7 +734,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (query === null || typeof index !== 'number' || !isValidIndex(index) || !isValidEpisode(episode)) {
             return invalid('The search, the position or the episode is invalid.');
         }
-        const result = await service.resolveStream({ query, index, episode, quality: deps.streamQuality() });
+        const result = await service.resolveStream({ query, index, episode });
         if (result.status === 'done') {
             return { ok: true, stream: deps.streams.create(result.value) };
         }

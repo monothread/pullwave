@@ -156,7 +156,6 @@ describe('AnimeDownloadQueue.enqueue', () => {
             query: 'naruto',
             index: 2,
             episode: '1',
-            quality: 'best',
             downloadDir: join(DOWNLOADS, DEFAULT_ANIME_FOLDER, 'Naruto', 'Episode 1')
         });
         expect(downloads[1]?.options.episode).toBe('2');
@@ -172,10 +171,10 @@ describe('AnimeDownloadQueue.enqueue', () => {
         expect(queue.pendingCount()).toBe(3);
     });
 
-    it('uses the folder, the quality and the audio chosen', () => {
-        const { queue, downloads } = setup({ animeDownloadDir: '/media/anime', animeQuality: '720p' });
+    it('uses the folder chosen', () => {
+        const { queue, downloads } = setup({ animeDownloadDir: '/media/anime' });
         queue.enqueue({ ...REQUEST, episodes: ['1'] });
-        expect(downloads[0]?.options).toMatchObject({ quality: '720p', downloadDir: join('/media/anime', 'Naruto', 'Episode 1') });
+        expect(downloads[0]?.options).toMatchObject({ downloadDir: join('/media/anime', 'Naruto', 'Episode 1') });
     });
 
     it('names the folder after the anime without forbidden characters', () => {
@@ -724,7 +723,6 @@ describe('AnimeDownloadQueue.redownload', () => {
             query: 'naruto',
             index: 2,
             episode: '1',
-            quality: DEFAULT_SETTINGS.animeQuality,
             downloadDir: downloads[0]?.options.downloadDir
         });
         expect(db.getEpisode(1)).toMatchObject({ status: 'downloading', filePath: null, sizeBytes: null, error: null });
@@ -2625,14 +2623,14 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(downloads[1]?.options.episode).toBe('2');
     });
 
-    it('fails immediately on BLOCKED and holds remaining queued episodes without retrying', async () => {
+    it.each(['BLOCKED', 'HELPER_MISSING'] as const)('fails immediately on %s and holds remaining queued episodes without retrying', async (code) => {
         const { queue, downloads, db, heldChanges } = setup({ maxConcurrent: 1 });
         queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
 
-        downloads[0]?.finish({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        downloads[0]?.finish({ status: 'error', error: { code, raw: 'Blocked by cloudflare.' } });
         await settleResults();
 
-        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code, raw: 'Blocked by cloudflare.' } });
         expect(downloads).toHaveLength(1);
         expect(queue.isHeld()).toBe(true);
         expect(heldChanges).toEqual([true]);

@@ -99,7 +99,7 @@ describe('MangaPanel', () => {
         await user.click(screen.getByRole('button', { name: 'SETTINGS' }));
         expect(await screen.findByLabelText('Manga folder')).toBeInTheDocument();
         expect(screen.getByText('Extension stores')).toBeInTheDocument();
-        expect(screen.getByText('FlareSolverr (sites protected by Cloudflare)')).toBeInTheDocument();
+        expect(screen.queryByText('FlareSolverr (sites protected by Cloudflare)')).not.toBeInTheDocument();
         expect(useMangaStore.getState().view).toBe('settings');
     });
 

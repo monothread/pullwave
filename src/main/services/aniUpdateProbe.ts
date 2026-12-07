@@ -1,7 +1,6 @@
 import type { AniError, AniRunResult, AnimeSearchResult } from '@shared/anime';
 import type { AniCliUpdateStep } from '@shared/tools';
 import type { AniCliService } from './aniCliService';
-import { DEFAULT_ANIME_QUALITY } from './aniArgsBuilder';
 import { comparableTitle } from './animeSourceMatch';
 
 export const PROBE_QUERY = 'kaiju girl caramelise';
@@ -54,7 +53,7 @@ export async function probeAniCli(service: AniProbeService, onStep: (step: AniPr
     }
     onStep('episode');
     const stream = valueOf(
-        await service.resolveStream({ query: PROBE_QUERY, index: anime.index, episode: PROBE_EPISODE, quality: DEFAULT_ANIME_QUALITY }),
+        await service.resolveStream({ query: PROBE_QUERY, index: anime.index, episode: PROBE_EPISODE }),
         'episode',
         'The stream of the episode'
     );

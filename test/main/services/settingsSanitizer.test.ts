@@ -49,7 +49,6 @@ describe('sanitizeSettings', () => {
             verifyLiveEndSeconds: 45,
             extraArgs: '--no-mtime',
             animeDownloadDir: '/media/anime',
-            animeQuality: '720p',
             animeSubtitles: 'Portuguese',
             animeCheckNewEpisodes: false,
             animeAutoDownloadNew: true,
@@ -265,18 +264,16 @@ describe('sanitizeSettings', () => {
         expect(sanitizeSettings({ startTab })).not.toHaveProperty('startTab');
     });
 
-    it('has the anime settings default to the best quality, subtitled, in the default folder', () => {
-        expect(DEFAULT_SETTINGS).toMatchObject({ animeDownloadDir: '', animeQuality: 'best' });
-        expect(sanitizeSettings({})).toMatchObject({ animeDownloadDir: '', animeQuality: 'best' });
+    it('has the anime settings default to the default folder, with no choice of audio or quality', () => {
+        expect(DEFAULT_SETTINGS).toMatchObject({ animeDownloadDir: '' });
+        expect(sanitizeSettings({})).toMatchObject({ animeDownloadDir: '' });
         expect('animeAudio' in DEFAULT_SETTINGS).toBe(false);
+        expect('animeQuality' in DEFAULT_SETTINGS).toBe(false);
     });
 
-    it.each(['best', '1080p', '720p', '480p', '360p', 'worst'])('keeps the anime quality "%s"', (animeQuality) => {
-        expect(sanitizeSettings({ animeQuality }).animeQuality).toBe(animeQuality);
-    });
-
-    it.each(['4k', '720', 'BEST', '', 720, null])('falls back to "best" for the invalid anime quality %j', (animeQuality) => {
-        expect(sanitizeSettings({ animeQuality }).animeQuality).toBe('best');
+    it.each(['best', '1080p', '720p', '480p', '360p', 'worst'])('drops the anime quality "%s" of the settings kept before (the anime always comes in the best one)', (animeQuality) => {
+        expect(sanitizeSettings({ animeQuality })).toEqual(sanitizeSettings({}));
+        expect(sanitizeSettings({ animeQuality })).not.toHaveProperty('animeQuality');
     });
 
     it.each(['sub', 'dub', 'both'])('drops the anime audio "%s" of the settings kept before (the app only has the subtitled anime)', (animeAudio) => {

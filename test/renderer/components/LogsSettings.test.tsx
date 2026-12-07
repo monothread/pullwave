@@ -20,7 +20,7 @@ beforeEach(() => {
 
 describe('LOG_SOURCES_BY_SCOPE', () => {
     it('gives each place of the settings the programs of its section', () => {
-        expect(LOG_SOURCES_BY_SCOPE).toEqual({ global: ['ffmpeg'], downloads: ['yt-dlp'], anime: ['ani-cli'], manga: ['suwayomi', 'flaresolverr'] });
+        expect(LOG_SOURCES_BY_SCOPE).toEqual({ global: ['ffmpeg', 'flaresolverr'], downloads: ['yt-dlp'], anime: ['ani-cli'], manga: ['suwayomi'] });
     });
 });
 
@@ -37,10 +37,10 @@ describe('LogsSettings', () => {
     });
 
     it.each<[SettingsScope, string, string[]]>([
-        ['global', 'LOGS — ffmpeg', ['ffmpeg']],
+        ['global', 'LOGS — ffmpeg · FlareSolverr', ['ffmpeg']],
         ['downloads', 'LOGS — yt-dlp', ['yt-dlp']],
         ['anime', 'LOGS — ani-cli', ['ani-cli']],
-        ['manga', 'LOGS — Suwayomi · FlareSolverr', ['suwayomi']]
+        ['manga', 'LOGS — Suwayomi', ['suwayomi']]
     ])('opens the window of the logs of the %s settings', async (scope, heading, watched) => {
         const user = userEvent.setup();
         render(<LogsSettings scope={scope} />);

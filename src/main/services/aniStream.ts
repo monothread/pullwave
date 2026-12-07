@@ -1,4 +1,4 @@
-import { sanitizeQuery } from './aniArgsBuilder';
+import { ANIME_QUALITY, sanitizeQuery } from './aniArgsBuilder';
 
 export interface ResolvedStream {
     url: string;
@@ -81,8 +81,8 @@ export function parseSubtitleList(output: string): ResolvedSubtitles {
     return { referer: valueAfter(lines, 'Referer:'), ...(origin === null ? {} : { origin }), subtitles };
 }
 
-export function buildStreamArgs(query: string, index: number, episode: string, quality: string): string[] {
-    return ['-S', String(index), '-e', episode, '-q', quality, sanitizeQuery(query)];
+export function buildStreamArgs(query: string, index: number, episode: string): string[] {
+    return ['-S', String(index), '-e', episode, '-q', ANIME_QUALITY, sanitizeQuery(query)];
 }
 
 function valueAfter(lines: readonly string[], marker: string): string | null {

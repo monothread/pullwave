@@ -27,7 +27,7 @@ export function pullPercent(before: number, layers: number, downloaded: number, 
 
 export class FlareSolverrDockerError extends Error {
     constructor(
-        readonly code: 'NO_DOCKER' | 'PULL_FAILED' | 'START_FAILED',
+        readonly code: 'DISABLED' | 'NO_DOCKER' | 'PULL_FAILED' | 'START_FAILED',
         message: string
     ) {
         super(message);

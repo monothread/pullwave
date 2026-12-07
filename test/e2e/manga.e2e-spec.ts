@@ -1002,10 +1002,13 @@ test.describe('manga section', () => {
         await expect(session.page.getByRole('button', { name: '← SOURCES' })).toBeVisible();
     });
 
-    test('installs the helper for Cloudflare from the settings, with the warning that Docker is needed', async () => {
+    test('installs the helper for Cloudflare from the global settings, with the warning that Docker is needed, and not from the ones of the manga', async () => {
         session = await launch();
         await openManga(session.page);
         await goTo(session.page, 'SETTINGS');
+        await expect(session.page.getByLabel('Manga folder')).toBeVisible();
+        await expect(session.page.getByTestId('manga-helper-docker')).toHaveCount(0);
+        await session.page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
         await expect(session.page.getByTestId('manga-helper-docker')).toContainText('Docker must be installed and running.');
         await expect(session.page.getByText('Not installed. Only the sites protected by Cloudflare need it.')).toBeVisible();
         await session.page.getByRole('button', { name: 'INSTALL', exact: true }).click();

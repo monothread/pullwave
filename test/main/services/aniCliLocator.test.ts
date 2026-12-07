@@ -488,6 +488,19 @@ describe('AniCliLocator.env', () => {
         });
     });
 
+    it('gives ani-cli what got past the check of the site, and nothing while there is none', () => {
+        const clearance = { host: 'miruro.cx', cookie: 'cf_clearance=abc', userAgent: 'Browser 1' };
+        expect(locator.env({ downloadDir: '.', subtitleLabels: [], clearance }, {})).toMatchObject({
+            PULLWAVE_SITE: 'https://miruro.cx',
+            PULLWAVE_SITE_COOKIE: 'cf_clearance=abc',
+            PULLWAVE_SITE_USER_AGENT: 'Browser 1'
+        });
+        const without = locator.env({ downloadDir: '.', subtitleLabels: [], clearance: null }, { PULLWAVE_SITE: 'https://leak.example', PULLWAVE_SITE_COOKIE: 'leak', PULLWAVE_SITE_USER_AGENT: 'leak' });
+        ['PULLWAVE_SITE', 'PULLWAVE_SITE_COOKIE', 'PULLWAVE_SITE_USER_AGENT'].forEach((name) => {
+            expect(without).not.toHaveProperty(name);
+        });
+    });
+
     it('passes on only the variables ani-cli and yt-dlp need', () => {
         const env = locator.env({ downloadDir: '.', subtitleLabels: [] }, { HOME: '/h', LC_ALL: 'C', TMPDIR: '/t', PATH: '/usr/bin', DISPLAY: ':0' });
         expect(env.HOME).toBe('/h');

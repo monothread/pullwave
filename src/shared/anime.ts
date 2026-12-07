@@ -13,12 +13,17 @@ export interface AnimeSearchResult {
 export type AniErrorCode =
     | 'NO_RESULTS'
     | 'BLOCKED'
+    | 'HELPER_MISSING'
     | 'NETWORK'
     | 'NO_SOURCES'
     | 'EPISODE_NOT_RELEASED'
     | 'INVALID_SELECTION'
     | 'BINARY_MISSING'
     | 'UNKNOWN';
+
+export function isSiteClosed(code: AniErrorCode): boolean {
+    return code === 'BLOCKED' || code === 'HELPER_MISSING';
+}
 
 export interface AniError {
     code: AniErrorCode;
@@ -39,10 +44,6 @@ export interface AniPartStart {
 }
 
 export type AniRunResult<T> = { status: 'done'; value: T } | { status: 'error'; error: AniError } | { status: 'cancelled' };
-
-export const ANIME_QUALITIES = ['best', '1080p', '720p', '480p', '360p', 'worst'] as const;
-export type AnimeQuality = (typeof ANIME_QUALITIES)[number];
-export const DEFAULT_ANIME_QUALITY_SETTING: AnimeQuality = 'best';
 
 export const ANIME_SUBTITLE_LANGUAGES = ['English', 'Portuguese', 'Spanish', 'French', 'German', 'Italian', 'Russian'] as const;
 export const ANIME_SUBTITLE_SETTINGS = ['auto', 'default', ...ANIME_SUBTITLE_LANGUAGES] as const;

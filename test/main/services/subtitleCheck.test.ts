@@ -73,9 +73,6 @@ function setup(contents: Record<string, string>, answer: AniRunResult<ResolvedSu
         dependencies: {
             resolveSubtitles,
             search,
-            quality: () => {
-                return '720p';
-            },
             fetchText,
             files
         },
@@ -91,11 +88,11 @@ const file = (name: string): string => {
 };
 
 describe('checkSubtitles', () => {
-    it('asks the source about the episode with what the library keeps, and the quality of the settings', async () => {
+    it('asks the source about the episode with what the library keeps', async () => {
         const { dependencies, resolveSubtitles } = setup({}, offered());
         await checkSubtitles(anime, episode, dependencies);
         expect(resolveSubtitles).toHaveBeenCalledTimes(1);
-        expect(resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1', quality: '720p' });
+        expect(resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1' });
     });
 
     it('saves next to the video the subtitles the source offers that the episode does not have, and says which', async () => {
@@ -239,7 +236,7 @@ describe('checkSubtitles', () => {
             await checkSubtitles(unknown, episode, dependencies);
             expect(search).toHaveBeenCalledTimes(1);
             expect(search).toHaveBeenCalledWith('naruto');
-            expect(resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 5, episode: '1', quality: '720p' });
+            expect(resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 5, episode: '1' });
         });
 
         it('does not search when the position is kept', async () => {
@@ -306,7 +303,7 @@ describe('checkSubtitles', () => {
             });
             const updateById = vi.fn();
             await checkSubtitles({ ...unknown, sourceId: '20:miruro:20' }, episode, { ...byId.dependencies, updateAnimeSource: updateById });
-            expect(byId.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 3, episode: '1', quality: '720p' });
+            expect(byId.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 3, episode: '1' });
             expect(updateById).toHaveBeenCalledWith(unknown.id, 3, '20:miruro:20', null);
 
             const byNormalized = setup({}, offered());
@@ -315,7 +312,7 @@ describe('checkSubtitles', () => {
                 value: [{ index: 2, title: 'NARUTO: Shippuden!', sourceId: '1735:miruro:1735' }]
             });
             await checkSubtitles({ ...unknown, title: 'Naruto Shippuden' }, episode, byNormalized.dependencies);
-            expect(byNormalized.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1', quality: '720p' });
+            expect(byNormalized.resolveSubtitles).toHaveBeenCalledWith({ query: 'naruto', index: 2, episode: '1' });
         });
     });
 });

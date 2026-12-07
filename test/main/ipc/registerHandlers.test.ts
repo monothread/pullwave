@@ -143,11 +143,11 @@ describe('registerHandlers', () => {
             call(IPC.settingsSave, { ...DEFAULT_SETTINGS, animeDownloadDir: '/library' });
             locked = true;
 
-            const saved = call(IPC.settingsSave, { ...DEFAULT_SETTINGS, animeDownloadDir: '/elsewhere', closeToTray: true, animeQuality: '720p' });
+            const saved = call(IPC.settingsSave, { ...DEFAULT_SETTINGS, animeDownloadDir: '/elsewhere', closeToTray: true });
 
-            expect(saved).toEqual({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true, animeQuality: '720p' });
-            expect(settingsStore.get()).toEqual({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true, animeQuality: '720p' });
-            expect(onSettingsSaved).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true, animeQuality: '720p' });
+            expect(saved).toEqual({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true });
+            expect(settingsStore.get()).toEqual({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true });
+            expect(onSettingsSaved).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, animeDownloadDir: '/library', closeToTray: true });
         });
 
         it('stays empty (the default folder) while it is locked', () => {

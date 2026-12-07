@@ -219,16 +219,23 @@ test('filters, searches and clears the log of yt-dlp', async () => {
     await expect(dialog).toBeHidden();
 });
 
-test('opens the log of ffmpeg in the settings of the whole app, and answers no lines for something that is not a program', async () => {
+test('opens the logs of ffmpeg and FlareSolverr in the settings of the whole app, one tab each, and answers no lines for something that is not a program', async () => {
     const { page } = session;
     await page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
     await page.getByRole('button', { name: 'VIEW LOGS', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'LOGS — ffmpeg' });
+    const dialog = page.getByRole('dialog', { name: 'LOGS — ffmpeg · FlareSolverr' });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('tablist')).toHaveCount(0);
+    const tabs = dialog.getByRole('tablist', { name: 'Programs' }).getByRole('tab');
+    await expect(tabs).toHaveText(['ffmpeg', 'FlareSolverr']);
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByText(EMPTY_TEXT)).toBeVisible();
     expect(await snapshot(page, 'ffmpeg')).toEqual([]);
     expect(await snapshot(page, 'docker')).toEqual([]);
+    await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
+    await expect(dialog.getByText(EMPTY_TEXT)).toBeVisible();
+    expect(await snapshot(page, 'flaresolverr')).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 });
@@ -244,22 +251,15 @@ test('opens the log of ani-cli in the anime settings', async () => {
     await expect(dialog.getByText(EMPTY_TEXT)).toBeVisible();
 });
 
-test('opens the logs of Suwayomi and FlareSolverr in the manga settings, one tab each', async () => {
+test('opens the log of Suwayomi in the manga settings', async () => {
     const { page } = session;
     await page.getByRole('button', { name: 'MANGA', exact: true }).click();
     await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
     await page.getByRole('button', { name: 'VIEW LOGS', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'LOGS — Suwayomi · FlareSolverr' });
+    const dialog = page.getByRole('dialog', { name: 'LOGS — Suwayomi' });
     await expect(dialog).toBeVisible();
-    const tabs = dialog.getByRole('tablist', { name: 'Programs' }).getByRole('tab');
-    await expect(tabs).toHaveText(['Suwayomi', 'FlareSolverr']);
-    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByRole('tablist')).toHaveCount(0);
     await expect(dialog.getByText(EMPTY_TEXT)).toBeVisible();
     expect(await snapshot(page, 'suwayomi')).toEqual([]);
-    await tabs.nth(1).click();
-    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
-    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false');
-    await expect(dialog.getByText(EMPTY_TEXT)).toBeVisible();
-    expect(await snapshot(page, 'flaresolverr')).toEqual([]);
     expect(existsSync(join(session.userData, 'manga', 'tools'))).toBe(false);
 });

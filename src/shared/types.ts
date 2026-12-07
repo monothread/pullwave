@@ -45,7 +45,6 @@ import type {
     AnimeStreamRequest,
     AnimeStreamResponse,
     AnimeUpdateEntry,
-    AnimeQuality,
     AnimeSubtitleSetting,
     LibraryAnime
 } from './anime';
@@ -203,7 +202,6 @@ export interface Settings {
     timeZone: string;
     extraArgs: string;
     animeDownloadDir: string;
-    animeQuality: AnimeQuality;
     animeSubtitles: AnimeSubtitleSetting;
     animeCheckNewEpisodes: boolean;
     animeAutoDownloadNew: boolean;

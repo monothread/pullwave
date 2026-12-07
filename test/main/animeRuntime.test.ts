@@ -4,7 +4,7 @@ import type { AnimeJob } from '@shared/anime';
 import { DEFAULT_SETTINGS, IPC } from '@shared/constants';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createAnimeRuntime, fetchSubtitleText, REMOVE_RETRY_MS, SUBTITLE_FETCH_TIMEOUT_MS, type AnimeRuntime, type AnimeRuntimeOptions } from '@main/animeRuntime';
+import { CLEARANCE_FILE, createAnimeRuntime, fetchSubtitleText, REMOVE_RETRY_MS, SUBTITLE_FETCH_TIMEOUT_MS, type AnimeRuntime, type AnimeRuntimeOptions } from '@main/animeRuntime';
 import { DatabaseSync } from 'node:sqlite';
 import { AnimeDb } from '@main/services/animeDb';
 import { BinaryResolver } from '@main/services/binaryResolver';
@@ -1328,10 +1328,9 @@ describe('createAnimeRuntime', () => {
         expect(existsSync(video)).toBe(false);
     });
 
-    it('has a stream handler that refuses what it was not asked to open, and a stream quality from the settings', async () => {
-        const { options: given } = options({ getSettings: () => { return { ...DEFAULT_SETTINGS, animeQuality: '480p' }; } });
+    it('has a stream handler that refuses what it was not asked to open', async () => {
+        const { options: given } = options();
         const runtime = open(given);
-        expect(runtime?.handlers.streamQuality()).toBe('480p');
         expect((await (runtime?.streamHandler as (request: Request) => Promise<Response>)(new Request('pullwave-stream://p/unknown/abc'))).status).toBe(404);
 
         const stream = runtime?.handlers.streams.create({ url: 'http://127.0.0.1:1/a.m3u8', subtitleUrl: null, referer: null, subtitles: [] });
@@ -2110,6 +2109,36 @@ describe.skipIf(process.platform === 'win32')('createAnimeRuntime the try of a n
             })
         ).resolves.toBeUndefined();
         expect(steps).toEqual(['search', 'episodes', 'episode']);
+    });
+
+    it('gets past the check of Cloudflare with the solver it is given, and keeps the answer beside the library', async () => {
+        const { given, root, script } = prepare(DEBUG_OUTPUT);
+        const asked: string[] = [];
+        const solver = createServer((request, response) => {
+            asked.push(`${String(request.method)} ${String(request.url)}`);
+            response.end(JSON.stringify({ solution: { userAgent: 'Browser 1', cookies: [{ name: 'cf_clearance', value: 'solved' }] } }));
+        });
+        await new Promise<void>((resolve) => {
+            solver.listen(0, '127.0.0.1', resolve);
+        });
+        const guard = 'miruro_base="https://guarded.example"\nif [ "${PULLWAVE_SITE_COOKIE:-}" != "cf_clearance=solved" ]; then\n    printf "Blocked by cloudflare.\\n" >&2\n    exit 1\nfi\n';
+        writeFileSync(script, `${guard}${fakeAniCli(DEBUG_OUTPUT)}`);
+        const cloudflareSolver = vi.fn(() => {
+            return Promise.resolve(`http://127.0.0.1:${String((solver.address() as AddressInfo).port)}`);
+        });
+        const runtime = open({ ...given, cloudflareSolver }) as AnimeRuntime;
+        try {
+            await expect(
+                runtime.checkScript(script, () => {
+                    return undefined;
+                })
+            ).resolves.toBeUndefined();
+        } finally {
+            solver.close();
+        }
+        expect(asked).toEqual(['POST /v1']);
+        expect(cloudflareSolver).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(readFileSync(join(root, 'data', 'anime', CLEARANCE_FILE), 'utf-8'))).toEqual({ host: 'guarded.example', cookie: 'cf_clearance=solved', userAgent: 'Browser 1' });
     });
 
     it('keeps everything of the try in a folder of its own, away from the script in use', async () => {

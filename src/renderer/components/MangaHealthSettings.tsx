@@ -1,11 +1,8 @@
 import { useEffect } from 'react';
-import type { MessageKey } from '@shared/i18n';
-import type { ComponentHealth, HealthState, MangaToolUpdateResult, ToolVersionInfo } from '@shared/manga';
+import type { ComponentHealth, HealthState } from '@shared/manga';
 import { useTranslator } from '../i18n/useTranslator';
 import { useMangaStore } from '../store/mangaStore';
 import { ConfirmButton } from './ConfirmButton';
-import { ErrorNotice } from './ErrorNotice';
-import { plainErrorReport } from './errorReport';
 
 const BADGES: Record<HealthState, string> = {
     healthy: 'badge--done',
@@ -15,35 +12,14 @@ const BADGES: Record<HealthState, string> = {
     'not-installed': 'badge--cancelled'
 };
 
-function resultKey(result: MangaToolUpdateResult): MessageKey {
-    if (result.ok) {
-        return 'manga.updates.done';
-    }
-    switch (result.reason) {
-        case 'current':
-            return 'manga.updates.current';
-        case 'busy':
-            return 'manga.updates.busy';
-        case 'not-installed':
-            return 'manga.updates.helperMissing';
-        case 'unsupported':
-            return 'manga.updates.unsupported';
-        default:
-            return 'manga.updates.failed';
-    }
-}
-
 interface HealthRowProps {
     name: string;
     health: ComponentHealth | null;
     unused: string;
     testId: string;
-    info: ToolVersionInfo | null;
-    result: MangaToolUpdateResult | null;
-    children?: React.ReactNode;
 }
 
-function HealthRow({ name, health, unused, testId, info, result, children }: HealthRowProps) {
+function HealthRow({ name, health, unused, testId }: HealthRowProps) {
     const t = useTranslator();
     return (
         <li className="history__item" data-testid={testId}>
@@ -61,20 +37,8 @@ function HealthRow({ name, health, unused, testId, info, result, children }: Hea
                         )}
                     </>
                 )}
-                {info?.latest && <span className="history__meta">{t('manga.updates.latest', { version: info.latest })}</span>}
-                {info?.error && (
-                    <span className="history__meta" role="alert">
-                        {t('manga.updates.lookupFailed', { message: info.error })}
-                    </span>
-                )}
-                {result && (
-                    <span className={`history__meta${result.ok ? '' : ' field__warning'}`} role={result.ok ? undefined : 'alert'}>
-                        {result.ok ? t(resultKey(result), { version: result.version }) : <ErrorNotice report={plainErrorReport(t(resultKey(result), { version: '' }), result.message ?? '')} />}
-                    </span>
-                )}
             </div>
             <span className="anime__actions">
-                {children}
                 {health !== null && <span className={`badge ${BADGES[health.state]}`}>{t(`manga.health.${health.state}`)}</span>}
             </span>
         </li>
@@ -92,32 +56,12 @@ export function MangaHealthSettings() {
     const checkHealth = useMangaStore((state) => {
         return state.checkHealth;
     });
-    const versions = useMangaStore((state) => {
-        return state.toolVersions;
-    });
-    const toolsChecking = useMangaStore((state) => {
-        return state.toolsChecking;
-    });
-    const results = useMangaStore((state) => {
-        return state.updateResults;
-    });
-    const updating = useMangaStore((state) => {
-        return state.updating;
-    });
-    const checkToolUpdates = useMangaStore((state) => {
-        return state.checkToolUpdates;
-    });
-    const updateHelper = useMangaStore((state) => {
-        return state.updateHelper;
-    });
     const restarting = useMangaStore((state) => {
         return state.programsRestarting;
     });
     const restartPrograms = useMangaStore((state) => {
         return state.restartPrograms;
     });
-    const helper = versions?.flaresolverr ?? null;
-    const updatable = health !== null && health.helper !== null && !health.helper.external;
 
     useEffect(() => {
         void checkHealth(false);
@@ -127,28 +71,13 @@ export function MangaHealthSettings() {
         <fieldset className="panel" aria-label={t('manga.health.title')}>
             <legend>{t('manga.health.title')}</legend>
             <ul className="history__list">
-                <HealthRow name="Suwayomi-Server" health={health?.server ?? null} unused={t('manga.health.checking')} testId="manga-health-server" info={null} result={null} />
+                <HealthRow name="Suwayomi-Server" health={health?.server ?? null} unused={t('manga.health.checking')} testId="manga-health-server" />
                 <HealthRow
                     name="FlareSolverr"
                     health={health?.helper ?? null}
                     unused={health === null ? t('manga.health.checking') : t('manga.health.unused')}
                     testId="manga-health-helper"
-                    info={helper}
-                    result={results.helper}
-                >
-                    {helper?.updatable && (
-                        <button
-                            type="button"
-                            className="btn btn--small btn--primary"
-                            disabled={updating.helper}
-                            onClick={() => {
-                                void updateHelper();
-                            }}
-                        >
-                            {updating.helper ? t('manga.updates.working') : t('manga.updates.update', { version: helper.latest ?? '' })}
-                        </button>
-                    )}
-                </HealthRow>
+                />
             </ul>
             <div className="job__actions">
                 <button
@@ -161,18 +90,6 @@ export function MangaHealthSettings() {
                 >
                     {checking ? t('manga.health.working') : t('manga.health.check')}
                 </button>
-                {updatable && (
-                    <button
-                        type="button"
-                        className="btn btn--small"
-                        disabled={toolsChecking}
-                        onClick={() => {
-                            void checkToolUpdates();
-                        }}
-                    >
-                        {toolsChecking ? t('manga.updates.checking') : t('manga.updates.check')}
-                    </button>
-                )}
                 <ConfirmButton
                     className="btn btn--small btn--hot"
                     disabled={restarting || health?.server.state === 'not-installed'}
@@ -185,7 +102,6 @@ export function MangaHealthSettings() {
                 </ConfirmButton>
             </div>
             <p className="field__hint">{t('manga.health.hint')}</p>
-            {updatable && <p className="field__hint">{t('manga.updates.hint')}</p>}
         </fieldset>
     );
 }

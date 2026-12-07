@@ -500,6 +500,14 @@ describe('AnimeDb status changes', () => {
         expect(db.getEpisode(episode.id)).toMatchObject({ status: 'downloading', error: null });
     });
 
+    it('keeps that FlareSolverr was missing when an episode failed', () => {
+        const db = makeDb();
+        const anime = db.upsertAnime(NARUTO);
+        const episode = db.ensureEpisode(anime.id, '1');
+        db.markFailed(episode.id, 'error', { code: 'HELPER_MISSING', raw: 'no docker' });
+        expect(db.getEpisode(episode.id)).toMatchObject({ status: 'error', error: { code: 'HELPER_MISSING', raw: 'no docker' } });
+    });
+
     it('marks an episode as done with its file and size', () => {
         const db = makeDb();
         const anime = db.upsertAnime(NARUTO);

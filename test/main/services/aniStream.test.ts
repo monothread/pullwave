@@ -47,12 +47,12 @@ describe('patchDebugReferer', () => {
 });
 
 describe('buildStreamArgs', () => {
-    it('picks the anime and the episode and the quality, without downloading', () => {
-        expect(buildStreamArgs('cyberpunk edgerunners', 2, '5', '720p')).toEqual(['-S', '2', '-e', '5', '-q', '720p', 'cyberpunk edgerunners']);
+    it('picks the anime and the episode, always in the best quality, without downloading', () => {
+        expect(buildStreamArgs('cyberpunk edgerunners', 2, '5')).toEqual(['-S', '2', '-e', '5', '-q', 'best', 'cyberpunk edgerunners']);
     });
 
     it('cleans the query', () => {
-        expect(buildStreamArgs('-d naruto &', 1, '1', 'best')).toEqual(['-S', '1', '-e', '1', '-q', 'best', 'd naruto']);
+        expect(buildStreamArgs('-d naruto &', 1, '1')).toEqual(['-S', '1', '-e', '1', '-q', 'best', 'd naruto']);
     });
 });
 

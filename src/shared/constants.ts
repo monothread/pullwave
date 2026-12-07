@@ -392,7 +392,6 @@ export const DEFAULT_SETTINGS: Settings = {
     timeZone: 'device',
     extraArgs: '',
     animeDownloadDir: '',
-    animeQuality: 'best',
     animeSubtitles: 'auto',
     animeCheckNewEpisodes: true,
     animeAutoDownloadNew: false,

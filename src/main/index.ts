@@ -24,6 +24,7 @@ import { CutService, createFfmpegRunner } from './services/cutService';
 import { MergeService } from './services/mergeService';
 import { ExplorerService, createExplorerMediaHandler } from './services/explorerService';
 import { ExplorerThumbnails } from './services/explorerThumbnails';
+import { FlareSolverrDockerError } from './services/tools/flaresolverrDocker';
 import { removeLegacyBinaries } from './services/tools/legacyBinaries';
 import { ProgramTools } from './services/tools/programTools';
 import { createMangaRuntime } from './mangaRuntime';
@@ -408,6 +409,9 @@ function bootstrap(): BootstrapResult {
         },
         scheduleUrl: process.env.PULLWAVE_ANILIST_URL,
         coverFallbackUrl: process.env.PULLWAVE_COVER_FALLBACK_URL,
+        cloudflareSolver: () => {
+            return manga === null ? Promise.reject(new FlareSolverrDockerError('DISABLED', 'FlareSolverr is not available on this system')) : manga.solverUrl();
+        },
         checkTimes: Number(process.env.PULLWAVE_ANIME_CHECK_MS) > 0 ? { firstMs: Number(process.env.PULLWAVE_ANIME_CHECK_MS), everyMs: Number(process.env.PULLWAVE_ANIME_CHECK_MS) } : undefined,
         chooseLibraryFolder: async (startAt) => {
             if (process.env.PULLWAVE_IMPORT_DIR) {

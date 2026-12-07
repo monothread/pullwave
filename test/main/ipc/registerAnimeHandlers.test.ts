@@ -242,9 +242,6 @@ function setup(available = true) {
         covers,
         updates,
         streams,
-        streamQuality: () => {
-            return '720p';
-        },
         queue,
         db,
         removeFiles,
@@ -1584,10 +1581,10 @@ describe('registerAnimeHandlers', () => {
     describe('watching without downloading', () => {
         const request = { query: ' -d naruto ', index: 2, episode: '4' };
 
-        it('finds the video with the quality of the settings and opens a stream for it', async () => {
+        it('finds the video and opens a stream for it', async () => {
             const { call, resolveStream, streams } = setup();
             expect(await call(IPC.animeStreamOpen, request)).toEqual({ ok: true, stream: { sessionId: 's1', url: 'pullwave-stream://p/s1/abc', subtitleUrl: null } });
-            expect(resolveStream).toHaveBeenCalledWith({ query: 'd naruto', index: 2, episode: '4', quality: '720p' });
+            expect(resolveStream).toHaveBeenCalledWith({ query: 'd naruto', index: 2, episode: '4' });
             expect(streams.create).toHaveBeenCalledWith({ url: 'https://cdn.example/master.m3u8', subtitleUrl: null, referer: 'https://embed.example/', subtitles: [] });
         });
 

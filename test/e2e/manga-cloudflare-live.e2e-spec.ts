@@ -73,30 +73,25 @@ test('reads a site that is behind Cloudflare through the helper, and says that a
     expect(await page.locator('.cover-card').count()).toBeGreaterThan(0);
 });
 
-test('offers to look for an update of the helper the app runs, and never an update of the server', async () => {
-    await page.getByRole('button', { name: 'MANGA', exact: true }).click();
-    const nav = page.getByRole('navigation', { name: 'Manga' });
-    await expect(nav).toBeVisible({ timeout: 15000 });
-    await expect(page.getByRole('region', { name: 'Helper for sites protected by Cloudflare' })).toHaveCount(0, { timeout: 20000 });
-
-    await nav.getByRole('button', { name: 'SETTINGS', exact: true }).click();
-    const status = page.getByRole('group', { name: 'Status of the programs' });
-    const server = status.getByTestId('manga-health-server');
-    const helper = status.getByTestId('manga-health-helper');
-    await expect(status.getByRole('button', { name: 'CHECK FOR UPDATES' })).toBeEnabled({ timeout: 30000 });
-    await expect(status).toContainText('Updating takes the latest release of FlareSolverr (from GitHub) and switches to it at once.');
-    await expect(status).toContainText('The manga server stays at the version the app ships with: it moves with the updates of the app.');
-
-    await status.getByRole('button', { name: 'CHECK FOR UPDATES' }).click();
-    await expect(helper).toContainText(/Latest: v\d+\.\d+\.\d+|Could not look for the latest version/, { timeout: 30000 });
-    await expect(status.getByRole('button', { name: 'CHECK FOR UPDATES' })).toBeEnabled();
-    await expect(server.getByRole('button')).toHaveCount(0);
-    await expect(server).not.toContainText('Latest:');
-    await expect(status.getByRole('button', { name: /RESTART NOW|USE THE ONE OF THE APP/ })).toHaveCount(0);
-    const latest = /Latest: (v\d+\.\d+\.\d+)/.exec(await helper.innerText())?.[1] ?? null;
+test('offers to look for an update of the helper in the global settings, and never an update of the server', async () => {
+    await page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
+    const updates = page.getByTestId('helper-updates');
+    await expect(updates.getByRole('button', { name: 'CHECK FOR UPDATES' })).toBeEnabled({ timeout: 30000 });
+    await expect(updates).toContainText('Updating takes the latest release of FlareSolverr (from GitHub) and switches to it at once.');
+    await updates.getByRole('button', { name: 'CHECK FOR UPDATES' }).click();
+    await expect(updates).toContainText(/Latest: v\d+\.\d+\.\d+|Could not look for the latest version/, { timeout: 30000 });
+    await expect(updates.getByRole('button', { name: 'CHECK FOR UPDATES' })).toBeEnabled();
+    const latest = /Latest: (v\d+\.\d+\.\d+)/.exec(await updates.innerText())?.[1] ?? null;
     if (latest !== null && latest !== 'v3.5.2') {
-        await expect(helper.getByRole('button', { name: `UPDATE TO ${latest}` })).toBeEnabled();
+        await expect(updates.getByRole('button', { name: `UPDATE TO ${latest}` })).toBeEnabled();
     } else {
-        await expect(helper.getByRole('button', { name: /^UPDATE TO/ })).toHaveCount(0);
+        await expect(updates.getByRole('button', { name: /^UPDATE TO/ })).toHaveCount(0);
     }
+
+    await page.getByRole('button', { name: 'MANGA', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
+    const status = page.getByRole('group', { name: 'Status of the programs' });
+    await expect(status).toContainText('The manga server stays at the version the app ships with: it moves with the updates of the app.');
+    await expect(status.getByTestId('manga-health-server').getByRole('button')).toHaveCount(0);
+    await expect(status.getByRole('button', { name: /CHECK FOR UPDATES|^UPDATE TO|RESTART NOW|USE THE ONE OF THE APP/ })).toHaveCount(0);
 });

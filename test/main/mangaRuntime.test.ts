@@ -1448,3 +1448,49 @@ describe('forgetSelectedServer', () => {
         expect(existsSync(join(folder, 'pullwave.json'))).toBe(true);
     });
 });
+
+describe('the address of FlareSolverr for the other sections', () => {
+    const ENABLED = { mangaFlaresolverrEnabled: true };
+
+    it('is the one the user gave, without touching Docker', async () => {
+        const docker = fakeDocker();
+        const { runtime } = setup({ externalBaseUrl: null, settings: { ...ENABLED, mangaFlaresolverrUrl: 'http://nas:8191' }, helperDependencies: { docker: docker.runner, followLogs: docker.follower } });
+        await expect(runtime?.solverUrl()).resolves.toBe('http://nas:8191');
+        expect(docker.calls).toEqual([]);
+    });
+
+    it('is the container of the app, which starts when it is asked for', async () => {
+        const docker = fakeDocker();
+        const { runtime } = setup({
+            externalBaseUrl: null,
+            settings: ENABLED,
+            helperDependencies: {
+                docker: docker.runner,
+                followLogs: docker.follower,
+                findFreePort: () => {
+                    return Promise.resolve(45123);
+                },
+                fetchImpl: () => {
+                    return Promise.resolve(new Response('{}'));
+                }
+            }
+        });
+        await expect(runtime?.solverUrl()).resolves.toBe('http://127.0.0.1:45123');
+        expect(docker.calls.filter(([command]) => {
+            return command === 'run';
+        })).toHaveLength(1);
+        await runtime?.shutdown();
+    });
+
+    it('is refused, without touching Docker, while FlareSolverr is not installed', async () => {
+        const docker = fakeDocker();
+        const { runtime } = setup({ externalBaseUrl: null, helperDependencies: { docker: docker.runner, followLogs: docker.follower } });
+        await expect(runtime?.solverUrl()).rejects.toMatchObject({ code: 'DISABLED', message: 'FlareSolverr is not installed in the global settings' });
+        expect(docker.calls).toEqual([]);
+    });
+
+    it('is refused when Docker is missing', async () => {
+        const { runtime } = setup({ externalBaseUrl: null, settings: ENABLED, helperDependencies: { docker: fakeDocker({ dockerMissing: true }).runner } });
+        await expect(runtime?.solverUrl()).rejects.toMatchObject({ code: 'NO_DOCKER' });
+    });
+});

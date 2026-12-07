@@ -10,7 +10,7 @@ import { useMangaStore } from '@renderer/store/mangaStore';
 import { useProgramsStore } from '@renderer/store/programsStore';
 import { useUiPrefsStore } from '@renderer/store/uiPrefsStore';
 import { makeAnime, makeEpisode, makeStatus } from '../../helpers/animeFixtures';
-import { makeChapterRecord, makeLibraryManga, makeSource } from '../../helpers/mangaFixtures';
+import { makeChapterRecord, makeLibraryManga, makeMangaStatus, makeSource } from '../../helpers/mangaFixtures';
 import { APP_UPDATE_IDLE, installMockApi, makeProgramsStatus, type MockApiHandle } from '../../helpers/mockApi';
 
 let mock: MockApiHandle;
@@ -99,7 +99,7 @@ describe('SettingsPanel layout', () => {
             expect(screen.queryByText(legend)).not.toBeInTheDocument();
         });
         expect(screen.getByLabelText('Anime download folder')).toHaveValue('');
-        expect(screen.getByLabelText('Anime quality')).toHaveValue('best');
+        expect(screen.queryByLabelText('Anime quality')).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Anime audio')).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Download folder')).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Light or dark mode')).not.toBeInTheDocument();
@@ -980,11 +980,10 @@ describe('SettingsPanel anime section', () => {
         });
 
         it('shows the stored values', () => {
-            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeDownloadDir: '/media/anime', animeQuality: '720p' } });
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeDownloadDir: '/media/anime' } });
             render(<SettingsPanel scope="anime" />);
             expect(screen.getByLabelText('Anime download folder')).toHaveValue('/media/anime');
             expect(screen.getByLabelText('Anime download folder')).toHaveAttribute('placeholder', 'Default: Downloads/Pullwave Anime');
-            expect(screen.getByLabelText('Anime quality')).toHaveValue('720p');
             expect(screen.queryByLabelText('Anime audio')).not.toBeInTheDocument();
             expect(screen.getByLabelText('Anime subtitles')).toHaveValue('auto');
         });
@@ -1127,23 +1126,16 @@ describe('SettingsPanel anime section', () => {
             });
         });
 
-        it('lists the qualities and the subtitles with readable labels, and no audio', () => {
+        it('lists the subtitles with readable labels, and no quality or audio', () => {
             render(<SettingsPanel scope="anime" />);
             const options = (label: string): Array<string | null> => {
                 return Array.from(screen.getByLabelText(label).querySelectorAll('option')).map((option) => {
                     return option.textContent;
                 });
             };
-            expect(options('Anime quality')).toEqual(['BEST', '1080p', '720p', '480p', '360p', 'WORST (SMALLEST)']);
+            expect(screen.queryByLabelText('Anime quality')).not.toBeInTheDocument();
             expect(screen.queryByLabelText('Anime audio')).not.toBeInTheDocument();
             expect(options('Anime subtitles')).toEqual(['FOLLOW THE APP LANGUAGE', 'WHAT ANI-CLI PICKS', 'English', 'Portuguese', 'Spanish', 'French', 'German', 'Italian', 'Russian']);
-        });
-
-        it('saves the quality at once', async () => {
-            render(<SettingsPanel scope="anime" />);
-            fireEvent.change(screen.getByLabelText('Anime quality'), { target: { value: '480p' } });
-            await flushPromises();
-            expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, animeQuality: '480p' });
         });
 
         it('saves the language of the subtitles at once', async () => {
@@ -1279,7 +1271,7 @@ describe('SettingsPanel anime section', () => {
                 render(<SettingsPanel scope="anime" />);
                 await flushPromises();
                 act(() => {
-                    useAppStore.setState({ settings: { ...READY, animeAutoTranslateNew: true, animeQuality: '720p' } });
+                    useAppStore.setState({ settings: { ...READY, animeAutoTranslateNew: true, animeSubtitles: 'English' } });
                 });
                 await flushPromises();
                 expect(screen.getByRole('switch', { name: NAME })).toBeChecked();
@@ -1536,7 +1528,8 @@ describe('SettingsPanel manga section', () => {
     });
 
     it('has a field for the address of a FlareSolverr of the user, empty by default, and saves it after the delay', async () => {
-        render(<SettingsPanel scope="manga" />);
+        useMangaStore.setState({ status: makeMangaStatus() });
+        render(<SettingsPanel scope="global" />);
         const field = screen.getByLabelText('Address of your FlareSolverr');
         expect(field).toHaveValue('');
         expect(field).toHaveAttribute('placeholder', 'http://127.0.0.1:8191');
@@ -1597,18 +1590,26 @@ describe('SettingsPanel manga section', () => {
         expect(screen.getByLabelText('Language of the sources')).toHaveValue('all-languages');
     });
 
-    it('has the stores and the helper for Cloudflare in the settings of the manga, and not in the others', () => {
-        const { unmount } = render(<SettingsPanel scope="manga" />);
-        expect(screen.getByText('Extension stores')).toBeInTheDocument();
-        expect(screen.getByText('FlareSolverr (sites protected by Cloudflare)')).toBeInTheDocument();
-        unmount();
-        render(<SettingsPanel scope="downloads" />);
-        expect(screen.queryByText('Extension stores')).not.toBeInTheDocument();
+    it('has the stores in the settings of the manga, and the helper for Cloudflare in the global ones, since the anime uses it too', () => {
+        useMangaStore.setState({ status: makeMangaStatus() });
+        const shown = (['manga', 'global', 'downloads', 'anime'] as const).map((scope) => {
+            const { unmount } = render(<SettingsPanel scope={scope} />);
+            const found = [screen.queryByText('Extension stores') !== null, screen.queryByText('FlareSolverr (sites protected by Cloudflare)') !== null];
+            unmount();
+            return found;
+        });
+        expect(shown).toEqual([[true, false], [false, true], [false, false], [false, false]]);
+    });
+
+    it('has no helper for Cloudflare in the global settings where it does not run', () => {
+        useMangaStore.setState({ status: makeMangaStatus({ supported: false }) });
+        render(<SettingsPanel scope="global" />);
         expect(screen.queryByText('FlareSolverr (sites protected by Cloudflare)')).not.toBeInTheDocument();
     });
 
     it('saves that the helper for Cloudflare is wanted when it is installed, and that it is not when it is removed', async () => {
-        render(<SettingsPanel scope="manga" />);
+        useMangaStore.setState({ status: makeMangaStatus() });
+        render(<SettingsPanel scope="global" />);
         fireEvent.click(screen.getByRole('button', { name: 'INSTALL' }));
         await flushPromises();
         expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, mangaFlaresolverrEnabled: true });
@@ -1616,8 +1617,9 @@ describe('SettingsPanel manga section', () => {
     });
 
     it('does not offer to install the helper while the user has an address of their own', () => {
+        useMangaStore.setState({ status: makeMangaStatus() });
         useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, mangaFlaresolverrUrl: 'http://192.168.0.5:8191' } });
-        render(<SettingsPanel scope="manga" />);
+        render(<SettingsPanel scope="global" />);
         expect(screen.queryByRole('button', { name: 'INSTALL' })).not.toBeInTheDocument();
         expect(screen.getByText('You gave the address of your own FlareSolverr, so the app installs and runs none.')).toBeInTheDocument();
     });
@@ -2137,7 +2139,6 @@ describe('SettingsPanel order of the blocks', () => {
         expect(within(block('FOLDER & LIBRARY')).getByLabelText('Anime download folder')).toBeInTheDocument();
         expect(within(block('FOLDER & LIBRARY')).getByRole('button', { name: 'MIGRATE FOLDER' })).toBeInTheDocument();
         expect(within(block('FOLDER & LIBRARY')).getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' })).toBeInTheDocument();
-        expect(within(block('DOWNLOADS')).getByLabelText('Anime quality')).toBeInTheDocument();
         expect(within(block('DOWNLOADS')).getByLabelText('Anime subtitles')).toBeInTheDocument();
         expect(within(block('DOWNLOADS')).getByLabelText('Translate the subtitles of the episodes downloaded')).toBeInTheDocument();
         expect(within(block('NEW EPISODES')).getByLabelText('Look for new episodes every 3 hours')).toBeInTheDocument();
@@ -2147,9 +2148,9 @@ describe('SettingsPanel order of the blocks', () => {
         await flushPromises();
     });
 
-    it('splits the manga settings by subject, orders them so the columns end close to each other, the address of a FlareSolverr in its block, and puts the disk space last', async () => {
+    it('splits the manga settings by subject, orders them so the columns end close to each other, and puts the disk space last', async () => {
         render(<SettingsPanel scope="manga" />);
-        expect(blockTitles()).toEqual(['FOLDER & FORMAT', 'NEW CHAPTERS', 'FlareSolverr (sites protected by Cloudflare)', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']);
+        expect(blockTitles()).toEqual(['FOLDER & FORMAT', 'NEW CHAPTERS', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']);
         const block = (title: string): HTMLElement => {
             return screen.getByText(title, { selector: 'legend' }).parentElement as HTMLElement;
         };
@@ -2161,12 +2162,12 @@ describe('SettingsPanel order of the blocks', () => {
         expect(within(block('SOURCES')).getByLabelText('Browser for OPEN ON SITE')).toBeInTheDocument();
         expect(within(block('NEW CHAPTERS')).getByLabelText('Look for new chapters every hour')).toBeInTheDocument();
         expect(within(block('NEW CHAPTERS')).getByLabelText('Download the new chapters found')).toBeInTheDocument();
-        expect(within(block('FlareSolverr (sites protected by Cloudflare)')).getByLabelText('Address of your FlareSolverr')).toBeInTheDocument();
         await flushPromises();
     });
 
     it('saves the address of a FlareSolverr typed in its block, 2 s after typing', async () => {
-        render(<SettingsPanel scope="manga" />);
+        useMangaStore.setState({ status: makeMangaStatus() });
+        render(<SettingsPanel scope="global" />);
         type('Address of your FlareSolverr', 'http://10.0.0.2:8191');
         expect(mock.api.saveSettings).not.toHaveBeenCalled();
         await advance(AUTOSAVE_DELAY_MS);
@@ -2175,10 +2176,10 @@ describe('SettingsPanel order of the blocks', () => {
     });
 
     it.each<['global' | 'downloads' | 'anime' | 'manga', string]>([
-        ['global', 'LOGS — ffmpeg'],
+        ['global', 'LOGS — ffmpeg · FlareSolverr'],
         ['downloads', 'LOGS — yt-dlp'],
         ['anime', 'LOGS — ani-cli'],
-        ['manga', 'LOGS — Suwayomi · FlareSolverr']
+        ['manga', 'LOGS — Suwayomi']
     ])('opens the logs of the programs of the %s settings', async (scope, heading) => {
         useAnimeStore.setState({ status: makeStatus() });
         render(<SettingsPanel scope={scope} />);

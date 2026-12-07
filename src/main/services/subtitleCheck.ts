@@ -15,7 +15,6 @@ import { defaultSubtitleFileSystem, listSubtitleFiles, sourceLabelKey, sourceLab
 export interface SubtitleCheckDependencies {
     resolveSubtitles: (request: AniStreamOptions) => Promise<AniRunResult<ResolvedSubtitles>>;
     search: (query: string) => Promise<AniRunResult<AnimeSearchResult[]>>;
-    quality: () => string;
     fetchText: (url: string, referer: string | null, origin?: string | null) => Promise<string | null>;
     sourceProvider?: () => string | null;
     updateAnimeSource?: (animeId: number, searchIndex: number, sourceId: string | null, sourceProvider: string | null) => void;
@@ -89,8 +88,7 @@ export async function checkSubtitles(
     const resolved = await dependencies.resolveSubtitles({
         query: anime.query,
         index: position,
-        episode: episode.number,
-        quality: dependencies.quality()
+        episode: episode.number
     });
     if (resolved.status === 'error') {
         return failed(resolved.error);

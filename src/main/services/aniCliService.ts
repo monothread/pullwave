@@ -1,5 +1,7 @@
 import { MAX_SEARCH_RESULTS, type AniCliInfo, type AniRunResult, type AnimeSearchListing, type AnimeSearchResult } from '@shared/anime';
 import type { ResolvedBinary } from './binaryResolver';
+import type { AniClearance, SiteClearance } from './aniClearance';
+import { runPastCloudflare } from './aniClearedRun';
 import { AniCliLocator, type AniTools } from './aniCliLocator';
 import {
     buildDownloadArgs,
@@ -19,6 +21,7 @@ export interface AniServiceDependencies {
     customScriptPath: () => string;
     tools: () => AniTools;
     subtitleLabels?: () => readonly string[];
+    clearance?: Pick<AniClearance, 'current' | 'renew'>;
     run?: (options: AniRunOptions) => AniRunHandle;
 }
 
@@ -87,11 +90,28 @@ export class AniCliService {
         const tools = this.deps.tools();
         this.deps.locator.prepareTools(tools);
         const command = this.deps.locator.command(this.deps.locator.withPatches(script));
-        return this.run({
-            binary: command.binary,
-            args: [...command.args, ...args],
-            env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], player, tools, searchMin }),
-            ...extra
+        const launch = (clearance: SiteClearance | null): AniRunHandle => {
+            return this.run({
+                binary: command.binary,
+                args: [...command.args, ...args],
+                env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], player, tools, searchMin, clearance }),
+                ...extra
+            });
+        };
+        const site = this.deps.locator.provider;
+        const { clearance } = this.deps;
+        if (clearance === undefined || site === null) {
+            return launch(null);
+        }
+        let used: SiteClearance | null = null;
+        return runPastCloudflare({
+            launch: () => {
+                used = clearance.current(site);
+                return launch(used);
+            },
+            renew: () => {
+                return clearance.renew(site, used);
+            }
         });
     }
 
@@ -169,7 +189,7 @@ export class AniCliService {
         if (invalid !== null) {
             return failure(invalid);
         }
-        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode, request.quality), '.', {}, 'debug', request.index);
+        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode), '.', {}, 'debug', request.index);
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }

@@ -1,5 +1,6 @@
 import {
     IDLE_CHECK_STATE,
+    isSiteClosed,
     MAX_AUTO_DOWNLOAD_EPISODES,
     type AniRunResult,
     type AnimeArrivalOrigin,
@@ -51,7 +52,7 @@ function answerOf<T>(result: AniRunResult<T>): Answer<T> {
     if (result.error.code === 'NO_RESULTS') {
         return { ok: false, outcome: { kind: 'skipped' } };
     }
-    return { ok: false, outcome: { kind: 'failed', blocked: result.error.code === 'BLOCKED', message: result.error.raw } };
+    return { ok: false, outcome: { kind: 'failed', blocked: isSiteClosed(result.error.code), message: result.error.raw } };
 }
 
 function messageOf(error: unknown): string {

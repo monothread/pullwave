@@ -25,7 +25,7 @@ import { MangaRepair } from './services/manga/mangaRepair';
 import { MangaService } from './services/manga/mangaService';
 import { SuwayomiClient } from './services/manga/suwayomiClient';
 import { CloudflareMonitor } from './services/tools/cloudflareMonitor';
-import { FlareSolverrDocker, type FlareSolverrDockerDependencies } from './services/tools/flaresolverrDocker';
+import { FlareSolverrDocker, FlareSolverrDockerError, type FlareSolverrDockerDependencies } from './services/tools/flaresolverrDocker';
 import { SUWAYOMI_SELECTED_FILE, suwayomiSpec } from './services/tools/suwayomiRelease';
 import { MangaToolUpdates } from './services/manga/mangaToolUpdates';
 import { readSelectedFlareSolverr } from './services/tools/flaresolverrUpdate';
@@ -64,6 +64,7 @@ export interface MangaRuntime {
     checker: MangaUpdateChecker;
     updates: MangaToolUpdates;
     pageHandler: (request: Request) => Promise<Response>;
+    solverUrl: () => Promise<string>;
     prepare: () => void;
     hasProcessesToEnd: () => boolean;
     shutdown: () => Promise<void>;
@@ -192,6 +193,16 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
             : null;
     const externalHelper = (): string => {
         return options.getSettings().mangaFlaresolverrUrl;
+    };
+    const solverUrl = async (): Promise<string> => {
+        const own = externalHelper();
+        if (own.length > 0) {
+            return own;
+        }
+        if (helper === null || !options.getSettings().mangaFlaresolverrEnabled) {
+            throw new FlareSolverrDockerError('DISABLED', 'FlareSolverr is not installed in the global settings');
+        }
+        return helper.ensureRunning();
     };
     const monitor =
         helper === null
@@ -519,6 +530,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         handlers,
         checker,
         updates,
+        solverUrl,
         pageHandler: createMangaProtocolHandler(
             {
                 fileOf,

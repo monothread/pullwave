@@ -45,7 +45,7 @@ async function launch(userData: string, settings: Record<string, unknown> = {}, 
     mkdirSync(userData, { recursive: true });
     writeFileSync(
         join(userData, 'settings.json'),
-        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, downloadDir: join(workDir, 'downloads'), animeDownloadDir: animeDir, animeQuality: '720p', ...settings })
+        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, downloadDir: join(workDir, 'downloads'), animeDownloadDir: animeDir, ...settings })
     );
     const app = await electron.launch({
         executablePath: ELECTRON_PATH,
@@ -1051,7 +1051,7 @@ test('announces a finished download with a toast that takes itself away after fi
     await expect(toast).toBeHidden({ timeout: 8000 });
 });
 
-test('downloads an episode with the quality of the settings and shows it in the library', { tag: '@windows' }, async () => {
+test('downloads an episode in the best quality and shows it in the library', { tag: '@windows' }, async () => {
     const { page, animeDir } = session;
     await openAnimeTab(page);
     await openFirstResult(page);
@@ -1062,7 +1062,7 @@ test('downloads an episode with the quality of the settings and shows it in the 
     await expect(page.getByTestId('anime-job')).toHaveCount(0, { timeout: FINISHED_CARD_TIMEOUT });
     await expect(page.getByText('// NO DOWNLOADS YET.')).toBeVisible();
     await backFromDownloads(page);
-    expect(calls().at(-1)).toBe('sub | -d -S 1 -e 2 -q 720p fake');
+    expect(calls().at(-1)).toBe('sub | -d -S 1 -e 2 -q best fake');
 
     const video = join(animeDir, 'Fake Anime', 'Season 1', 'Episode 2', 'Fake Anime Episode 2.mp4');
     expect(readFileSync(video, 'utf-8')).toBe('FAKEVIDEO0123456789');
@@ -1100,7 +1100,7 @@ test('downloads a whole season, one episode at a time', { tag: '@windows' }, asy
                 return line.includes('-d ');
             })
             .sort()
-    ).toEqual(['sub | -d -S 1 -e 1 -q 720p fake', 'sub | -d -S 1 -e 2 -q 720p fake', 'sub | -d -S 1 -e 3 -q 720p fake']);
+    ).toEqual(['sub | -d -S 1 -e 1 -q best fake', 'sub | -d -S 1 -e 2 -q best fake', 'sub | -d -S 1 -e 3 -q best fake']);
 });
 
 test('asks for the subtitles in the language of the app, and in another one when chosen', { tag: '@windows' }, async () => {
@@ -1190,7 +1190,7 @@ test('pausing a download ends the process and keeps the episode as paused, and r
     expect(existsSync(file)).toBe(true);
     expect(
         calls().filter((line) => {
-            return line === 'sub | -d -S 1 -e 1 -q 720p slow';
+            return line === 'sub | -d -S 1 -e 1 -q best slow';
         })
     ).toHaveLength(2);
 });
@@ -1485,7 +1485,7 @@ test('tries an episode again by itself when the connection drops, and finishes i
     expect(existsSync(join(animeDir, 'Fake Anime', 'Season 1', 'Episode 1', 'Fake Anime Episode 1.mp4'))).toBe(true);
     expect(
         calls().filter((line) => {
-            return line === 'sub | -d -S 1 -e 1 -q 720p flaky';
+            return line === 'sub | -d -S 1 -e 1 -q best flaky';
         })
     ).toHaveLength(2);
 });
@@ -2798,13 +2798,99 @@ test('shows the anime settings and saves them', async () => {
     const { page, userData } = session;
     await openAnimeSettings(page);
     await expect(page.locator('.settings legend', { hasText: /^FOLDER & LIBRARY$/ })).toBeVisible();
-    await expect(page.getByLabel('Anime quality')).toHaveValue('720p');
-    await page.getByLabel('Anime quality').selectOption('worst');
+    await expect(page.getByLabel('Anime quality')).toHaveCount(0);
     await expect(page.getByLabel('Anime audio')).toHaveCount(0);
+    await page.getByLabel('Anime subtitles').selectOption('Spanish');
     await expect.poll(() => {
         const saved = JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf-8')) as Record<string, unknown>;
-        return [saved.animeQuality, 'animeAudio' in saved];
-    }).toEqual(['worst', false]);
+        return [saved.animeSubtitles, 'animeQuality' in saved, 'animeAudio' in saved];
+    }).toEqual(['Spanish', false, false]);
+});
+
+test.describe('a source behind the check of Cloudflare', () => {
+    const CLEARED = 'cf_clearance=solved';
+    let asked: unknown[];
+    let solver: Server;
+
+    function guardedAniCli(): string {
+        const script = join(workDir, 'guarded-ani-cli.sh');
+        const log = join(workDir, 'clearance.log').replaceAll('\\', '/');
+        writeFileSync(
+            script,
+            [
+                '#!/bin/sh',
+                'miruro_base="https://guarded.example"',
+                `printf '%s|%s|%s\\n' "\${PULLWAVE_SITE:-}" "\${PULLWAVE_SITE_COOKIE:-}" "\${PULLWAVE_SITE_USER_AGENT:-}" >> "${log}"`,
+                `if [ "\${PULLWAVE_SITE_COOKIE:-}" != "${CLEARED}" ]; then`,
+                "    printf 'Blocked by cloudflare.\\n' >&2",
+                '    exit 1',
+                'fi',
+                `. "${FAKE_ANI_CLI.replaceAll('\\', '/')}"`,
+                ''
+            ].join('\n')
+        );
+        return script;
+    }
+
+    function runs(): string[] {
+        return readFileSync(join(workDir, 'clearance.log'), 'utf-8').trim().split('\n');
+    }
+
+    test.beforeEach(async () => {
+        asked = [];
+        solver = createServer((request, response) => {
+            const chunks: Buffer[] = [];
+            request.on('data', (chunk: Buffer) => {
+                chunks.push(chunk);
+            });
+            request.on('end', () => {
+                asked.push([request.method, request.url, JSON.parse(Buffer.concat(chunks).toString('utf-8'))]);
+                response.setHeader('Content-Type', 'application/json');
+                response.end(JSON.stringify({ status: 'ok', solution: { userAgent: 'Browser 1', cookies: [{ name: 'cf_clearance', value: 'solved' }] } }));
+            });
+        });
+        await new Promise<void>((resolve) => {
+            solver.listen(0, '127.0.0.1', resolve);
+        });
+    });
+
+    test.afterEach(async () => {
+        await new Promise((resolve) => {
+            solver.close(resolve);
+        });
+    });
+
+    test('asks FlareSolverr once, shows the results, and keeps what it got for the next time the app opens', { tag: '@windows' }, async () => {
+        await session.app.close();
+        const userData = join(workDir, 'guarded');
+        const settings = { mangaFlaresolverrUrl: `http://127.0.0.1:${String((solver.address() as AddressInfo).port)}` };
+        const env = { PULLWAVE_ANI_CLI: guardedAniCli(), PULLWAVE_MANGA_URL: 'http://127.0.0.1:9' };
+        const cleared = `https://guarded.example|${CLEARED}|Browser 1`;
+        session = await launch(userData, settings, env);
+        await openAnimeTab(session.page);
+        await search(session.page, 'fake');
+        await expect(session.page.getByRole('button', { name: 'OPEN: Fake Anime', exact: true })).toBeVisible();
+        expect(runs()).toEqual(['||', cleared]);
+        expect(asked).toEqual([['POST', '/v1', { cmd: 'request.get', url: 'https://guarded.example/search', maxTimeout: 60000, returnOnlyCookies: true }]]);
+
+        await session.app.close();
+        session = await launch(userData, settings, env);
+        await openAnimeTab(session.page);
+        await search(session.page, 'fake');
+        await expect(session.page.getByRole('button', { name: 'OPEN: Fake Anime', exact: true })).toBeVisible();
+        expect(runs()).toEqual(['||', cleared, cleared]);
+        expect(asked).toHaveLength(1);
+    });
+
+    test('says what is needed when FlareSolverr is not installed', { tag: '@windows' }, async () => {
+        await session.app.close();
+        session = await launch(join(workDir, 'unhelped'), {}, { PULLWAVE_ANI_CLI: guardedAniCli(), PULLWAVE_MANGA_URL: 'http://127.0.0.1:9' });
+        await openAnimeTab(session.page);
+        await search(session.page, 'fake');
+        await expect(session.page.getByText('It needs Docker running and FlareSolverr installed in SETTINGS (GLOBAL).')).toBeVisible();
+        expect(runs()).toEqual(['||']);
+        expect(asked).toEqual([]);
+    });
 });
 
 test('shows the name of the season on its row all the time, without the pointer on it', async () => {
@@ -3566,7 +3652,7 @@ test.describe('watching without downloading', () => {
             return request.path;
         })).toEqual(expect.arrayContaining(['/index.m3u8', '/seg0.ts', '/en.vtt']));
 
-        expect(readFileSync(join(userData, 'anime', 'history', 'calls.log'), 'utf-8').trim().split('\n').at(-1)).toBe('sub | -S 1 -e 2 -q 720p fake');
+        expect(readFileSync(join(userData, 'anime', 'history', 'calls.log'), 'utf-8').trim().split('\n').at(-1)).toBe('sub | -S 1 -e 2 -q best fake');
         expect(readFileSync(join(userData, 'anime', 'history', 'players.log'), 'utf-8').trim().split('\n').at(-1)).toBe('debug');
         expect(existsSync(animeDir) ? readdirSync(animeDir) : []).toEqual([]);
     });
@@ -3942,7 +4028,7 @@ test.describe('library of the search', () => {
                     return line.includes('-d ');
                 })
                 .sort()
-        ).toEqual(['sub | -d -S 2 -e 1 -q 720p fake', 'sub | -d -S 2 -e 2 -q 720p fake', 'sub | -d -S 2 -e 3 -q 720p fake']);
+        ).toEqual(['sub | -d -S 2 -e 1 -q best fake', 'sub | -d -S 2 -e 2 -q best fake', 'sub | -d -S 2 -e 3 -q best fake']);
         await expect(page.getByRole('button', { name: 'DOWNLOAD ALL: Fake Anime', exact: true })).toBeVisible();
     });
 
@@ -5362,7 +5448,7 @@ test.describe('the look for new episodes', () => {
             calls().filter((line) => {
                 return line.includes('-d ');
             })
-        ).toEqual(['sub | -d -S 1 -e 4 -q 720p fake']);
+        ).toEqual(['sub | -d -S 1 -e 4 -q best fake']);
         expect(readFileSync(join(session.animeDir, 'Fake Anime', 'Season 1', 'Episode 4', 'Fake Anime Episode 4.mp4'), 'utf-8')).toBe('FAKEVIDEO0123456789');
         await openUpdates(page);
         await expect(page.getByTestId('anime-update')).toHaveCount(1);
@@ -5865,7 +5951,7 @@ test.describe('the look for new episodes', () => {
                 calls().filter((line) => {
                     return line.includes('-d ');
                 })
-            ).toEqual(['sub | -d -S 1 -e 4 -q 720p fake']);
+            ).toEqual(['sub | -d -S 1 -e 4 -q best fake']);
         }
 
         test('is off by default, and nothing is translated then', async () => {

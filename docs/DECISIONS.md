@@ -1418,3 +1418,11 @@ New setting `jsRuntime` → `--js-runtimes <value>` (YouTube needs a JS runtime 
   - **Rule for every future change:** performance and low use of hardware first (**Performance first** in `docs/CONVENTIONS.md`).
 - **Checked:** `tsc --noEmit`, `eslint src/ test/ --max-warnings=0`, the whole Vitest suite, the computed-style comparison above, and the e2e specs of what changed (`lightweight-ui`, `playful`, `design`, `progress`, `spotlight`, `cut`, `buttons`, `app`, `anime`, `manga`, `layout`), in `xvfb`.
 
+## D-215 · 2026-12-06 — The source of the anime gets past Cloudflare with FlareSolverr, and the anime always comes in the best quality
+- **Why:** miruro.cx answers every request with the JavaScript challenge of Cloudflare. `curl-impersonate` (the advice of ani-cli) was tried with four browsers and got the same 403, so it was not adopted.
+- **What:**
+  - `AniClearance` asks FlareSolverr for the `cf_clearance` cookie and keeps it, with the browser it was given to, in `anime/site-clearance.json`. `runPastCloudflare` runs ani-cli again, once, when Cloudflare blocked it; requests that are blocked together ask only once. `pullwave-run.sh` adds the cookie and the browser to the requests to the site only, never to the ones to the video servers.
+  - It uses the FlareSolverr of the manga section (the container of the app or the address of the user). Nothing is pulled on its own: while it is not installed, or without Docker, the error `HELPER_MISSING` says what is needed, and holds the queue like `BLOCKED`.
+  - The install, the address, the updates and the log of FlareSolverr moved to the global settings; the manga settings keep its status.
+  - The setting `animeQuality` is gone: ani-cli is always asked for `best`. The track with separate subtitles still comes first.
+  - The download of a subtitle is tried up to 3 more times.

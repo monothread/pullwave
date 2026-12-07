@@ -15,7 +15,7 @@ import type {
     AnimeSearchResult,
     LibraryAnime
 } from '@shared/anime';
-import { ANIME_JOIN_STEP } from '@shared/anime';
+import { ANIME_JOIN_STEP, isSiteClosed } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import type { AnimeDb } from './animeDb';
@@ -66,7 +66,7 @@ interface PendingReplacement {
 
 export const ANIME_SHUTDOWN_TIMEOUT_MS = 5000;
 export const ANIME_MAX_TRIES = 3;
-const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'NO_RESULTS', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
 function isActive(job: AnimeJob): boolean {
     return job.status === 'queued' || job.status === 'running';
@@ -521,7 +521,6 @@ export class AnimeDownloadQueue {
             this.jobs.delete(job.episodeId);
             return false;
         }
-        const settings = this.deps.getSettings();
         const platform = this.deps.platform ?? process.platform;
         const overrideDir = this.replacementDirs.get(job.episodeId);
         this.replacementDirs.delete(job.episodeId);
@@ -558,7 +557,6 @@ export class AnimeDownloadQueue {
             query: anime.query,
             index: anime.searchIndex,
             episode: job.episode,
-            quality: settings.animeQuality,
             downloadDir,
             onProgress: (progress) => {
                 this.reportProgress(job, progress);
@@ -722,7 +720,7 @@ export class AnimeDownloadQueue {
         if (FINAL_ERRORS.has(error.code) || tries >= ANIME_MAX_TRIES) {
             this.tries.delete(job.episodeId);
             this.finishWithError(job, error);
-            if (error.code === 'BLOCKED' && this.hasQueuedJob(job.episodeId)) {
+            if (isSiteClosed(error.code) && this.hasQueuedJob(job.episodeId)) {
                 this.startsWhileHeld.clear();
                 this.setHeld(true);
             }

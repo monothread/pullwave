@@ -117,6 +117,7 @@ const EPISODE_STATUSES: readonly AnimeEpisodeStatus[] = ['idle', 'queued', 'down
 const ERROR_CODES: readonly AniErrorCode[] = [
     'NO_RESULTS',
     'BLOCKED',
+    'HELPER_MISSING',
     'NETWORK',
     'NO_SOURCES',
     'EPISODE_NOT_RELEASED',

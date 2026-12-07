@@ -1,4 +1,11 @@
-import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSpokenLanguage, SPEECH_PART_SECONDS, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES } from '@shared/anime';
+import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSiteClosed, isSpokenLanguage, SPEECH_PART_SECONDS, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES } from '@shared/anime';
+
+describe('isSiteClosed', () => {
+    it('is true only when the source refuses everything, so asking for more is useless', () => {
+        expect((['BLOCKED', 'HELPER_MISSING'] as const).map(isSiteClosed)).toEqual([true, true]);
+        expect((['NO_RESULTS', 'NETWORK', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING', 'UNKNOWN'] as const).some(isSiteClosed)).toBe(false);
+    });
+});
 
 describe('isAnimeSupported', () => {
     it.each(['linux', 'win32'])('is true on %s', (platform) => {

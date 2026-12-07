@@ -66,7 +66,7 @@ describe('probeAniCli', () => {
         expect(context.steps).toEqual(['search', 'episodes', 'episode']);
         expect(context.search.mock.calls).toEqual([['kaiju girl caramelise']]);
         expect(context.episodes.mock.calls).toEqual([['kaiju girl caramelise', 2]]);
-        expect(context.resolveStream.mock.calls).toEqual([[{ query: 'kaiju girl caramelise', index: 2, episode: '1', quality: 'best' }]]);
+        expect(context.resolveStream.mock.calls).toEqual([[{ query: 'kaiju girl caramelise', index: 2, episode: '1' }]]);
     });
 
     it('finds the anime by its title whatever the case and the signs around it', async () => {

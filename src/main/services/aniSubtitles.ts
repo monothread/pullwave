@@ -114,6 +114,8 @@ const READ_FIELDS_PATCHED = `    IFS='|' read -r _result refr origin hls audio_l
 
 const SAVE_ANCHOR_V520 =
     '    [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$download_dir/$_name.vtt"\n';
+const RETRY_FLAGS = '--retry 3 --retry-delay 1 --retry-all-errors';
+const SAVE_PATCHED_V520 = SAVE_ANCHOR_V520.replace(' --max-time 10', ` ${RETRY_FLAGS} --max-time 10`);
 const EMBED_ANCHOR_V521 =
     '    [ -f "$_vtt" ] && command -v "ffmpeg" >/dev/null && ffmpeg -y -loglevel error -i "$download_dir/$_name.mp4" -i "$_vtt" -map 0 -map -0:s -map 1 -c copy -c:s mov_text "$_subbed" && mv "$_subbed" "$download_dir/$_name.mp4" && rm "$_vtt"\n';
 const SAVE_CALL = '    pullwave_save_subtitles "$download_dir/$_name"\n';
@@ -130,7 +132,7 @@ pullwave_save_subtitles() {
     printf "%s\\n" "\${pullwave_all_subs:-}" | while IFS= read -r _line; do
         _src="$(printf "%s" "$_line" | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"
         _label="$(printf "%s" "$_line" | sed -nE 's|.*"label":"([^"]*)".*|\\1|p' | sed 's|[^A-Za-z0-9 ._()-]|_|g; s| *$||')"
-        [ -n "$_src" ] && [ -n "$_label" ] && $curl_exe -fsSL -A "$agent" -e "$refr" \${origin:+-H "Origin: $origin"} --max-time 10 "$_src" -o "$1.subtitle-$_label.vtt"
+        [ -n "$_src" ] && [ -n "$_label" ] && $curl_exe -fsSL -A "$agent" -e "$refr" \${origin:+-H "Origin: $origin"} ${RETRY_FLAGS} --max-time 10 "$_src" -o "$1.subtitle-$_label.vtt"
     done
     return 0
 }
@@ -148,7 +150,7 @@ function patchDownloadSubtitles(source: string): string | null {
     }
     if (source.includes(SAVE_ANCHOR_V520)) {
         return source.replace(SAVE_ANCHOR_V520, () => {
-            return `${SAVE_ANCHOR_V520}${SAVE_CALL}`;
+            return `${SAVE_PATCHED_V520}${SAVE_CALL}`;
         });
     }
     return null;

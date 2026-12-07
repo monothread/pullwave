@@ -15,6 +15,7 @@ import {
     SELECTION_PART,
     SINGLE_RESULT_PART,
     SUBTITLE_SAVE_LINE,
+    SUBTITLE_SAVE_LINE_WITH_RETRY,
     VIDEO_LINK_LINE
 } from '../../helpers/aniCliScripts';
 
@@ -87,7 +88,7 @@ describe('patchAniCli', () => {
 
     it('saves all the subtitles right after the one ani-cli picked, and removes mov_text muxing in 5.2.1', () => {
         const patched = patchAniCli(`${SELECTION_PART}\n${ALL_SUBTITLES_PART}`) as string;
-        expect(patched).toContain(`${SUBTITLE_SAVE_LINE}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
+        expect(patched).toContain(`${SUBTITLE_SAVE_LINE_WITH_RETRY}\n    pullwave_save_subtitles "$download_dir/$_name"\n`);
         expect(patched).toContain('pullwave_all_subs=');
         expect(patched).toContain('pullwave_pick_subtitle "$_pw_prov_subs"');
 

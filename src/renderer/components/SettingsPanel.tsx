@@ -11,7 +11,7 @@ import {
     VIDEO_CONTAINERS
 } from '@shared/constants';
 import { useEffect, useMemo, useRef } from 'react';
-import { ANIME_QUALITIES, ANIME_SUBTITLE_SETTINGS, type AnimeQuality, type AnimeSubtitleSetting } from '@shared/anime';
+import { ANIME_SUBTITLE_SETTINGS, type AnimeSubtitleSetting } from '@shared/anime';
 import { MANGA_OUTPUT_FORMATS } from '@shared/manga';
 import { chosenBrowserWarning, findChosenBrowser, NO_BROWSER_CHOSEN } from '@shared/browserChoice';
 import { LANGUAGE_NAMES, type Translator } from '@shared/i18n/core';
@@ -87,13 +87,6 @@ function formatTimeZone(timeZone: string, t: Translator): string {
         return t('timeZone.device');
     }
     return timeZone.replaceAll('_', ' ');
-}
-
-function formatAnimeQuality(quality: AnimeQuality, t: Translator): string {
-    if (quality === 'best') {
-        return t('anime.quality.best');
-    }
-    return quality === 'worst' ? t('anime.quality.worst') : quality;
 }
 
 function formatAnimeSubtitles(setting: AnimeSubtitleSetting, t: Translator): string {
@@ -260,6 +253,9 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
             void refreshTraySupport();
         }
     }, [scope, draft.closeToTray, refreshTraySupport]);
+    const mangaSupported = useMangaStore((state) => {
+        return state.status.supported;
+    });
     const updateInProgress = appUpdate.status === 'checking' || appUpdate.status === 'downloading';
 
     async function handleChooseDirectory(): Promise<void> {
@@ -421,6 +417,20 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                     </fieldset>
 
                     <ProgramsStatusBlock place="global" />
+
+                    {mangaSupported && (
+                        <MangaHelperSettings
+                            enabled={draft.mangaFlaresolverrEnabled}
+                            external={draft.mangaFlaresolverrUrl.trim().length > 0}
+                            url={draft.mangaFlaresolverrUrl}
+                            onEnabledChange={(value) => {
+                                change('mangaFlaresolverrEnabled', value);
+                            }}
+                            onUrlChange={(value) => {
+                                edit('mangaFlaresolverrUrl', value);
+                            }}
+                        />
+                    )}
                 </>
             )}
 
@@ -786,18 +796,6 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                         />
                     </fieldset>
 
-                    <MangaHelperSettings
-                        enabled={draft.mangaFlaresolverrEnabled}
-                        external={draft.mangaFlaresolverrUrl.trim().length > 0}
-                        url={draft.mangaFlaresolverrUrl}
-                        onEnabledChange={(value) => {
-                            change('mangaFlaresolverrEnabled', value);
-                        }}
-                        onUrlChange={(value) => {
-                            edit('mangaFlaresolverrUrl', value);
-                        }}
-                    />
-
                     <fieldset className="panel">
                         <legend>{t('settings.manga.sources')}</legend>
                         <ToggleField
@@ -898,18 +896,6 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
 
                     <fieldset className="panel">
                         <legend>{t('settings.anime.downloads')}</legend>
-                        <SelectField
-                            label={t('settings.animeQuality')}
-                            value={draft.animeQuality}
-                            options={ANIME_QUALITIES}
-                            formatOption={(quality) => {
-                                return formatAnimeQuality(quality, t);
-                            }}
-                            hint={t('settings.animeQuality.hint')}
-                            onChange={(value) => {
-                                change('animeQuality', value);
-                            }}
-                        />
                         <SelectField
                             label={t('settings.animeSubtitles')}
                             value={draft.animeSubtitles}

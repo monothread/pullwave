@@ -226,7 +226,7 @@ Read and collect manga from [Mihon/Tachiyomi](https://mihon.app) extensions on 6
 - **Extensions:** add any extension repository (`index.min.json`, with a quick button for [keiyoushi](https://github.com/keiyoushi/extensions)) and install the sources you trust. Each installed extension shows how many of your library manga come from it; click the number to see their cards and jump to any of them in the library.
 - **Browse:** explore each source's **Popular** and **Latest** catalogs with source-specific **FILTERS** (genres, tags, status, sort order) and per-source **⚙** preferences.
 - **Global Search:** search across all installed sources in your configured manga language at once (or toggle **Search every language**). Titles already saved from another source are labeled accordingly.
-- **Cloudflare support (optional):** enable [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) in **Manga → ⚙** via one-click **Docker** install or by pointing Pullwave to your own FlareSolverr URL.
+- **Cloudflare support (optional):** enable [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) in the **global settings** (the manga sites and the anime source both use it) via one-click **Docker** install or by pointing Pullwave to your own FlareSolverr URL.
 
 ### Library & manga details
 

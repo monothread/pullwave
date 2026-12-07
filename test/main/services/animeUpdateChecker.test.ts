@@ -648,11 +648,11 @@ describe('AnimeUpdateChecker.checkNow', () => {
             expect(context.search).toHaveBeenCalledTimes(2);
         });
 
-        it('also stops when it is the listing of the episodes that is refused', async () => {
+        it.each([BLOCKED, { code: 'HELPER_MISSING', raw: 'no docker' } as const])('also stops when it is the listing of the episodes that is refused ($code)', async (error) => {
             const context = setup();
             readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2']);
             readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
-            context.episodes.mockResolvedValue(failed(BLOCKED));
+            context.episodes.mockResolvedValue(failed(error));
 
             const response = await context.checker.checkNow('auto');
 

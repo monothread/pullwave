@@ -28,7 +28,7 @@ test.beforeAll(async () => {
     mkdirSync(userData, { recursive: true });
     writeFileSync(
         join(userData, 'settings.json'),
-        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, animeQuality: 'worst', animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') })
+        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') })
     );
     app = await electron.launch({ executablePath: ELECTRON_PATH, args: [ROOT, '--no-sandbox', `--user-data-dir=${userData}`], env: appEnv(workDir) });
     page = await app.firstWindow();

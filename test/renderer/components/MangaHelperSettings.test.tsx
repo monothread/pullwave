@@ -36,6 +36,7 @@ describe('MangaHelperSettings', () => {
         expect(screen.getByText('Not installed. Only the sites protected by Cloudflare need it.')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'INSTALL' })).toBeEnabled();
         expect(screen.queryByRole('button', { name: 'REMOVE' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('helper-updates')).not.toBeInTheDocument();
     });
 
     it('turns the setting on and installs, and refreshes the status', async () => {
@@ -51,10 +52,11 @@ describe('MangaHelperSettings', () => {
         });
     });
 
-    it('says it is installed and ready, and offers to remove it', () => {
+    it('says it is installed and ready, and offers to remove it and to look for updates', () => {
         useMangaStore.setState({ status: makeMangaStatus({ helper: helper() }) });
         render(<MangaHelperSettings enabled external={false} url="" onEnabledChange={vi.fn()} onUrlChange={vi.fn()} />);
         expect(screen.getByText('Installed and ready.')).toBeInTheDocument();
+        expect(within(screen.getByTestId('helper-updates')).getByRole('button', { name: 'CHECK FOR UPDATES' })).toBeEnabled();
         expect(screen.getByRole('button', { name: 'REMOVE' })).toBeEnabled();
         expect(screen.queryByRole('button', { name: 'INSTALL' })).not.toBeInTheDocument();
     });
@@ -117,8 +119,10 @@ describe('MangaHelperSettings', () => {
     });
 
     it('says the app installs and runs none when the user gave the address of their own', () => {
-        render(<MangaHelperSettings enabled={false} external url="" onEnabledChange={vi.fn()} onUrlChange={vi.fn()} />);
+        useMangaStore.setState({ status: makeMangaStatus({ helper: helper() }) });
+        render(<MangaHelperSettings enabled external url="" onEnabledChange={vi.fn()} onUrlChange={vi.fn()} />);
         expect(screen.getByText('You gave the address of your own FlareSolverr, so the app installs and runs none.')).toBeInTheDocument();
+        expect(screen.queryByTestId('helper-updates')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'INSTALL' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'REMOVE' })).not.toBeInTheDocument();
     });

@@ -80,6 +80,24 @@ ffmpeg() {
     return 1
 }
 
+pullwave_asks_site() {
+    [ -n "${PULLWAVE_SITE:-}" ] || return 1
+    for _pw_argument; do
+        case "$_pw_argument" in
+            "$PULLWAVE_SITE"/*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+curl() {
+    if pullwave_asks_site "$@"; then
+        command curl "$@" -A "$PULLWAVE_SITE_USER_AGENT" -b "$PULLWAVE_SITE_COOKIE"
+        return
+    fi
+    command curl "$@"
+}
+
 script="$1"
 shift
 . "$script"

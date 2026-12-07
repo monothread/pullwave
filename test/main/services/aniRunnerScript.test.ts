@@ -222,4 +222,38 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             expect(runScript(shell, 'command -v ffmpeg').stdout).toBe('ffmpeg\n');
         });
     });
+
+    describe('curl', () => {
+        const CLEARED = { PULLWAVE_SITE: 'https://site.example', PULLWAVE_SITE_COOKIE: 'cf_clearance=a.b-c', PULLWAVE_SITE_USER_AGENT: 'Browser 1 (X11; Linux)' };
+        const PAGE = ['-sL', '-A', 'agent', 'https://site.example/search', '--data-urlencode', 'q=one piece'];
+
+        function runCurl(args: readonly string[], env: Record<string, string>): { stdout: string; calls: string[][] } {
+            const directory = makeTempDir();
+            writeFileSync(join(directory, 'curl'), `#!/bin/sh\n{ printf '%s\\n' "$@"; printf '\\n'; } >> "${join(directory, 'curl.calls')}"\nprintf 'page'\nexit 7\n`, { mode: 0o755 });
+            const script = join(directory, 'ani-cli');
+            const quoted = args.map((arg) => {
+                return `'${arg}'`;
+            });
+            writeFileSync(script, `curl ${quoted.join(' ')}\nprintf '|exit %s' "$?"\n`);
+            const [command, ...shellArgs] = shell;
+            const result = spawnSync(command as string, [...shellArgs, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, ...env }, encoding: 'utf-8' });
+            return { stdout: result.stdout, calls: readCalls(directory, 'curl') };
+        }
+
+        it('asks the site with the cookie and the browser that got past its check, after the ones of ani-cli so they win', () => {
+            expect(runCurl(PAGE, CLEARED)).toEqual({ stdout: 'page|exit 7', calls: [[...PAGE, '-A', 'Browser 1 (X11; Linux)', '-b', 'cf_clearance=a.b-c']] });
+        });
+
+        it.each([
+            ['nothing got past the check yet', PAGE, {}],
+            ['it goes to a video server, even with the site as its referer', ['-H', 'Referer: https://site.example/', 'https://cdn.example/master.m3u8'], CLEARED],
+            ['it goes to a host that only starts like the site', ['https://site.example.evil/search'], CLEARED]
+        ])('leaves a request as it is when %s', (_case, args, env) => {
+            expect(runCurl(args, env)).toEqual({ stdout: 'page|exit 7', calls: [args] });
+        });
+
+        it('is found by command -v, as ani-cli looks for it', () => {
+            expect(runScript(shell, 'command -v curl').stdout).toBe('curl\n');
+        });
+    });
 });

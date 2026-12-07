@@ -4,6 +4,7 @@ import { useMangaStore } from '../store/mangaStore';
 import { ConfirmButton } from './ConfirmButton';
 import { toolErrorReport } from './mangaText';
 import { ErrorNotice } from './ErrorNotice';
+import { HelperUpdates } from './HelperUpdates';
 import { TextField } from './fields';
 
 interface MangaHelperSettingsProps {
@@ -90,6 +91,7 @@ export function MangaHelperSettings({ enabled, external, url, onEnabledChange, o
                             </ConfirmButton>
                         )}
                     </div>
+                    {ready && <HelperUpdates />}
                 </>
             )}
             <TextField

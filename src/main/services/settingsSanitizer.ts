@@ -11,7 +11,7 @@ import {
     RESOLUTIONS,
     VIDEO_CONTAINERS
 } from '@shared/constants';
-import { ANIME_QUALITIES, ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
+import { ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
 import { LLM_PROVIDER_IDS, SPEECH_PROVIDER_IDS } from '@shared/llm';
 import { MANGA_OUTPUT_FORMATS } from '@shared/manga';
 import { sanitizeThemeChoice } from '@shared/themeChoice';
@@ -108,7 +108,6 @@ export function sanitizeSettings(input: unknown): Settings {
         timeZone: pickTimeZone(raw.timeZone, defaults.timeZone),
         extraArgs: pickString(raw.extraArgs, defaults.extraArgs),
         animeDownloadDir: pickString(raw.animeDownloadDir, defaults.animeDownloadDir),
-        animeQuality: pickEnum(raw.animeQuality, ANIME_QUALITIES, defaults.animeQuality),
         animeSubtitles: pickEnum(raw.animeSubtitles, ANIME_SUBTITLE_SETTINGS, defaults.animeSubtitles),
         animeCheckNewEpisodes: pickBoolean(raw.animeCheckNewEpisodes, defaults.animeCheckNewEpisodes),
         animeAutoDownloadNew: pickBoolean(raw.animeAutoDownloadNew, defaults.animeAutoDownloadNew),

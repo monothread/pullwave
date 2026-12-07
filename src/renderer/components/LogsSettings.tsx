@@ -5,10 +5,10 @@ import { LogsDialog } from './LogsDialog';
 import type { SettingsScope } from './SettingsPanel';
 
 export const LOG_SOURCES_BY_SCOPE: Record<SettingsScope, readonly LogSource[]> = {
-    global: ['ffmpeg'],
+    global: ['ffmpeg', 'flaresolverr'],
     downloads: ['yt-dlp'],
     anime: ['ani-cli'],
-    manga: ['suwayomi', 'flaresolverr']
+    manga: ['suwayomi']
 };
 
 interface LogsSettingsProps {

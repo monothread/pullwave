@@ -43,7 +43,7 @@ function writeSettings(settings: Record<string, unknown>): void {
     mkdirSync(userData, { recursive: true });
     writeFileSync(
         join(userData, 'settings.json'),
-        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, verifyLiveEnd: false, animeQuality: 'worst', downloadDir, animeDownloadDir: animeDir, ...settings })
+        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, verifyLiveEnd: false, downloadDir, animeDownloadDir: animeDir, ...settings })
     );
 }
 

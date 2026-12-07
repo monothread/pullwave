@@ -1,17 +1,16 @@
 import {
+    ANIME_QUALITY,
     buildDownloadArgs,
     buildEpisodesArgs,
     buildSearchArgs,
-    DEFAULT_ANIME_QUALITY,
     isValidEpisode,
     isValidIndex,
-    isValidQuality,
     sanitizeQuery,
     validateDownloadRequest,
     type AniDownloadRequest
 } from '@main/services/aniArgsBuilder';
 
-const REQUEST: AniDownloadRequest = { query: 'cyberpunk edgerunners', index: 1, episode: '3', quality: '720p' };
+const REQUEST: AniDownloadRequest = { query: 'cyberpunk edgerunners', index: 1, episode: '3' };
 
 describe('sanitizeQuery', () => {
     it('keeps letters, digits and the usual punctuation', () => {
@@ -52,18 +51,13 @@ describe('validators', () => {
         expect(['', 'a', '-1', '1-3', '1 2', '1.', '.5', '1;rm'].map(isValidEpisode)).toEqual([false, false, false, false, false, false, false, false]);
     });
 
-    it('accepts best, worst and pixel heights', () => {
-        expect(['best', 'worst', 'BEST', '720', '720p', '1080p', '2160'].map(isValidQuality)).toEqual([true, true, true, true, true, true, true]);
-        expect(['', '72', 'hd', '720px', '-q', '720p;ls'].map(isValidQuality)).toEqual([false, false, false, false, false, false]);
-    });
-
     it('accepts positive whole positions only', () => {
         expect([1, 2, 99].map(isValidIndex)).toEqual([true, true, true]);
         expect([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY].map(isValidIndex)).toEqual([false, false, false, false, false]);
     });
 
-    it('defaults to the best quality', () => {
-        expect(DEFAULT_ANIME_QUALITY).toBe('best');
+    it('always asks for the best quality', () => {
+        expect(ANIME_QUALITY).toBe('best');
     });
 });
 
@@ -77,11 +71,11 @@ describe('argument builders', () => {
     });
 
     it('builds the download arguments', () => {
-        expect(buildDownloadArgs(REQUEST)).toEqual(['-d', '-S', '1', '-e', '3', '-q', '720p', 'cyberpunk edgerunners']);
+        expect(buildDownloadArgs(REQUEST)).toEqual(['-d', '-S', '1', '-e', '3', '-q', 'best', 'cyberpunk edgerunners']);
     });
 
     it('cleans the query of a download too', () => {
-        expect(buildDownloadArgs({ ...REQUEST, query: '-U cyberpunk' })).toEqual(['-d', '-S', '1', '-e', '3', '-q', '720p', 'U cyberpunk']);
+        expect(buildDownloadArgs({ ...REQUEST, query: '-U cyberpunk' })).toEqual(['-d', '-S', '1', '-e', '3', '-q', 'best', 'U cyberpunk']);
     });
 });
 
@@ -100,9 +94,5 @@ describe('validateDownloadRequest', () => {
 
     it('rejects a bad episode', () => {
         expect(validateDownloadRequest({ ...REQUEST, episode: '1-3' })).toBe('Invalid episode: 1-3');
-    });
-
-    it('rejects a bad quality', () => {
-        expect(validateDownloadRequest({ ...REQUEST, quality: '--dub' })).toBe('Invalid quality: --dub');
     });
 });

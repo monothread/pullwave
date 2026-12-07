@@ -6,6 +6,7 @@ import { resolveLanguage } from '@shared/i18n';
 import { LLM_PROVIDERS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechPartSeconds, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
 import type { Settings } from '@shared/types';
 import type { AnimeHandlerDependencies } from './ipc/registerAnimeHandlers';
+import { AniClearance, type SiteClearance } from './services/aniClearance';
 import { AniCliLocator, type AniPrograms, type AniTools } from './services/aniCliLocator';
 import { AniCliService } from './services/aniCliService';
 import { subtitleLabels } from './services/aniSubtitles';
@@ -47,6 +48,7 @@ import { SubtitleTranslationQueue } from './services/subtitleTranslationQueue';
 import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
 
 export const REMOVE_RETRY_MS = 500;
+export const CLEARANCE_FILE = 'site-clearance.json';
 
 export interface AnimeRuntimeOptions {
     platform: NodeJS.Platform;
@@ -79,6 +81,7 @@ export interface AnimeRuntimeOptions {
     translationSleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
     scheduleUrl?: string;
     coverFallbackUrl?: string;
+    cloudflareSolver?: () => Promise<string>;
     checkTimes?: { firstMs: number; everyMs: number };
     send: (channel: string, payload?: unknown) => void;
 }
@@ -174,7 +177,11 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             ffprobe: options.programs.pathOf('ffmpeg', `bin/${executableName('ffprobe', options.platform)}`)
         };
     };
-    const service = new AniCliService({ locator, customScriptPath, subtitleLabels: aniSubtitleLabels, tools: aniTools });
+    const clearance =
+        options.cloudflareSolver === undefined
+            ? undefined
+            : new AniClearance({ solverUrl: options.cloudflareSolver, store: new JsonStore<SiteClearance | null>(join(animeDir, CLEARANCE_FILE), null) });
+    const service = new AniCliService({ locator, customScriptPath, subtitleLabels: aniSubtitleLabels, tools: aniTools, clearance });
     let syncedProvider: string | null = null;
     const currentProvider = (): string | null => {
         const provider = locator.readProvider(customScriptPath());
@@ -203,7 +210,8 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 return '';
             },
             subtitleLabels: aniSubtitleLabels,
-            tools: aniTools
+            tools: aniTools,
+            clearance
         });
         return probeAniCli(probeService, onStep);
     };
@@ -573,9 +581,6 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             },
             streams,
             sourceProvider: currentProvider,
-            streamQuality: () => {
-                return options.getSettings().animeQuality;
-            },
             queue,
             db,
             removeFiles: (paths) => {
@@ -765,9 +770,6 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                         },
                         search: (query) => {
                             return service.search(query);
-                        },
-                        quality: () => {
-                            return options.getSettings().animeQuality;
                         },
                         sourceProvider: currentProvider,
                         updateAnimeSource: (animeId, searchIndex, sourceId, sourceProvider) => {
