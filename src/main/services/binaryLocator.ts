@@ -4,11 +4,11 @@ import type { BinaryResolver, ResolvedBinary } from './binaryResolver';
 
 export type ExecFileFn = (file: string, args: string[]) => Promise<string>;
 
-const EXEC_TIMEOUT_MS = 15000;
+const EXEC_TIMEOUT_MS = 30000;
 
 export function defaultExecFile(file: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile(file, args, { timeout: EXEC_TIMEOUT_MS }, (error, stdout) => {
+        execFile(file, args, { timeout: EXEC_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
             if (error) {
                 reject(error);
                 return;

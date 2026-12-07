@@ -152,6 +152,27 @@ describe('runAniCli', () => {
         });
     });
 
+    it('normalizes forward slashes in the destination path on Windows', async () => {
+        const { fake, handle, destinations } = start('win32');
+        fake.stdout.write('[download] Destination: C:/Users/me/Anime/Naruto Episode 1.mp4\n');
+        fake.emitter.emit('close', 0);
+
+        const result = await handle.result;
+        expect(destinations).toEqual(['C:\\Users\\me\\Anime\\Naruto Episode 1.mp4']);
+        expect(result).toEqual({
+            status: 'done',
+            value: {
+                exitCode: 0,
+                output: '[download] Destination: C:/Users/me/Anime/Naruto Episode 1.mp4\n',
+                menuChoices: [],
+                destination: 'C:\\Users\\me\\Anime\\Naruto Episode 1.mp4',
+                moreResults: false,
+                downloadFailed: false,
+                server: null
+            }
+        });
+    });
+
     it('tells which server the script chose, at once, and keeps the line out of the output', async () => {
         const fake = createFakeChild();
         const servers: string[] = [];

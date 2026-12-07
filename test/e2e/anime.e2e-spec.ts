@@ -4888,9 +4888,9 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         }) as string;
         const target = join(episodeFolder(), video);
         const silent = ['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '650', '-c:a', 'aac'];
-        const spoken = ['-f', 'lavfi', '-i', 'aevalsrc=0.25*sin(2*PI*1000*t)*gte(mod(t\\,3)\\,1):s=16000:d=10', '-c:a', 'aac'];
+        const spoken = ['-f', 'lavfi', '-i', 'aevalsrc=0.25*sin(2*PI*1000*t)*gte(mod(t\\,3)\\,1):s=16000:d=10', '-t', '10', '-c:a', 'aac'];
         const input = withAudio ? (lines ? spoken : silent) : ['-f', 'lavfi', '-i', 'testsrc=duration=2:size=64x64:rate=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
-        execFileSync(FFMPEG, ['-y', '-loglevel', 'error', ...input, target]);
+        execFileSync(FFMPEG, ['-nostdin', '-y', '-loglevel', 'error', ...input, target], { stdio: 'ignore', timeout: 30_000 });
         readdirSync(episodeFolder()).filter((name) => {
             return name.endsWith('.vtt');
         }).forEach((name) => {

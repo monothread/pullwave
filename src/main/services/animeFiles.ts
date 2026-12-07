@@ -20,8 +20,8 @@ function pathFor(platform: NodeJS.Platform): typeof posix {
     return platform === 'win32' ? win32 : posix;
 }
 
-export function subtitlePathFor(videoPath: string): string {
-    const extension = posix.extname(videoPath);
+export function subtitlePathFor(videoPath: string, platform: NodeJS.Platform = process.platform): string {
+    const extension = pathFor(platform).extname(videoPath);
     return `${extension.length > 0 ? videoPath.slice(0, -extension.length) : videoPath}.vtt`;
 }
 
@@ -130,11 +130,9 @@ export function animeFoldersToRemove(title: string, filePaths: readonly string[]
 }
 
 export function foldersWithoutOthers(folders: readonly string[], otherFiles: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
-    const path = pathFor(platform);
     return folders.filter((folder) => {
-        const prefix = folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`;
         return !otherFiles.some((file) => {
-            return file.startsWith(prefix);
+            return isInsideDirectory(file, folder, platform);
         });
     });
 }

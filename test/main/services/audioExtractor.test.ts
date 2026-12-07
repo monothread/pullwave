@@ -264,7 +264,7 @@ describe('createFfmpegRunner', () => {
         await RUN(createFfmpegRunner(NODE, () => {
             return writer;
         }), ['-e', 'setInterval(() => undefined, 1000)'], controller.signal);
-        expect(calls.at(-1)).toEqual(process.platform === 'win32' ? { method: 'exit', code: 1, signal: null } : { method: 'exit', code: null, signal: 'SIGTERM' });
+        expect(calls.at(-1)).toEqual({ method: 'exit', code: null, signal: 'SIGTERM' });
     });
 
     it('writes why a program that is not there could not be started, and no end after it', async () => {

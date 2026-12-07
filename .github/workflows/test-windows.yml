@@ -42,8 +42,7 @@ jobs:
         run: node scripts/fetch-binaries.mjs
 
       - name: Unit tests of the anime section
-        continue-on-error: true
-        run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
+        run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
 
       - name: Build
         run: npm run build
