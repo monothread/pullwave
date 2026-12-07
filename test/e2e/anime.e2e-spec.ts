@@ -4908,11 +4908,19 @@ test.describe('creating the subtitle of an episode from its audio', () => {
                 input = ['-f', 'lavfi', '-i', 'testsrc=duration=2:size=64x64:rate=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
             } else if (lines) {
                 writeSpokenPcm(pcmPath);
-                input = ['-f', 's16le', '-ar', '16000', '-ac', '1', '-i', pcmPath, '-c:a', 'aac'];
+                input = ['-f', 's16le', '-ar', '16000', '-ac', '1', '-i', pcmPath, '-c:a', 'libmp3lame', '-b:a', '64k'];
             } else {
                 input = silent;
             }
-            execFileSync(FFMPEG, ['-nostdin', '-y', '-loglevel', 'error', ...input, target], { stdio: 'ignore', timeout: 30_000 });
+            const encoded = spawnSync(FFMPEG, ['-nostdin', '-y', '-loglevel', 'info', ...input, target], {
+                encoding: 'utf-8',
+                stdio: ['ignore', 'ignore', 'pipe'],
+                timeout: 30_000
+            });
+            if (encoded.error || encoded.status !== 0) {
+                const detail = encoded.error ? encoded.error.message : `exit ${String(encoded.status)}`;
+                throw new Error(`ffmpeg failed (${detail}): ${encoded.stderr}`);
+            }
         } finally {
             rmSync(pcmPath, { force: true });
         }
