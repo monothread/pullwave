@@ -17,7 +17,7 @@ import { PROMPT_TOKENS, systemPromptFor } from '@main/services/subtitleTranslato
 const opened: AnimeRuntime[] = [];
 
 function open(given: AnimeRuntimeOptions): AnimeRuntime | null {
-    const runtime = createAnimeRuntime(given);
+    const runtime = createAnimeRuntime({ downloadStartGapMs: 0, ...given });
     if (runtime) {
         opened.push(runtime);
     }
@@ -2895,6 +2895,22 @@ describe('createAnimeRuntime automatic translation of downloaded episodes', () =
         expect(calls[0]?.body.messages[0]?.content).toContain('Spanish');
         expect(calls[0]?.body.messages[1]?.content).toBe(JSON.stringify(['Hello there']));
         expect(send).toHaveBeenCalledWith(IPC.eventSubtitleTranslation, { episodeId: firstId, language: 'Spanish', status: 'done', done: 1, total: 1, reason: null });
+    });
+
+    it.runIf(process.platform === 'linux')('forgets the server of an episode once it is downloaded', async () => {
+        const { root, runtime } = withFakeDownload({ animeAutoTranslateNew: false });
+        const { episodeIds } = addFakeEpisodes(runtime, ['1']);
+        const folder = join(root, 'Downloads', 'Pullwave Anime', 'Fake Anime', 'Episode 1');
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, '.pullwave-server'), '1080p Vid\n');
+
+        runtime.queue.retry(episodeIds[0] as number);
+
+        await vi.waitFor(() => {
+            expect(runtime.db.getEpisode(episodeIds[0] as number)?.status).toBe('done');
+        }, { timeout: 10000 });
+        expect(existsSync(join(folder, 'Fake Anime Episode 1.mp4'))).toBe(true);
+        expect(existsSync(join(folder, '.pullwave-server'))).toBe(false);
     });
 
     it.runIf(process.platform === 'linux')('translates every episode downloaded when downloading a full season manually', async () => {

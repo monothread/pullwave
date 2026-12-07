@@ -7,6 +7,7 @@ export interface ResolvedStream {
     origin?: string | null;
     subtitles: SourceSubtitle[];
     isFile?: true;
+    server?: string;
 }
 
 const HLS_FLAG_ANCHOR = '                                    _me_hls=1';

@@ -1588,6 +1588,13 @@ describe('registerAnimeHandlers', () => {
             expect(streams.create).toHaveBeenCalledWith({ url: 'https://cdn.example/master.m3u8', subtitleUrl: null, referer: 'https://embed.example/', subtitles: [] });
         });
 
+        it('passes on the servers to leave out, and nothing else that is sent in their place', async () => {
+            const { call, resolveStream } = setup();
+            await call(IPC.animeStreamOpen, { ...request, skipServers: ['1080p A', 5, '', 'a|b', 'a\nb', 'x'.repeat(200), '720p B'] });
+            await call(IPC.animeStreamOpen, { ...request, skipServers: 'all' });
+            expect(resolveStream.mock.calls).toEqual([[{ query: 'd naruto', index: 2, episode: '4', skipServers: ['1080p A', '720p B'] }], [{ query: 'd naruto', index: 2, episode: '4' }]]);
+        });
+
         it('refuses an invalid request without asking ani-cli', async () => {
             const { call, resolveStream } = setup();
             const refusal = { ok: false, error: { code: 'INVALID_SELECTION', raw: 'The search, the position or the episode is invalid.' } };

@@ -9,6 +9,7 @@ import {
     parseMenuLine,
     parsePartLine,
     parseProgressLine,
+    parseServerLine,
     stripAnsi
 } from './aniOutputParser';
 import { commandLine } from './errorDetails';
@@ -28,6 +29,7 @@ export interface AniRunOutcome {
     destination: string | null;
     moreResults: boolean;
     downloadFailed: boolean;
+    server: string | null;
 }
 
 export interface AniRunOptions {
@@ -37,6 +39,7 @@ export interface AniRunOptions {
     onProgress?: (progress: AniDownloadProgress) => void;
     onPart?: (part: AniPartStart) => void;
     onJoin?: () => void;
+    onServer?: (server: string) => void;
     onDestination?: (path: string) => void;
     spawnFn?: SpawnFn;
     platform?: NodeJS.Platform;
@@ -64,6 +67,7 @@ export function runAniCli(options: AniRunOptions): AniRunHandle {
     let destination: string | null = null;
     let moreResults = false;
     let downloadFailed = false;
+    let server: string | null = null;
     let cancelled = false;
     let settled = false;
     let escalation: ReturnType<typeof setTimeout> | null = null;
@@ -95,6 +99,12 @@ export function runAniCli(options: AniRunOptions): AniRunHandle {
         }
         if (isDownloadFailedLine(line)) {
             downloadFailed = true;
+            return;
+        }
+        const chosen = parseServerLine(line);
+        if (chosen !== null) {
+            server = chosen;
+            options.onServer?.(chosen);
             return;
         }
         const part = parsePartLine(line);
@@ -173,7 +183,7 @@ export function runAniCli(options: AniRunOptions): AniRunHandle {
                 settle({ status: 'cancelled' });
                 return;
             }
-            settle({ status: 'done', value: { exitCode: code, output, menuChoices, destination, moreResults, downloadFailed } });
+            settle({ status: 'done', value: { exitCode: code, output, menuChoices, destination, moreResults, downloadFailed, server } });
         };
         child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
             exitSignal = signal;

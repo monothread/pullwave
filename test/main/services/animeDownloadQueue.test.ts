@@ -4,7 +4,7 @@ import { ANIME_JOIN_STEP, MAX_SEARCH_RESULTS, NOT_MATCHED_ERROR } from '@shared/
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import { AnimeDb } from '@main/services/animeDb';
-import { ANIME_MAX_TRIES, AnimeDownloadQueue, REPLACEMENT_FOLDER, type AnimeQueueDependencies } from '@main/services/animeDownloadQueue';
+import { ANIME_MAX_TRIES, AnimeDownloadQueue, MAX_SERVER_FAILURES, TOO_MANY_WAIT_MS, REPLACEMENT_FOLDER, type AnimeQueueDependencies } from '@main/services/animeDownloadQueue';
 import { DEFAULT_ANIME_FOLDER } from '@main/services/animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from '@main/services/aniCliService';
 import type { RepairResult } from '@main/services/imageHeaderRepair';
@@ -30,6 +30,7 @@ function setup(
         repairVideo?: (path: string) => Promise<RepairResult>;
         removeFile?: (path: string) => void;
         withoutRemoveFile?: boolean;
+        startGapMs?: number;
         onEpisodeDownloaded?: (episodeId: number) => void;
     } = {}
 ) {
@@ -81,6 +82,7 @@ function setup(
             return state.settings;
         },
         maxConcurrent,
+        startGapMs: audio.startGapMs,
         defaultDownloadDir: system.downloads ?? DOWNLOADS,
         platform: system.platform,
         sourceProvider: () => {
@@ -2713,7 +2715,91 @@ describe('AnimeDownloadQueue tries again by itself', () => {
     });
 });
 
+describe('AnimeDownloadQueue never runs more than three at once', () => {
+    const TEN = Array.from({ length: 10 }, (_unused, position) => {
+        return String(position + 1);
+    });
+
+    function seasons() {
+        const context = setup();
+        const ids = ['Season 1', 'Season 2'].map((title) => {
+            const anime = context.db.upsertAnime({ title, query: title, searchIndex: 1 });
+            context.db.registerEpisodes(anime.id, TEN);
+            return anime.id;
+        }) as [number, number];
+        return { ...context, ids };
+    }
+
+    it.each<[string, (context: ReturnType<typeof seasons>) => void]>([
+        ['a season', ({ queue, ids }) => {
+            queue.downloadMissing([ids[0]]);
+        }],
+        ['a series', ({ queue, ids }) => {
+            queue.downloadMissing(ids);
+        }],
+        ['one season right after another', ({ queue, ids }) => {
+            queue.downloadMissing([ids[0]]);
+            queue.downloadMissing([ids[1]]);
+        }],
+        ['episodes picked by hand or found by the check', ({ queue, ids }) => {
+            queue.downloadEpisodes(ids[0], TEN);
+            queue.downloadEpisodes(ids[1], TEN);
+        }],
+        ['episodes of a search', ({ queue }) => {
+            queue.enqueue({ ...REQUEST, episodes: TEN });
+        }],
+        ['every episode that failed, tried again', ({ queue, db }) => {
+            db.list().flatMap((anime) => {
+                return anime.episodes;
+            }).forEach((episode) => {
+                db.markFailed(episode.id, 'error', null);
+                queue.retry(episode.id);
+            });
+        }]
+    ])('with %s', (_case, start) => {
+        const context = seasons();
+        start(context);
+        expect(context.downloads.map((download) => {
+            return download.options.episode;
+        })).toEqual(['1', '2', '3']);
+    });
+});
+
 describe('AnimeDownloadQueue pause all and resume all', () => {
+    it('starts only three of many paused episodes when everything goes on, in order, and one more each time one ends', async () => {
+        const { queue, downloads } = setup();
+        const episodes = Array.from({ length: 10 }, (_unused, position) => {
+            return String(position + 1);
+        });
+        queue.enqueue({ ...REQUEST, episodes });
+        queue.pauseAnimes([1]);
+        downloads.forEach((download) => {
+            download.finish({ status: 'cancelled' });
+        });
+        await settleResults();
+        expect(queue.list().map((job) => {
+            return job.status;
+        })).toEqual(episodes.map(() => {
+            return 'paused';
+        }));
+        const before = downloads.length;
+        const startedNow = (): string[] => {
+            return downloads.slice(before).map((download) => {
+                return download.options.episode;
+            });
+        };
+
+        queue.resumeAll();
+        expect(startedNow()).toEqual(['1', '2', '3']);
+
+        downloads[before]?.finish({ status: 'error', error: { code: 'NO_SOURCES', raw: 'Nothing.' } });
+        await settleResults();
+        expect(startedNow()).toEqual(['1', '2', '3', '4']);
+        expect(queue.list().filter((job) => {
+            return job.status === 'running';
+        })).toHaveLength(3);
+    });
+
     function status(db: AnimeDb, number: string): string | undefined {
         return db.getLibraryAnime(1)?.episodes.find((episode) => {
             return episode.number === number;
@@ -3422,5 +3508,173 @@ describe('AnimeDownloadQueue keeps the old video until its replacement is comple
         downloads[1]?.finish({ status: 'cancelled' });
         await settleResults();
         expect(removeDirectory.mock.calls).toEqual([[STAGING]]);
+    });
+});
+
+describe('AnimeDownloadQueue changes the server by itself', () => {
+    const REFUSED: DownloadResult = { status: 'error', error: { code: 'NETWORK', raw: 'ERROR: HTTP Error 403: Forbidden' } };
+
+    function started(episodes = ['1']) {
+        const context = setup({ maxConcurrent: 1 });
+        context.queue.enqueue({ ...REQUEST, episodes });
+        const fail = async (server: string | null, percent = 0, result = REFUSED): Promise<void> => {
+            const download = context.downloads.at(-1);
+            if (server !== null) {
+                download?.options.onServer?.(server);
+            }
+            if (percent > 0) {
+                download?.options.onProgress?.({ percent, totalBytes: 100, speed: null, eta: null });
+            }
+            download?.finish(result);
+            await flushAudioCheck();
+        };
+        const skipped = (): readonly string[] | undefined => {
+            return context.downloads.at(-1)?.options.skipServers;
+        };
+        return { ...context, fail, skipped };
+    }
+
+    it('asks for another at once when one refuses, and goes through more than three', async () => {
+        const { fail, skipped, downloads, db } = started();
+        expect(skipped()).toEqual([]);
+        await fail('1080p A');
+        expect(skipped()).toEqual(['1080p A']);
+        await fail('1080p B');
+        await fail('1080p C');
+        expect(skipped()).toEqual(['1080p A', '1080p B', '1080p C']);
+        expect(downloads).toHaveLength(4);
+        expect(db.getEpisode(1)?.status).toBe('downloading');
+    });
+
+    it('gives one more chance to a server that dropped halfway, so what was downloaded is used', async () => {
+        const { fail, skipped } = started();
+        await fail('1080p A', 40);
+        expect(skipped()).toEqual([]);
+        await fail('1080p A', 60);
+        expect(skipped()).toEqual(['1080p A']);
+        await fail('1080p B', 10);
+        expect(skipped()).toEqual(['1080p A']);
+    });
+
+    it('stops with what went wrong after too many, and goes on with the next episode', async () => {
+        const { fail, skipped, downloads, db } = started(['1', '2']);
+        for (let server = 1; server <= MAX_SERVER_FAILURES; server += 1) {
+            await fail(`1080p ${String(server)}`);
+        }
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_SERVERS', raw: 'ERROR: HTTP Error 403: Forbidden' } });
+        expect(downloads.at(-1)?.options.episode).toBe('2');
+        expect(skipped()).toEqual([]);
+    });
+
+    it('does not try again when the source has no server left', async () => {
+        const { fail, downloads, db } = started();
+        await fail('1080p A');
+        await fail(null, 0, { status: 'error', error: { code: 'NO_SERVERS', raw: 'No server left!' } });
+        expect(downloads).toHaveLength(2);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_SERVERS' } });
+    });
+
+    it.each(['ERROR: unable to write data: [Errno 28] No space left on device', "ERROR: unable to open for writing: [Errno 13] Permission denied: 'x'"])('does not blame the server for a problem of this computer: %s', async (raw) => {
+        const { fail, skipped, downloads, db } = started();
+        for (let run = 0; run < ANIME_MAX_TRIES; run += 1) {
+            expect(skipped()).toEqual([]);
+            await fail('1080p A', 0, { status: 'error', error: { code: 'NETWORK', raw } });
+        }
+        expect(downloads).toHaveLength(ANIME_MAX_TRIES);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { raw } });
+    });
+
+    it('tries every server again when the user tries again', async () => {
+        const { queue, fail, skipped } = started();
+        await fail('1080p A');
+        await fail(null, 0, { status: 'error', error: { code: 'NO_SERVERS', raw: 'No server left!' } });
+        queue.retry(1);
+        expect(skipped()).toEqual([]);
+    });
+});
+
+describe('AnimeDownloadQueue does not press the source', () => {
+    const TOO_MANY: DownloadResult = { status: 'error', error: { code: 'TOO_MANY_REQUESTS', raw: 'Too many requests (HTTP 429)' } };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function paced(episodes: string[]) {
+        const context = setup({}, {}, {}, { provider: null }, { startGapMs: 2000 });
+        context.queue.enqueue({ ...REQUEST, episodes });
+        return {
+            ...context,
+            started: () => {
+                return context.downloads.map((download) => {
+                    return download.options.episode;
+                });
+            }
+        };
+    }
+
+    it('starts the three one after another, not together', async () => {
+        const { started } = paced(['1', '2', '3', '4']);
+        expect(started()).toEqual(['1']);
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(started()).toEqual(['1']);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(started()).toEqual(['1', '2']);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(started()).toEqual(['1', '2', '3']);
+    });
+
+    it('does not run through the queue when every episode fails at once', async () => {
+        const { downloads, started } = paced(['1', '2', '3', '4', '5']);
+        for (let run = 0; run < 3; run += 1) {
+            downloads.at(-1)?.finish({ status: 'error', error: { code: 'NO_SOURCES', raw: 'Nothing.' } });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(started()).toHaveLength(run + 1);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(started()).toHaveLength(run + 2);
+        }
+    });
+
+    it('waits longer each time the source says there are too many requests, starting nothing meanwhile, and then goes on', async () => {
+        const { downloads, started, db } = paced(['1', '2']);
+        downloads[0]?.finish(TOO_MANY);
+        await vi.advanceTimersByTimeAsync(TOO_MANY_WAIT_MS - 1);
+        expect(started()).toEqual(['1']);
+        expect(db.getEpisode(1)?.status).toBe('queued');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(started()).toEqual(['1', '1']);
+        downloads[1]?.finish(TOO_MANY);
+        await vi.advanceTimersByTimeAsync(2 * TOO_MANY_WAIT_MS - 1);
+        expect(started()).toEqual(['1', '1']);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(started()).toEqual(['1', '1', '1']);
+    });
+
+    it('holds the queue, with the others still waiting, when the source goes on saying it', async () => {
+        const { queue, downloads, db, heldChanges } = paced(['1', '2', '3']);
+        for (let run = 0; run < ANIME_MAX_TRIES; run += 1) {
+            downloads[run]?.finish(TOO_MANY);
+            await vi.advanceTimersByTimeAsync(run === ANIME_MAX_TRIES - 1 ? 0 : (run + 1) * TOO_MANY_WAIT_MS);
+        }
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'TOO_MANY_REQUESTS' } });
+        expect(heldChanges).toEqual([true]);
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(downloads).toHaveLength(ANIME_MAX_TRIES);
+        expect(queue.list().filter((job) => {
+            return job.status === 'queued';
+        })).toHaveLength(2);
+    });
+
+    it('starts nothing after the app closes', async () => {
+        const { queue, downloads } = paced(['1', '2']);
+        const closing = queue.shutdown();
+        downloads[0]?.finish({ status: 'cancelled' });
+        await closing;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(1);
     });
 });

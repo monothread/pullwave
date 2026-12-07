@@ -16,6 +16,8 @@ const ERROR_KEYS: Record<AniErrorCode, MessageKey> = {
     HELPER_FAILED: 'anime.error.HELPER_FAILED',
     NETWORK: 'anime.error.NETWORK',
     NO_SOURCES: 'anime.error.NO_SOURCES',
+    NO_SERVERS: 'anime.error.NO_SERVERS',
+    TOO_MANY_REQUESTS: 'anime.error.TOO_MANY_REQUESTS',
     EPISODE_NOT_RELEASED: 'anime.error.EPISODE_NOT_RELEASED',
     INVALID_SELECTION: 'anime.error.INVALID_SELECTION',
     BINARY_MISSING: 'anime.error.BINARY_MISSING',

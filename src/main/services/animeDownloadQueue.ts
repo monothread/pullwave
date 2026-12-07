@@ -57,6 +57,12 @@ export interface AnimeQueueDependencies {
     platform?: NodeJS.Platform;
     sourceProvider?: () => string | null;
     maxConcurrent?: number;
+    startGapMs?: number;
+}
+
+interface ServerFailures {
+    skipped: string[];
+    secondChance: string | null;
 }
 
 interface PendingReplacement {
@@ -69,7 +75,11 @@ interface PendingReplacement {
 export const ANIME_SHUTDOWN_TIMEOUT_MS = 5000;
 export const ANIME_MAX_TRIES = 3;
 export const REPLACEMENT_FOLDER = 'replacement';
-const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+export const MAX_SERVER_FAILURES = 8;
+export const START_GAP_MS = 2000;
+export const TOO_MANY_WAIT_MS = 60_000;
+const LOCAL_PROBLEM = /no space left|disk full|permission denied|read-only file system/i;
+const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'NO_SERVERS', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
 function unknownError(error: unknown): AniError {
     return { code: 'UNKNOWN', raw: error instanceof Error ? error.message : String(error) };
@@ -88,6 +98,10 @@ export class AnimeDownloadQueue {
     private closed = false;
     private readonly pauseRequested = new Set<number>();
     private readonly tries = new Map<number, number>();
+    private readonly serverFailures = new Map<number, ServerFailures>();
+    private readonly usedServers = new Map<number, string>();
+    private nextStartAt = 0;
+    private nextStart: ReturnType<typeof setTimeout> | null = null;
     private held = false;
     private heldByFailure = false;
     private readonly startsWhileHeld = new Set<number>();
@@ -173,7 +187,7 @@ export class AnimeDownloadQueue {
         if (!episode || !anime || episode.status === 'done' || this.isActiveJob(episodeId)) {
             return;
         }
-        this.tries.delete(episodeId);
+        this.forgetFailures(episodeId);
         if (this.heldByFailure) {
             this.setHeld(false);
         }
@@ -309,14 +323,14 @@ export class AnimeDownloadQueue {
         if (replacement !== undefined) {
             this.abandonReplacement(episodeId, replacement);
             this.startsWhileHeld.delete(episodeId);
-            this.tries.delete(episodeId);
+            this.forgetFailures(episodeId);
             this.update(job, { status: 'cancelled' });
             this.deps.onLibraryEntryChanged(job.animeId);
             return;
         }
         this.removePartial(job.animeId, job.episode);
         this.startsWhileHeld.delete(episodeId);
-        this.tries.delete(episodeId);
+        this.forgetFailures(episodeId);
         this.deps.db.markFailed(episodeId, 'cancelled', null);
         this.update(job, { status: 'cancelled' });
         this.deps.onLibraryEntryChanged(job.animeId);
@@ -348,7 +362,7 @@ export class AnimeDownloadQueue {
             this.currentParts.delete(episodeId);
             this.pauseRequested.delete(episodeId);
             this.startsWhileHeld.delete(episodeId);
-            this.tries.delete(episodeId);
+            this.forgetFailures(episodeId);
         });
         this.pump();
     }
@@ -359,6 +373,9 @@ export class AnimeDownloadQueue {
 
     async shutdown(timeoutMs: number = ANIME_SHUTDOWN_TIMEOUT_MS): Promise<void> {
         this.closed = true;
+        if (this.nextStart !== null) {
+            clearTimeout(this.nextStart);
+        }
         this.pendingReplacements.forEach((_replacement, episodeId) => {
             this.deps.db.keepOldVideo(episodeId);
         });
@@ -524,6 +541,19 @@ export class AnimeDownloadQueue {
         this.deps.onJobUpdate({ ...job });
     }
 
+    private forgetFailures(episodeId: number): void {
+        this.tries.delete(episodeId);
+        this.serverFailures.delete(episodeId);
+        this.usedServers.delete(episodeId);
+    }
+
+    private startLater(milliseconds: number): void {
+        this.nextStart ??= setTimeout(() => {
+            this.nextStart = null;
+            this.pump();
+        }, milliseconds);
+    }
+
     private pump(): void {
         if (this.closed) {
             return;
@@ -534,8 +564,17 @@ export class AnimeDownloadQueue {
             if (running >= limit) {
                 return;
             }
-            if (this.canStart(job) && this.launch(job)) {
+            if (!this.canStart(job)) {
+                continue;
+            }
+            const wait = this.nextStartAt - Date.now();
+            if (wait > 0) {
+                this.startLater(wait);
+                return;
+            }
+            if (this.launch(job)) {
                 running += 1;
+                this.nextStartAt = Date.now() + (this.deps.startGapMs ?? 0);
             }
         }
     }
@@ -562,6 +601,7 @@ export class AnimeDownloadQueue {
             return false;
         }
         db.markDownloading(job.episodeId);
+        this.usedServers.delete(job.episodeId);
         this.lastReported.delete(job.episodeId);
         this.currentParts.delete(job.episodeId);
         this.update(job, { status: 'running', postProcess: null, postProcessSteps: [] });
@@ -571,6 +611,10 @@ export class AnimeDownloadQueue {
             index: anime.searchIndex,
             episode: job.episode,
             downloadDir,
+            skipServers: [...(this.serverFailures.get(job.episodeId)?.skipped ?? [])],
+            onServer: (server) => {
+                this.usedServers.set(job.episodeId, server);
+            },
             onProgress: (progress) => {
                 this.reportProgress(job, progress);
             },
@@ -589,6 +633,7 @@ export class AnimeDownloadQueue {
         void handle.result.then((result) => {
             this.handles.delete(job.episodeId);
             this.downloadDirs.delete(job.episodeId);
+            const progressed = (this.lastReported.get(job.episodeId) ?? 0) > 0 || (this.currentParts.get(job.episodeId) ?? 0) > 0;
             this.currentParts.delete(job.episodeId);
             const paused = this.pauseRequested.delete(job.episodeId);
             if (!this.jobs.has(job.episodeId)) {
@@ -610,7 +655,7 @@ export class AnimeDownloadQueue {
                 db.markFailed(job.episodeId, 'cancelled', null);
                 this.update(job, { status: 'cancelled', speed: '', eta: '', postProcess: null });
             } else if (result.status === 'error') {
-                this.onFailure(job, result.error);
+                this.onFailure(job, result.error, progressed);
             } else {
                 this.finishDownloaded(job, result.value.filePath, downloadDir, anime.title, platform);
             }
@@ -730,10 +775,37 @@ export class AnimeDownloadQueue {
         return false;
     }
 
-    private onFailure(job: AnimeJob, error: AniError): void {
+    private queueAgain(job: AnimeJob): void {
+        this.deps.db.ensureEpisode(job.animeId, job.episode);
+        this.update(job, { status: 'queued', speed: '', eta: '', error: null, postProcess: null });
+    }
+
+    private changeServer(job: AnimeJob, error: AniError, server: string, progressed: boolean): void {
+        const failures = this.serverFailures.get(job.episodeId) ?? { skipped: [], secondChance: null };
+        this.serverFailures.set(job.episodeId, failures);
+        if (progressed && failures.secondChance !== server) {
+            failures.secondChance = server;
+            this.queueAgain(job);
+            return;
+        }
+        failures.skipped.push(server);
+        if (failures.skipped.length >= MAX_SERVER_FAILURES) {
+            this.forgetFailures(job.episodeId);
+            this.finishWithError(job, { ...error, code: 'NO_SERVERS' });
+            return;
+        }
+        this.queueAgain(job);
+    }
+
+    private onFailure(job: AnimeJob, error: AniError, progressed: boolean): void {
+        const server = this.usedServers.get(job.episodeId);
+        if (server !== undefined && !FINAL_ERRORS.has(error.code) && !LOCAL_PROBLEM.test(error.raw)) {
+            this.changeServer(job, error, server, progressed);
+            return;
+        }
         const tries = (this.tries.get(job.episodeId) ?? 0) + 1;
         if (FINAL_ERRORS.has(error.code) || tries >= ANIME_MAX_TRIES) {
-            this.tries.delete(job.episodeId);
+            this.forgetFailures(job.episodeId);
             this.finishWithError(job, error);
             if (isSiteClosed(error.code) && this.hasQueuedJob(job.episodeId)) {
                 this.startsWhileHeld.clear();
@@ -743,8 +815,10 @@ export class AnimeDownloadQueue {
             return;
         }
         this.tries.set(job.episodeId, tries);
-        this.deps.db.ensureEpisode(job.animeId, job.episode);
-        this.update(job, { status: 'queued', speed: '', eta: '', error: null, postProcess: null });
+        if (error.code === 'TOO_MANY_REQUESTS') {
+            this.nextStartAt = Date.now() + tries * TOO_MANY_WAIT_MS;
+        }
+        this.queueAgain(job);
     }
 
     private finishDownloaded(job: AnimeJob, filePath: string | null, downloadDir: string, title: string, platform: NodeJS.Platform): void {
@@ -761,7 +835,7 @@ export class AnimeDownloadQueue {
             this.finishWithError(job, unknownError(error));
             return;
         }
-        this.tries.delete(job.episodeId);
+        this.forgetFailures(job.episodeId);
         this.deps.db.markDone(job.episodeId, finalPath, size);
         this.tellDownloaded(job.episodeId);
         this.update(job, { status: 'done', percent: 100, speed: '', eta: '', postProcess: null });

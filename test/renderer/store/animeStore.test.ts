@@ -1495,6 +1495,44 @@ describe('watching without downloading', () => {
         expect(useAnimeStore.getState().streaming).toEqual({ title: 'Naruto', episode: '1', status: 'error', stream: null, error, nextEpisode: '2' });
     });
 
+    describe('when the server fails', () => {
+        const FIRST = { ...STREAM, server: '1080p A' };
+        const SECOND = { ...STREAM, sessionId: 's2', server: '1080p B' };
+
+        it('opens the episode from another one, at the second it was, leaving out every one that failed', async () => {
+            mock.api.openAnimeStream.mockResolvedValueOnce({ ok: true, stream: FIRST }).mockResolvedValueOnce({ ok: true, stream: SECOND }).mockResolvedValueOnce({ ok: false, error: { code: 'NO_SERVERS', raw: 'No server left!' } });
+            useAnimeStore.setState({ selection });
+            await useAnimeStore.getState().watchEpisode('1');
+            expect(await useAnimeStore.getState().changeServer(42)).toBe(true);
+            expect(mock.api.closeAnimeStream).toHaveBeenCalledWith('s1');
+            expect(mock.api.openAnimeStream).toHaveBeenLastCalledWith({ query: 'naruto', index: 2, episode: '1', skipServers: ['1080p A'] });
+            expect(useAnimeStore.getState().streaming).toMatchObject({ status: 'ready', stream: SECOND, startAt: 42, episode: '1', nextEpisode: '2' });
+
+            await useAnimeStore.getState().changeServer(50);
+            expect(mock.api.openAnimeStream).toHaveBeenLastCalledWith({ query: 'naruto', index: 2, episode: '1', skipServers: ['1080p A', '1080p B'] });
+            expect(useAnimeStore.getState().streaming).toMatchObject({ status: 'error', error: { code: 'NO_SERVERS' } });
+        });
+
+        it('cannot when it does not know which server it was, or when nothing plays', async () => {
+            expect(await useAnimeStore.getState().changeServer(0)).toBe(false);
+            mock.api.openAnimeStream.mockResolvedValue({ ok: true, stream: STREAM });
+            useAnimeStore.setState({ selection });
+            await useAnimeStore.getState().watchEpisode('1');
+            expect(await useAnimeStore.getState().changeServer(0)).toBe(false);
+            expect(mock.api.openAnimeStream).toHaveBeenCalledTimes(1);
+        });
+
+        it('starts again with every server in the next episode', async () => {
+            mock.api.openAnimeStream.mockResolvedValue({ ok: true, stream: FIRST });
+            useAnimeStore.setState({ selection });
+            await useAnimeStore.getState().watchEpisode('1');
+            await useAnimeStore.getState().changeServer(9);
+            await useAnimeStore.getState().watchEpisode('2');
+            expect(mock.api.openAnimeStream).toHaveBeenLastCalledWith({ query: 'naruto', index: 2, episode: '2' });
+            expect(useAnimeStore.getState().streaming).not.toHaveProperty('startAt');
+        });
+    });
+
     it('drops a stream that arrives after the user closed the player', async () => {
         let answer: (value: { ok: true; stream: typeof STREAM }) => void = () => {
             return undefined;

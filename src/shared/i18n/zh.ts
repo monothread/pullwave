@@ -883,6 +883,8 @@ export const zh: Messages = {
     'anime.error.HELPER_FAILED': '用于通过来源 Cloudflare 验证的 FlareSolverr 未能工作。请重试，或在“设置（全局）”中查看其日志。',
     'anime.error.NETWORK': '网络故障。请检查连接后重试。',
     'anime.error.NO_SOURCES': '没有找到此集的视频来源。',
+    'anime.error.NO_SERVERS': '来源的所有服务器都无法用于此剧集。请稍后再试。',
+    'anime.error.TOO_MANY_REQUESTS': '请求过多，来源要求应用放慢速度。请等待几分钟后再继续。',
     'anime.error.EPISODE_NOT_RELEASED': '此集尚未发布。',
     'anime.error.INVALID_SELECTION': '选择无效，请重新搜索。',
     'anime.error.BINARY_MISSING': '找不到动漫功能所需的程序。请重新安装应用。',

@@ -889,6 +889,8 @@ export const es: Messages = {
     'anime.error.HELPER_FAILED': 'FlareSolverr, que hace que la aplicación supere la verificación de Cloudflare de la fuente, no funcionó. Inténtalo de nuevo o mira su registro en AJUSTES (GLOBALES).',
     'anime.error.NETWORK': 'Fallo de red. Comprueba tu conexión e inténtalo de nuevo.',
     'anime.error.NO_SOURCES': 'No se encontró ninguna fuente de vídeo para este episodio.',
+    'anime.error.NO_SERVERS': 'Ningún servidor de la fuente funcionó para este episodio. Inténtalo de nuevo más tarde.',
+    'anime.error.TOO_MANY_REQUESTS': 'La fuente pidió a la aplicación ir más despacio (demasiadas solicitudes). Espera unos minutos y continúa con REANUDAR TODO.',
     'anime.error.EPISODE_NOT_RELEASED': 'Este episodio aún no se ha estrenado.',
     'anime.error.INVALID_SELECTION': 'La selección no es válida. Busca de nuevo.',
     'anime.error.BINARY_MISSING': 'No se encontró un programa que necesita la sección de anime. Reinstala la aplicación.',

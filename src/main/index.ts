@@ -412,6 +412,7 @@ function bootstrap(): BootstrapResult {
         cloudflareSolver: () => {
             return manga === null ? Promise.reject(new FlareSolverrDockerError('DISABLED', 'FlareSolverr is not available on this system')) : manga.solverUrl();
         },
+        downloadStartGapMs: process.env.PULLWAVE_ANIME_START_GAP_MS === undefined ? undefined : Number(process.env.PULLWAVE_ANIME_START_GAP_MS),
         checkTimes: Number(process.env.PULLWAVE_ANIME_CHECK_MS) > 0 ? { firstMs: Number(process.env.PULLWAVE_ANIME_CHECK_MS), everyMs: Number(process.env.PULLWAVE_ANIME_CHECK_MS) } : undefined,
         chooseLibraryFolder: async (startAt) => {
             if (process.env.PULLWAVE_IMPORT_DIR) {

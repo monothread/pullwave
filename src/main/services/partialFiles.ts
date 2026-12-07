@@ -43,7 +43,7 @@ export function findPartialFiles(finalPath: string, listDirectory: ListDirectory
         });
 }
 
-const DOWNLOAD_LEFTOVER = /\.(?:part|ytdl)$|\.part-Frag\d+$|\.mp4\.(?:video|audio|joined)\.mp4$/;
+const DOWNLOAD_LEFTOVER = /\.(?:part|ytdl)$|\.part-Frag\d+$|^\.pullwave-server$|\.mp4\.(?:video|audio|joined)\.mp4$/;
 
 export function removeDownloadLeftovers(directory: string, listDirectory: ListDirectory = defaultListDirectory): void {
     removeFiles(

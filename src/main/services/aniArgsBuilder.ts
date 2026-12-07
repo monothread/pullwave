@@ -7,6 +7,7 @@ export interface AniDownloadRequest {
     query: string;
     index: number;
     episode: string;
+    skipServers?: readonly string[];
 }
 
 export function sanitizeQuery(query: string): string {

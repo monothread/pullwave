@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isAnimeSupported, MAX_SUBTITLE_BYTES, type AnimeScheduleRequest, type AutoTranslateOffReason, type SubtitleGenerateResponse, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { resolveLanguage } from '@shared/i18n';
@@ -8,13 +8,14 @@ import type { Settings } from '@shared/types';
 import type { AnimeHandlerDependencies } from './ipc/registerAnimeHandlers';
 import { AniClearance, type SiteClearance } from './services/aniClearance';
 import { AniCliLocator, type AniPrograms, type AniTools } from './services/aniCliLocator';
+import { SERVER_FILE } from './services/aniServerChoice';
 import { AniCliService } from './services/aniCliService';
 import { subtitleLabels } from './services/aniSubtitles';
 import { AnimeDb } from './services/animeDb';
 import { AnimeCoverService } from './services/animeCovers';
 import { fallbackProviders } from './services/covers/coverChain';
 import { loadSchedule, SCHEDULE_CACHE_MS } from './services/animeSchedule';
-import { AnimeDownloadQueue } from './services/animeDownloadQueue';
+import { AnimeDownloadQueue, START_GAP_MS } from './services/animeDownloadQueue';
 import { AnimeAiringService } from './services/animeAiring';
 import { AnimeSubtitleContextService, type AnimeSubtitleContext } from './services/animeSubtitleContext';
 import { AnimeUpdateChecker } from './services/animeUpdateChecker';
@@ -83,6 +84,7 @@ export interface AnimeRuntimeOptions {
     scheduleUrl?: string;
     coverFallbackUrl?: string;
     cloudflareSolver?: () => Promise<string>;
+    downloadStartGapMs?: number;
     checkTimes?: { firstMs: number; everyMs: number };
     send: (channel: string, payload?: unknown) => void;
 }
@@ -243,12 +245,14 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             rmSync(path, { force: true });
         },
         removePartials: removeDownloadLeftovers,
+        startGapMs: options.downloadStartGapMs ?? START_GAP_MS,
         moveFiles: moveFilesVideoLast,
         isSameFile,
         onEpisodeDownloaded: (episodeId) => {
             const episode = db.getEpisode(episodeId);
             const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
             if (episode?.filePath) {
+                removeFiles([join(dirname(episode.filePath), SERVER_FILE)]);
                 nameDownloadedSubtitles(episode.filePath, subtitleFiles);
                 normalizeDownloadedSubtitles(episode.filePath, subtitleFiles);
             }

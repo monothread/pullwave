@@ -1,5 +1,5 @@
 import Hls from 'hls.js';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnimeStream } from '@shared/anime';
 import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
@@ -16,15 +16,31 @@ export const STREAM_BUFFER_SECONDS = 60;
 
 interface StreamVideoProps {
     stream: AnimeStream;
+    startAt: number;
     stageSlot: HTMLElement;
     next: { title: string; episode: string } | null;
     onNext: () => void;
 }
 
-function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
+function StreamVideo({ stream, startAt, stageSlot, next, onNext }: StreamVideoProps) {
     const t = useTranslator();
     const video = useRef<HTMLVideoElement | null>(null);
     const [failed, setFailed] = useState(false);
+    const changing = useRef(false);
+    const changeServer = useAnimeStore((state) => {
+        return state.changeServer;
+    });
+    const canChange = stream.server !== undefined;
+    const handleFailure = useCallback((): void => {
+        if (!canChange) {
+            setFailed(true);
+            return;
+        }
+        if (!changing.current) {
+            changing.current = true;
+            void changeServer(video.current?.currentTime || startAt);
+        }
+    }, [canChange, changeServer, startAt]);
     const isFile = stream.isFile === true;
     const supported = isFile || Hls.isSupported();
     const language = useAppLanguage();
@@ -43,10 +59,10 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
         if (!element || !supported || isFile) {
             return undefined;
         }
-        const hls = new Hls({ enableWorker: false, maxBufferLength: STREAM_BUFFER_SECONDS });
+        const hls = new Hls({ enableWorker: false, maxBufferLength: STREAM_BUFFER_SECONDS, ...(startAt > 0 ? { startPosition: startAt } : {}) });
         hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal) {
-                setFailed(true);
+                handleFailure();
             }
         });
         hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -60,7 +76,7 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
         return () => {
             hls.destroy();
         };
-    }, [stream.url, supported, isFile]);
+    }, [stream.url, supported, isFile, startAt, handleFailure]);
 
     return createPortal(
         <>
@@ -73,7 +89,14 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
                 ref={video}
                 src={isFile ? stream.url : undefined}
                 onError={() => {
-                    setFailed(failed || isFile);
+                    if (isFile) {
+                        handleFailure();
+                    }
+                }}
+                onLoadedMetadata={(event) => {
+                    if (isFile && startAt > 0) {
+                        event.currentTarget.currentTime = startAt;
+                    }
                 }}
                 className="player__video"
                 crossOrigin="anonymous"
@@ -169,6 +192,7 @@ function StreamView({ streaming }: { streaming: StreamingEpisode }) {
                 <StreamVideo
                     key={streaming.stream.sessionId}
                     stream={streaming.stream}
+                    startAt={streaming.startAt ?? 0}
                     stageSlot={stageSlot}
                     next={streaming.nextEpisode === null ? null : { title: streaming.title, episode: streaming.nextEpisode }}
                     onNext={() => {

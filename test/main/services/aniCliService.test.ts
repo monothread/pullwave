@@ -33,7 +33,7 @@ const TOOLS: AniTools = {
 };
 
 function outcome(partial: Partial<AniRunOutcome> = {}): AniRunOutcome {
-    return { exitCode: 1, output: '', menuChoices: [], destination: null, moreResults: false, downloadFailed: false, ...partial };
+    return { exitCode: 1, output: '', menuChoices: [], destination: null, moreResults: false, downloadFailed: false, server: null, ...partial };
 }
 
 function animeChoices(...titles: string[]): MenuChoice[] {
@@ -344,6 +344,26 @@ describe('AniCliService.resolveStream', () => {
         const failure: AniRunResult<AniRunOutcome> = { status: 'error', error: { code: 'BINARY_MISSING', raw: 'spawn ENOENT' } };
         expect(await setup([failure]).service.resolveStream(request)).toEqual(failure);
         expect(await setup([{ status: 'cancelled' }]).service.resolveStream(request)).toEqual({ status: 'cancelled' });
+    });
+});
+
+describe('AniCliService and the servers of the source', () => {
+    const LINK = 'https://hls.example.top/v/abc/1080/index.m3u8';
+
+    it('tells ani-cli which ones to leave out, and says which one was used', async () => {
+        const { service, callsOf } = setup([done(outcome({ exitCode: 0, output: `Selected link:\n${LINK}`, server: '1080p B' }))]);
+        expect(await service.resolveStream({ query: 'naruto', index: 1, episode: '1', skipServers: ['1080p A', '720p A'] })).toEqual({ status: 'done', value: { url: LINK, subtitleUrl: null, referer: null, subtitles: [], server: '1080p B' } });
+        expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SKIP_SERVERS: '1080p A|720p A' });
+    });
+
+    it('does the same for a download, and leaves the variable out when there is none to leave out', async () => {
+        const onServer = vi.fn();
+        const { service, callsOf } = setup([done(outcome({ exitCode: 0 })), done(outcome({ exitCode: 0 }))]);
+        await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d', skipServers: ['1080p A'], onServer }).result;
+        await service.download({ query: 'naruto', index: 1, episode: '1', downloadDir: '/d', skipServers: [] }).result;
+        expect(callsOf()[0]?.env).toMatchObject({ PULLWAVE_SKIP_SERVERS: '1080p A' });
+        expect(callsOf()[0]?.onServer).toBe(onServer);
+        expect(callsOf()[1]?.env).not.toHaveProperty('PULLWAVE_SKIP_SERVERS');
     });
 });
 

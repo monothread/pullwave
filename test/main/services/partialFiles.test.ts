@@ -126,7 +126,7 @@ describe('removeFiles', () => {
 describe('removeDownloadLeftovers', () => {
     it('removes only what an unfinished download left', () => {
         const directory = makeTempDir();
-        const leftovers = ['E.mp4.part', 'E.mp4.ytdl', 'E.mp4.part-Frag7', 'E.mp4.part-Frag7.part', 'E.mp4.video.mp4', 'E.mp4.audio.mp4', 'E.mp4.joined.mp4', 'E.mp4.video.mp4.part'];
+        const leftovers = ['.pullwave-server', 'E.mp4.part', 'E.mp4.ytdl', 'E.mp4.part-Frag7', 'E.mp4.part-Frag7.part', 'E.mp4.video.mp4', 'E.mp4.audio.mp4', 'E.mp4.joined.mp4', 'E.mp4.video.mp4.part'];
         const kept = ['E.import-mine.vtt', 'E.mp4', 'E.vtt', 'pullwave.json'];
         [...leftovers, ...kept].forEach((name) => {
             writeFileSync(join(directory, name), '');

@@ -3,7 +3,7 @@ import type { AniRunHandle, AniRunOutcome } from '@main/services/aniCliRunner';
 import { runPastCloudflare } from '@main/services/aniClearedRun';
 
 function ended(output: string, exitCode = 1): AniRunResult<AniRunOutcome> {
-    return { status: 'done', value: { exitCode, output, menuChoices: [], destination: null, moreResults: false, downloadFailed: false } };
+    return { status: 'done', value: { exitCode, output, menuChoices: [], destination: null, moreResults: false, downloadFailed: false, server: null } };
 }
 
 const BLOCKED = ended('Blocked by cloudflare. Try installing curl-impersonate\nNo sources found for sub!\n');

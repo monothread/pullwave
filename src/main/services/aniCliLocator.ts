@@ -6,6 +6,7 @@ import type { SiteClearance } from './aniClearance';
 import { patchAniCli } from './aniPatches';
 import { providerOf } from './aniProvider';
 import { parseAniCliVersion } from './aniVersion';
+import { SKIP_SERVERS_VARIABLE } from './aniServerChoice';
 import { SEARCH_MIN_VARIABLE } from './aniSearchPages';
 import { SUBTITLE_LABELS_VARIABLE } from './aniSubtitles';
 import type { ResolvedBinary } from './binaryResolver';
@@ -14,6 +15,8 @@ export const ANI_CLI_COMMAND = 'ani-cli';
 export const ANI_MENU_COMMAND = 'pullwave_menu';
 export const ANI_PLAYER_COMMAND = 'pullwave_noplayer';
 export const ANI_RUNNER_SCRIPT = 'pullwave-run.sh';
+export const YTDLP_PLUGINS_DIR = 'plugins';
+export const PACE_FILE = 'pace.json';
 export const PATCHED_SCRIPT_PREFIX = 'ani-cli.';
 export const PATCHED_SCRIPT_SUFFIX = '.patched';
 export const LEGACY_PATCHED_SCRIPT = 'ani-cli.patched';
@@ -92,6 +95,7 @@ export interface AniEnvOptions {
     tools?: AniTools;
     searchMin?: number;
     clearance?: SiteClearance | null;
+    skipServers?: readonly string[];
 }
 
 export function readTextFile(path: string): string | null {
@@ -312,6 +316,13 @@ export class AniCliLocator {
         };
         if (options.searchMin !== undefined) {
             env[SEARCH_MIN_VARIABLE] = String(options.searchMin);
+        }
+        if (options.skipServers !== undefined && options.skipServers.length > 0) {
+            env[SKIP_SERVERS_VARIABLE] = options.skipServers.join('|');
+        }
+        if (options.tools?.ytdlp.source === 'installed') {
+            env.PULLWAVE_PLUGINS = this.forScript(this.path.join(this.locations.scriptsDir, YTDLP_PLUGINS_DIR));
+            env.PULLWAVE_PACE_FILE = this.forScript(this.path.join(this.locations.dataDir, PACE_FILE));
         }
         if (options.clearance) {
             env.PULLWAVE_SITE = `https://${options.clearance.host}`;

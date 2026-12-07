@@ -180,6 +180,35 @@ describe('AnimeStreamPlayer', () => {
             expect(screen.getByRole('alert')).toHaveTextContent('This video could not be played.');
         });
 
+        it('asks for another server, once, where the episode was, when this one fails, and says nothing meanwhile', () => {
+            const changeServer = vi.fn(() => {
+                return Promise.resolve(true);
+            });
+            useAnimeStore.setState({ changeServer });
+            stream({ stream: { ...STREAM, server: '1080p A' } });
+            render(<AnimeStreamPlayer />);
+            (document.querySelector('video') as HTMLVideoElement).currentTime = 42;
+            act(() => {
+                hls.state.instances[0]?.listeners.hlsError?.('hlsError', { fatal: false });
+                hls.state.instances[0]?.listeners.hlsError?.('hlsError', { fatal: true });
+                hls.state.instances[0]?.listeners.hlsError?.('hlsError', { fatal: true });
+            });
+            expect(changeServer.mock.calls).toEqual([[42]]);
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        });
+
+        it('starts where the server before it failed', () => {
+            stream({ startAt: 42 });
+            render(<AnimeStreamPlayer />);
+            expect(hls.state.instances[0]).toMatchObject({ options: { startPosition: 42 } });
+            act(() => {
+                stream({ stream: { ...STREAM, sessionId: 's2', isFile: true }, startAt: 42 });
+            });
+            const video = document.querySelector('video') as HTMLVideoElement;
+            fireEvent.loadedMetadata(video);
+            expect(video.currentTime).toBe(42);
+        });
+
         it('lets hls.js load a minute of the episode ahead of what is playing', () => {
             expect(STREAM_BUFFER_SECONDS).toBe(60);
             stream();

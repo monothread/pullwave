@@ -2,6 +2,7 @@ import type { ErrorDetails } from '@shared/errorDetails';
 import type { AniDownloadProgress, AniError, AniErrorCode, AniPartStart, AnimeSearchResult } from '@shared/anime';
 import type { DownloadPartKind } from '@shared/types';
 import { SOURCE_ID_MARKER } from './aniMenuIds';
+import { SERVER_MARKER } from './aniServerChoice';
 import { SEARCH_MORE_MARKER } from './aniSearchPages';
 import { describeError } from './errorDetails';
 
@@ -28,6 +29,8 @@ interface ErrorRule {
 }
 
 const ERROR_RULES: ErrorRule[] = [
+    { code: 'TOO_MANY_REQUESTS', patterns: [/too many requests \(http 429\)/i, /request failed: http 429/i] },
+    { code: 'NO_SERVERS', patterns: [/no server left/i] },
     { code: 'NO_RESULTS', patterns: [/no results found/i] },
     { code: 'BLOCKED', patterns: [/blocked by cloudflare/i] },
     { code: 'EPISODE_NOT_RELEASED', patterns: [/episode not released/i] },
@@ -141,6 +144,11 @@ export function isJoinLine(line: string): boolean {
 }
 
 export const DOWNLOAD_FAILED_MARKER = 'PULLWAVE_DOWNLOAD_FAILED';
+
+export function parseServerLine(line: string): string | null {
+    const [marker, server] = line.split('\t');
+    return marker === SERVER_MARKER && server !== undefined && server.length > 0 ? server : null;
+}
 
 export function isDownloadFailedLine(line: string): boolean {
     return stripAnsi(line).trim() === DOWNLOAD_FAILED_MARKER;

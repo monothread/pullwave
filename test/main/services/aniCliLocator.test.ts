@@ -541,6 +541,20 @@ describe('AniCliLocator.env', () => {
         expect(env.ANI_CLI_TMP_DIR).toBe('C:/Anime');
     });
 
+    it('gives the plugins of the app and the file of the pace to the yt-dlp the app installed, and not to one the user chose', () => {
+        const tools: AniTools = { ytdlp: { path: '/t/yt-dlp', source: 'installed' }, ffmpeg: { path: '/t/ffmpeg', source: 'installed' }, deno: null, ffprobe: null };
+        expect(locator.env({ downloadDir: '.', subtitleLabels: [], tools }, {})).toMatchObject({
+            PULLWAVE_PLUGINS: `${LOCATIONS.scriptsDir}/plugins`,
+            PULLWAVE_PACE_FILE: '/data/anime/pace.json'
+        });
+        const windows = new AniCliLocator({ scriptsDir: 'C:\\my app\\s', dataDir: 'C:\\data\\anime' }, FULL, makeFs().fs, 'win32');
+        expect(windows.env({ downloadDir: '.', subtitleLabels: [], tools }, {})).toMatchObject({ PULLWAVE_PLUGINS: 'C:/my app/s/plugins', PULLWAVE_PACE_FILE: 'C:/data/anime/pace.json' });
+
+        const custom = locator.env({ downloadDir: '.', subtitleLabels: [], tools: { ...tools, ytdlp: { path: '/usr/bin/yt-dlp', source: 'custom' } } }, {});
+        expect(custom).not.toHaveProperty('PULLWAVE_PLUGINS');
+        expect(custom).not.toHaveProperty('PULLWAVE_PACE_FILE');
+    });
+
     it('keeps the pieces yt-dlp downloads beside the file, in the folder of the downloads', () => {
         expect(locator.env({ downloadDir: '/home/me/Anime/One Piece', subtitleLabels: [] }, {}).ANI_CLI_TMP_DIR).toBe('/home/me/Anime/One Piece');
     });

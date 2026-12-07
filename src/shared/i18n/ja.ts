@@ -884,6 +884,8 @@ export const ja: Messages = {
     'anime.error.HELPER_FAILED': 'ソースの Cloudflare 確認を通過するための FlareSolverr が動作しませんでした。もう一度試すか、「設定（全体）」でログを確認してください。',
     'anime.error.NETWORK': 'ネットワークエラーです。接続を確認してもう一度お試しください。',
     'anime.error.NO_SOURCES': 'このエピソードの動画ソースが見つかりませんでした。',
+    'anime.error.NO_SERVERS': 'このエピソードでは、ソースのどのサーバーも動作しませんでした。後でもう一度お試しください。',
+    'anime.error.TOO_MANY_REQUESTS': 'リクエストが多すぎるため、ソースが間隔を空けるよう求めています。数分待ってから再開してください。',
     'anime.error.EPISODE_NOT_RELEASED': 'このエピソードはまだ公開されていません。',
     'anime.error.INVALID_SELECTION': '選択が無効です。もう一度検索してください。',
     'anime.error.BINARY_MISSING': 'アニメ機能に必要なプログラムが見つかりません。アプリを再インストールしてください。',

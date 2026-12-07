@@ -373,6 +373,16 @@ function registerUnsupported(ipcMain: IpcMainLike): void {
     });
 }
 
+const SERVER_NAME = /^[^|\r\n]{1,120}$/;
+
+function validServers(value: unknown): string[] {
+    return Array.isArray(value)
+        ? value.filter((server): server is string => {
+              return typeof server === 'string' && SERVER_NAME.test(server);
+          })
+        : [];
+}
+
 export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDependencies | null): void {
     if (deps === null) {
         registerUnsupported(ipcMain);
@@ -734,7 +744,8 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (query === null || typeof index !== 'number' || !isValidIndex(index) || !isValidEpisode(episode)) {
             return invalid('The search, the position or the episode is invalid.');
         }
-        const result = await service.resolveStream({ query, index, episode });
+        const skipServers = validServers(raw.skipServers);
+        const result = await service.resolveStream({ query, index, episode, ...(skipServers.length > 0 ? { skipServers } : {}) });
         if (result.status === 'done') {
             return { ok: true, stream: deps.streams.create(result.value) };
         }

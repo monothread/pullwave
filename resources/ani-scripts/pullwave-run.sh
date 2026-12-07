@@ -20,10 +20,10 @@ PULLWAVE_DOWNLOAD_FAILED=PULLWAVE_DOWNLOAD_FAILED
 pullwave_fetch() {
     _pw_fragments="${PULLWAVE_FRAGMENTS:-16}"
     if [ -n "${4:-}" ]; then
-        yt-dlp --referer "$1" --add-header "$4" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
+        yt-dlp ${PULLWAVE_PLUGINS:+--plugin-dirs "$PULLWAVE_PLUGINS"} --referer "$1" --add-header "$4" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
         return
     fi
-    yt-dlp --referer "$1" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
+    yt-dlp ${PULLWAVE_PLUGINS:+--plugin-dirs "$PULLWAVE_PLUGINS"} --referer "$1" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
 }
 
 pullwave_part() {
@@ -99,12 +99,41 @@ pullwave_asks_site() {
     return "$_pw_found"
 }
 
-curl() {
+pullwave_request() {
     if pullwave_asks_site "$@"; then
         command curl "$@" -A "$PULLWAVE_SITE_USER_AGENT" -b "$PULLWAVE_SITE_COOKIE"
         return
     fi
     command curl "$@"
+}
+
+exec 3>&2
+
+curl() {
+    case " $* " in
+        *" -w  %{http_code} "*) ;;
+        *)
+            pullwave_request "$@"
+            return
+            ;;
+    esac
+    _pw_again=4
+    while :; do
+        _pw_status=0
+        _pw_answer="$(pullwave_request "$@")" || _pw_status=$?
+        case "$_pw_answer" in
+            *" 429") ;;
+            *) break ;;
+        esac
+        if [ "$_pw_again" -eq 0 ]; then
+            printf 'Too many requests (HTTP 429)\n' >&3
+            break
+        fi
+        _pw_again=$((_pw_again - 1))
+        sleep "${PULLWAVE_TOO_MANY_WAIT:-5}"
+    done
+    printf '%s' "$_pw_answer"
+    return "$_pw_status"
 }
 
 script="$1"

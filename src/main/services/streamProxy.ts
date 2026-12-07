@@ -96,7 +96,8 @@ export class StreamSessions {
             subtitles: stream.subtitles.map((subtitle, position) => {
                 return { id: `stream-${position + 1}`, label: subtitle.label, url: proxyUrl(session.id, subtitle.src) };
             }),
-            ...(stream.isFile === true ? { isFile: true } : {})
+            ...(stream.isFile === true ? { isFile: true } : {}),
+            ...(stream.server === undefined ? {} : { server: stream.server })
         };
     }
 

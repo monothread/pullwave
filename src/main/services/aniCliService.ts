@@ -31,6 +31,7 @@ export interface AniDownloadOptions extends AniDownloadRequest {
     onPart?: AniRunOptions['onPart'];
     onJoin?: AniRunOptions['onJoin'];
     onDestination?: AniRunOptions['onDestination'];
+    onServer?: AniRunOptions['onServer'];
 }
 
 export type AniStreamOptions = AniDownloadRequest;
@@ -94,7 +95,7 @@ export class AniCliService {
         return this.deps.locator.isReady(this.deps.customScriptPath());
     }
 
-    private start(args: string[], downloadDir: string, extra: Partial<AniRunOptions> = {}, player?: string, searchMin?: number): AniRunHandle | null {
+    private start(args: string[], downloadDir: string, extra: Partial<AniRunOptions> = {}, player?: string, searchMin?: number, skipServers?: readonly string[]): AniRunHandle | null {
         const script: ResolvedBinary | null = this.deps.locator.script(this.deps.customScriptPath());
         if (script === null) {
             return null;
@@ -106,7 +107,7 @@ export class AniCliService {
             return this.run({
                 binary: command.binary,
                 args: [...command.args, ...args],
-                env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], player, tools, searchMin, clearance }),
+                env: this.deps.locator.env({ downloadDir, subtitleLabels: this.deps.subtitleLabels?.() ?? [], player, tools, searchMin, clearance, skipServers }),
                 ...extra
             });
         };
@@ -196,12 +197,12 @@ export class AniCliService {
         return { status: 'error', error: mapAniError(outcome.value.output, outcome.value.exitCode, { operation: 'Listing the episodes of an anime with ani-cli' }) };
     }
 
-    private async askAboutEpisode<T>(request: AniStreamOptions, parse: (output: string) => T | null): Promise<AniRunResult<T>> {
+    private async askAboutEpisode<T>(request: AniStreamOptions, parse: (output: string, server: string | null) => T | null): Promise<AniRunResult<T>> {
         const invalid = validateDownloadRequest(request);
         if (invalid !== null) {
             return failure(invalid);
         }
-        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode), '.', {}, 'debug', request.index);
+        const handle = this.start(buildStreamArgs(request.query, request.index, request.episode), '.', {}, 'debug', request.index, request.skipServers);
         if (handle === null) {
             return failure(MISSING_SCRIPT);
         }
@@ -209,7 +210,7 @@ export class AniCliService {
         if (outcome.status !== 'done') {
             return outcome;
         }
-        const answer = outcome.value.exitCode === 0 ? parse(outcome.value.output) : null;
+        const answer = outcome.value.exitCode === 0 ? parse(outcome.value.output, outcome.value.server) : null;
         if (answer === null) {
             return { status: 'error', error: mapAniError(outcome.value.output, outcome.value.exitCode, { operation: 'Asking ani-cli for the stream of an episode' }) };
         }
@@ -217,7 +218,10 @@ export class AniCliService {
     }
 
     async resolveStream(request: AniStreamOptions): Promise<AniRunResult<ResolvedStream>> {
-        return this.askAboutEpisode(request, parseStreamOutput);
+        return this.askAboutEpisode(request, (output, server) => {
+            const stream = parseStreamOutput(output);
+            return stream === null || server === null ? stream : { ...stream, server };
+        });
     }
 
     async resolveSubtitles(request: AniStreamOptions): Promise<AniRunResult<ResolvedSubtitles>> {
@@ -238,10 +242,12 @@ export class AniCliService {
                 onProgress: options.onProgress,
                 onPart: options.onPart,
                 onJoin: options.onJoin,
-                onDestination: options.onDestination
+                onDestination: options.onDestination,
+                onServer: options.onServer
             },
             undefined,
-            options.index
+            options.index,
+            options.skipServers
         );
         if (handle === null) {
             return { result: Promise.resolve(failure(MISSING_SCRIPT)), cancel: doNothing };

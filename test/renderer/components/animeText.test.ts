@@ -70,6 +70,8 @@ describe('animeErrorKey', () => {
     it.each([
         ['NO_RESULTS', 'anime.error.NO_RESULTS'],
         ['NOT_MATCHED', 'anime.error.NOT_MATCHED'],
+        ['NO_SERVERS', 'anime.error.NO_SERVERS'],
+        ['TOO_MANY_REQUESTS', 'anime.error.TOO_MANY_REQUESTS'],
         ['BLOCKED', 'anime.error.BLOCKED'],
         ['HELPER_MISSING', 'anime.error.HELPER_MISSING'],
         ['HELPER_FAILED', 'anime.error.HELPER_FAILED'],

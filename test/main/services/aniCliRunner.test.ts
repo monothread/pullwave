@@ -78,7 +78,8 @@ describe('runAniCli', () => {
                 ],
                 destination: null,
                 moreResults: false,
-                downloadFailed: false
+                downloadFailed: false,
+                server: null
             }
         });
     });
@@ -98,7 +99,8 @@ describe('runAniCli', () => {
                 menuChoices: [{ prompt: 'Select anime:', choice: '1 Naruto' }],
                 destination: null,
                 moreResults: true,
-                downloadFailed: false
+                downloadFailed: false,
+                server: null
             }
         });
     });
@@ -144,9 +146,37 @@ describe('runAniCli', () => {
                 menuChoices: [],
                 destination: '/home/me/Anime/Naruto Episode 1.mp4',
                 moreResults: false,
-                downloadFailed: false
+                downloadFailed: false,
+                server: null
             }
         });
+    });
+
+    it('tells which server the script chose, at once, and keeps the line out of the output', async () => {
+        const fake = createFakeChild();
+        const servers: string[] = [];
+        const handle = runAniCli({
+            binary: '/opt/busybox',
+            env: ENV,
+            args: [],
+            spawnFn: () => {
+                return fake.child;
+            },
+            onServer: (server) => {
+                servers.push(server);
+            }
+        });
+        fake.stderr.write('PULLWAVE_SERVER\t1080p Vid\n');
+        await Promise.resolve();
+        expect(servers).toEqual(['1080p Vid']);
+        fake.stderr.write('PULLWAVE_SERVER\t\n');
+        fake.emitter.emit('close', 0);
+
+        expect(await handle.result).toEqual({
+            status: 'done',
+            value: { exitCode: 0, output: 'PULLWAVE_SERVER\t\n', menuChoices: [], destination: null, moreResults: false, downloadFailed: false, server: '1080p Vid' }
+        });
+        expect(servers).toEqual(['1080p Vid']);
     });
 
     it('tells that the stand-in of ffmpeg said the download failed, and keeps the line out of the output', async () => {
@@ -164,7 +194,8 @@ describe('runAniCli', () => {
                 menuChoices: [],
                 destination: '/home/me/Anime/Reborn Episode 5.mp4.video.mp4',
                 moreResults: false,
-                downloadFailed: true
+                downloadFailed: true,
+                server: null
             }
         });
         expect(destinations).toEqual(['/home/me/Anime/Reborn Episode 5.mp4.video.mp4']);
@@ -239,7 +270,7 @@ describe('runAniCli', () => {
         expect(events).toEqual(['part 1', 'progress 100', 'join']);
         expect(result).toEqual({
             status: 'done',
-            value: { exitCode: 0, output: '[download] Destination: /home/me/Anime/Reborn Episode 5.mp4\n', menuChoices: [], destination: '/home/me/Anime/Reborn Episode 5.mp4', moreResults: false, downloadFailed: false }
+            value: { exitCode: 0, output: '[download] Destination: /home/me/Anime/Reborn Episode 5.mp4\n', menuChoices: [], destination: '/home/me/Anime/Reborn Episode 5.mp4', moreResults: false, downloadFailed: false, server: null }
         });
     });
 
@@ -302,7 +333,7 @@ describe('runAniCli', () => {
         fake.emitter.emit('close', 0);
         expect(await handle.result).toEqual({
             status: 'done',
-            value: { exitCode: 0, output: '[download] Destination: /a.mp4\n', menuChoices: [], destination: '/a.mp4', moreResults: false, downloadFailed: false }
+            value: { exitCode: 0, output: '[download] Destination: /a.mp4\n', menuChoices: [], destination: '/a.mp4', moreResults: false, downloadFailed: false, server: null }
         });
     });
 
@@ -405,7 +436,7 @@ describe('runAniCli', () => {
             expect(stderrDestroy).toHaveBeenCalledTimes(1);
             expect(await handle.result).toEqual({
                 status: 'done',
-                value: { exitCode: 0, output: 'links fetched\n', menuChoices: [], destination: null, moreResults: false, downloadFailed: false }
+                value: { exitCode: 0, output: 'links fetched\n', menuChoices: [], destination: null, moreResults: false, downloadFailed: false, server: null }
             });
         });
 
@@ -599,7 +630,7 @@ describe('runAniCli log', () => {
 });
 
 describe('asDownloadResult', () => {
-    const outcome: AniRunOutcome = { exitCode: 0, output: 'ok\n', menuChoices: [], destination: '/a.mp4', moreResults: false, downloadFailed: false };
+    const outcome: AniRunOutcome = { exitCode: 0, output: 'ok\n', menuChoices: [], destination: '/a.mp4', moreResults: false, downloadFailed: false, server: null };
 
     it('keeps a clean exit as done', () => {
         expect(asDownloadResult(outcome)).toEqual({ status: 'done', value: outcome });

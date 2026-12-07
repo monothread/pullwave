@@ -209,6 +209,18 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             expect(custom.ytdlpCalls).toEqual([FETCH(PICTURE, `${customFile}.video.mp4`, '8'), FETCH(AUDIO, `${customFile}.audio.mp4`, '8')]);
         });
 
+        it('gives yt-dlp the plugins of the app, also from a folder with spaces', () => {
+            const plugins = ['--plugin-dirs', '/opt/my app/plugins'];
+            const run = runScript(shell, download(PICTURE, AUDIO), { PULLWAVE_PLUGINS: '/opt/my app/plugins' });
+            const file = run.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
+            expect(run.ytdlpCalls).toEqual([
+                [...plugins, ...FETCH(PICTURE, `${file}.video.mp4`)],
+                [...plugins, ...FETCH(AUDIO, `${file}.audio.mp4`)]
+            ]);
+            const withHeaders = runScript(shell, `ffmpeg -referer "https://site.example/" -headers "Origin: https://a.example" -stats -i "${PICTURE}" -c copy "$OUT/a.mp4"`, { PULLWAVE_PLUGINS: '/opt/my app/plugins' });
+            expect(withHeaders.ytdlpCalls[0]?.slice(0, 6)).toEqual([...plugins, '--referer', 'https://site.example/', '--add-header', 'Origin: https://a.example']);
+        });
+
         it('leaves every other call of ffmpeg as it is', () => {
             const run = runScript(shell, 'ffmpeg -i "in.mkv" -map 0:v -c copy "$OUT/out.mp4"');
             expect(run.ffmpegCalls).toEqual([['-i', 'in.mkv', '-map', '0:v', '-c', 'copy', `${run.ffmpegCalls[0]?.at(-1) ?? ''}`]]);
@@ -252,6 +264,35 @@ describe.skipIf(process.platform === 'win32').each(SHELLS)('pullwave-run.sh, run
             ['it goes to a host that only starts like the site', ['https://site.example.evil/search'], CLEARED]
         ])('leaves a request as it is when %s', (_case, args, env) => {
             expect(runCurl(args, env)).toEqual({ stdout: 'page|exit 7', calls: [args] });
+        });
+
+        describe('when the source says there are too many requests', () => {
+            const answering = (codes: string[]): { stdout: string; stderr: string; asked: number } => {
+                const directory = makeTempDir();
+                const calls = join(directory, 'calls');
+                writeFileSync(calls, '');
+                const answers = codes.map((code, position) => {
+                    return `${position + 1}) printf 'a page ${code}' ;;`;
+                });
+                writeFileSync(join(directory, 'curl'), `#!/bin/sh\necho x >>"${calls}"\ncase "$(grep -c x "${calls}")" in\n${answers.join('\n')}\nesac\nexit 3\n`, { mode: 0o755 });
+                const script = join(directory, 'ani-cli');
+                writeFileSync(script, 'page="$(curl -sL -w " %{http_code}" https://cdn.example/a.m3u8 2>/dev/null)"\nprintf "%s|%s" "$page" "$?"\n');
+                const [command, ...shellArgs] = shell;
+                const { stdout, stderr } = spawnSync(command as string, [...shellArgs, RUNNER, script], { env: { PATH: `${directory}:/usr/bin:/bin`, PULLWAVE_TOO_MANY_WAIT: '0' }, encoding: 'utf-8' });
+                return { stdout, stderr, asked: readFileSync(calls, 'utf-8').split('\n').length - 1 };
+            };
+
+            it('waits and asks again, so a good server is not left out', () => {
+                expect(answering(['429', '429', '200'])).toEqual({ stdout: 'a page 200|3', stderr: '', asked: 3 });
+            });
+
+            it('gives up after five and says so, even where ani-cli hides the errors', () => {
+                expect(answering(['429', '429', '429', '429', '429', '200'])).toEqual({ stdout: 'a page 429|3', stderr: 'Too many requests (HTTP 429)\n', asked: 5 });
+            });
+
+            it('asks only once for any other answer', () => {
+                expect(answering(['403', '200'])).toEqual({ stdout: 'a page 403|3', stderr: '', asked: 1 });
+            });
         });
 
         it('is found by command -v, as ani-cli looks for it', () => {

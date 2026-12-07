@@ -50,7 +50,7 @@ async function launch(userData: string, settings: Record<string, unknown> = {}, 
     const app = await electron.launch({
         executablePath: ELECTRON_PATH,
         args: [ROOT, '--no-sandbox', `--user-data-dir=${userData}`],
-        env: { ...process.env, ...installedProgramsEnv(workDir), PULLWAVE_ANI_CLI: FAKE_ANI_CLI, PULLWAVE_IMPORT_DIR: animeDir, PULLWAVE_ANILIST_URL: 'http://127.0.0.1:9/graphql', PULLWAVE_COVER_FALLBACK_URL: 'http://127.0.0.1:9', ...env }
+        env: { ...process.env, ...installedProgramsEnv(workDir), PULLWAVE_ANI_CLI: FAKE_ANI_CLI, PULLWAVE_ANIME_START_GAP_MS: '0', PULLWAVE_IMPORT_DIR: animeDir, PULLWAVE_ANILIST_URL: 'http://127.0.0.1:9/graphql', PULLWAVE_COVER_FALLBACK_URL: 'http://127.0.0.1:9', ...env }
     });
     const page = await app.firstWindow();
     await page.waitForSelector('.logo');
@@ -2891,6 +2891,45 @@ test.describe('a source behind the check of Cloudflare', () => {
         expect(runs()).toEqual(['||']);
         expect(asked).toEqual([]);
     });
+});
+
+test('downloads the episode from the next server when the first ones refuse it, with no error for the user', { tag: '@windows' }, async () => {
+    const script = join(workDir, 'servers-ani-cli.sh');
+    const log = join(workDir, 'servers.log');
+    writeFileSync(
+        script,
+        [
+            '#!/bin/sh',
+            'case " $* " in',
+            '    *" -d "*)',
+            `        printf '%s\\n' "\${PULLWAVE_SKIP_SERVERS:--}" >> "${log.replaceAll('\\', '/')}"`,
+            '        server="1080p A"',
+            '        case "${PULLWAVE_SKIP_SERVERS:-}" in',
+            '            "1080p A") server="1080p B" ;;',
+            '            "1080p A|1080p B") server="1080p C" ;;',
+            '        esac',
+            `        printf 'PULLWAVE_SERVER\\t%s\\n' "$server" >&2`,
+            `        printf '%s\\n' "$server" > "$ANI_CLI_DOWNLOAD_DIR/.pullwave-server"`,
+            '        if [ "$server" != "1080p C" ]; then',
+            `            printf 'ERROR: unable to download video data: HTTP Error 403: Forbidden\\n' >&2`,
+            '            exit 1',
+            '        fi',
+            '        ;;',
+            'esac',
+            `. "${FAKE_ANI_CLI.replaceAll('\\', '/')}"`,
+            ''
+        ].join('\n')
+    );
+    await session.app.close();
+    session = await launch(join(workDir, 'servers'), {}, { PULLWAVE_ANI_CLI: script });
+    await openAnimeTab(session.page);
+    await downloadFirstEpisode(session.page);
+
+    expect(readFileSync(log, 'utf-8').trim().split('\n')).toEqual(['-', '1080p A', '1080p A|1080p B']);
+    const folder = join(session.animeDir, 'Fake Anime', 'Season 1', 'Episode 1');
+    expect(readFileSync(join(folder, 'Fake Anime Episode 1.mp4'), 'utf-8')).toBe('FAKEVIDEO0123456789');
+    expect(existsSync(join(folder, '.pullwave-server'))).toBe(false);
+    await expect(session.page.locator('.toast--error')).toHaveCount(0);
 });
 
 test('shows the name of the season on its row all the time, without the pointer on it', async () => {

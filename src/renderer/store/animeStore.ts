@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useFxStore } from '../fx/fxStore';
 import { batchNavigation } from '../navigation/navigationBatch';
-import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeUpdateEntry, LibraryAnime, SubtitleTranslationJob } from '@shared/anime';
+import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeStreamRequest, AnimeUpdateEntry, LibraryAnime, SubtitleTranslationJob } from '@shared/anime';
 import { IDLE_CHECK_STATE } from '@shared/anime';
 import { cleanSeasonName, cleanSeriesName, isValidSeason, type SeriesChoice } from '@shared/series';
 import { resolveTimeZone, zonedDayLimits } from '@shared/timezone';
@@ -68,6 +68,7 @@ export interface StreamingEpisode {
     stream: AnimeStream | null;
     error: AniError | null;
     nextEpisode: string | null;
+    startAt?: number;
 }
 
 export interface AnimeState {
@@ -149,6 +150,7 @@ export interface AnimeState {
     play: (animeId: number, episodeId: number) => void;
     closePlayer: () => void;
     watchEpisode: (episode: string) => Promise<void>;
+    changeServer: (startAt: number) => Promise<boolean>;
     closeStream: () => void;
     saveProgress: (update: AnimeProgressUpdate) => Promise<void>;
     setWatched: (episodeId: number, watched: boolean) => Promise<void>;
@@ -264,6 +266,21 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
             return get().refreshLibrary();
         }
     });
+
+    let streamRequest: AnimeStreamRequest | null = null;
+
+    const openStream = async (loading: StreamingEpisode, request: AnimeStreamRequest): Promise<void> => {
+        streamRequest = request;
+        set({ streaming: loading });
+        const response = await window.api.openAnimeStream(request);
+        if (get().streaming !== loading) {
+            if (response.ok) {
+                void window.api.closeAnimeStream(response.stream.sessionId);
+            }
+            return;
+        }
+        set({ streaming: response.ok ? { ...loading, status: 'ready', stream: response.stream } : { ...loading, status: 'error', error: response.error } });
+    };
 
     return {
         status: UNSUPPORTED_STATUS,
@@ -1016,16 +1033,19 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 error: null,
                 nextEpisode: nextListedEpisode(selection.episodes, episode)
             };
-            set({ streaming: loading });
             recordHistory({ title: selection.result.title, query: selection.query, index: selection.result.index, episode });
-            const response = await window.api.openAnimeStream({ query: selection.query, index: selection.result.index, episode });
-            if (get().streaming !== loading) {
-                if (response.ok) {
-                    void window.api.closeAnimeStream(response.stream.sessionId);
-                }
-                return;
+            await openStream(loading, { query: selection.query, index: selection.result.index, episode });
+        },
+
+        changeServer: async (startAt) => {
+            const { streaming } = get();
+            const server = streaming?.stream?.server;
+            if (!streaming?.stream || server === undefined || streamRequest === null) {
+                return false;
             }
-            set({ streaming: response.ok ? { ...loading, status: 'ready', stream: response.stream } : { ...loading, status: 'error', error: response.error } });
+            void window.api.closeAnimeStream(streaming.stream.sessionId);
+            await openStream({ ...streaming, status: 'loading', stream: null, startAt }, { ...streamRequest, skipServers: [...(streamRequest.skipServers ?? []), server] });
+            return true;
         },
 
         closeStream: () => {

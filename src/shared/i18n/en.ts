@@ -886,6 +886,8 @@ export const en = {
     'anime.error.HELPER_FAILED': 'FlareSolverr, which gets the app past the Cloudflare check of the source, did not work. Try again, or look at its log in SETTINGS (GLOBAL).',
     'anime.error.NETWORK': 'Network failure. Check your connection and try again.',
     'anime.error.NO_SOURCES': 'No video source was found for this episode.',
+    'anime.error.NO_SERVERS': 'None of the servers of the source worked for this episode. Try again later.',
+    'anime.error.TOO_MANY_REQUESTS': 'The source asked the app to slow down (too many requests). Wait a few minutes and go on with RESUME ALL.',
     'anime.error.EPISODE_NOT_RELEASED': 'This episode has not been released yet.',
     'anime.error.INVALID_SELECTION': 'The selection is not valid. Search again.',
     'anime.error.BINARY_MISSING': 'A program the anime section needs was not found. Reinstall the app.',

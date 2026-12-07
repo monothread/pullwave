@@ -124,6 +124,8 @@ const ERROR_CODES: readonly AniErrorCode[] = [
     'HELPER_FAILED',
     'NETWORK',
     'NO_SOURCES',
+    'NO_SERVERS',
+    'TOO_MANY_REQUESTS',
     'EPISODE_NOT_RELEASED',
     'INVALID_SELECTION',
     'BINARY_MISSING',
