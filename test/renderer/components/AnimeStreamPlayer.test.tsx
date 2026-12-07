@@ -168,6 +168,18 @@ describe('AnimeStreamPlayer', () => {
             expect(hls.state.instances[0]?.media).toBe(video);
         });
 
+        it('plays a video that is one file by itself, without hls.js, even where that is not supported', () => {
+            hls.state.supported = false;
+            stream({ stream: { ...STREAM, url: 'pullwave-stream://p/s1/file', isFile: true } });
+            render(<AnimeStreamPlayer />);
+            const video = document.querySelector('video') as HTMLVideoElement;
+            expect(video).toHaveAttribute('src', 'pullwave-stream://p/s1/file');
+            expect(hls.state.instances).toHaveLength(0);
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+            fireEvent.error(video);
+            expect(screen.getByRole('alert')).toHaveTextContent('This video could not be played.');
+        });
+
         it('lets hls.js load a minute of the episode ahead of what is playing', () => {
             expect(STREAM_BUFFER_SECONDS).toBe(60);
             stream();

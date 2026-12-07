@@ -14,6 +14,7 @@ import {
     SELECTION_LINES,
     SELECTION_PART,
     SINGLE_RESULT_PART,
+    SORT_PARTS,
     SUBTITLE_SAVE_LINE,
     VIDEO_LINK_LINE
 } from '../../helpers/aniCliScripts';
@@ -34,7 +35,9 @@ function only(...names: Array<keyof PatchReport>): PatchReport {
 const PATCHED_DEBUG = [
     'debug)',
     '            [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"',
-    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "${pullwave_all_subs:-}"',
+    '            _pw_format=hls',
+    '            [ "$hls" = 0 ] && _pw_format=file',
+    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nFormat:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "$_pw_format" "${pullwave_all_subs:-}"',
     '            ;;'
 ].join('\n');
 
@@ -99,6 +102,11 @@ describe('patchAniCli', () => {
         expect(patched521).toContain('[ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"');
     });
 
+    it('also fixes the order of the servers where that fits, without needing it', () => {
+        expect(patchAniCli(SORT_PARTS)).toContain('pullwave_sort_links() {');
+        expect(PATCH_NAMES).not.toContain('serverOrder');
+    });
+
     it('gives null when nothing fits', () => {
         expect(patchAniCli('a different script')).toBeNull();
         expect(patchAniCli('')).toBeNull();
@@ -138,6 +146,8 @@ describe.skipIf(process.platform === 'win32')('the debug output, run by the shel
                 'https://site.example/',
                 'Origin:',
                 'https://site.example',
+                'Format:',
+                'hls',
                 'Subtitle list:',
                 '{"src":"https://cdn.example/en.vtt","label":"English"}',
                 ''

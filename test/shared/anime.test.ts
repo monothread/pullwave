@@ -2,7 +2,7 @@ import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME
 
 describe('isSiteClosed', () => {
     it('is true only when the source refuses everything, so asking for more is useless', () => {
-        expect((['BLOCKED', 'HELPER_MISSING'] as const).map(isSiteClosed)).toEqual([true, true]);
+        expect((['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED'] as const).map(isSiteClosed)).toEqual([true, true, true]);
         expect((['NO_RESULTS', 'NETWORK', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING', 'UNKNOWN'] as const).some(isSiteClosed)).toBe(false);
     });
 });

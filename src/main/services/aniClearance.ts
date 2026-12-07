@@ -50,7 +50,7 @@ function clearanceOf(host: string, answer: SolverAnswer): SiteClearance {
 function toAniError(error: unknown, host: string): AniError {
     const isHelperMissing = error instanceof FlareSolverrDockerError && (error.code === 'NO_DOCKER' || error.code === 'DISABLED');
     return {
-        code: isHelperMissing ? 'HELPER_MISSING' : 'BLOCKED',
+        code: isHelperMissing ? 'HELPER_MISSING' : 'HELPER_FAILED',
         raw: error instanceof Error ? error.message : String(error),
         details: describeError(error, { operation: `Getting past the Cloudflare check of ${host}` })
     };

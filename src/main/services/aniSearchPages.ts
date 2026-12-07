@@ -24,8 +24,9 @@ export const PATCHED_SEARCH = `miruro_search_fetch() {
 miruro_search_results() {
     printf "%s" "$_se_page" | grep 'items:\\[' | sed 's/.*items:\\[//; s/\\],entityItems:.*//; s/},{id:"/}\\n{id:"/g' |
         sed -nE 's/^\\{id:"([^"]+)".*external_ids:\\{(.*)\\},title:\\{(.*)\\},format:.*/\\1:\\n\\2\\n\\3/
-            s/^(.*\\n.*\\n).*english:"([^"]+)".*/\\1\\2/
-            s/^(.*\\n.*\\n).*romaji:"([^"]*)".*/\\1\\2/
+            s/^(.*\\n.*\\n).*english:"(([^"\\\\]|\\\\.)+)".*/\\1\\2/
+            s/^(.*\\n.*\\n).*romaji:"(([^"\\\\]|\\\\.)*)".*/\\1\\2/
+            s/\\\\(["\\\\])/\\1/g
             s/^(.*)\\n(.*mal:\\["([^"]+)"\\].*\\n)/\\1\\3\\n\\2/
             s/^(.*)\\n.*anilist:\\["([^"]+)"\\].*\\n(.*)$/\\2:\\1\\t\\3/p'
 }

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { MAX_SUBTITLE_BYTES } from '@shared/anime';
 import {
@@ -13,6 +13,7 @@ import {
     importSubtitle,
     listSubtitleFiles,
     listSubtitleTracks,
+    nameDownloadedSubtitles,
     normalizeDownloadedSubtitles,
     resolveSubtitlePath,
     sourceLabelKey,
@@ -513,13 +514,17 @@ describe('the labels of the subtitles of the source', () => {
         expect(sourceLabelOf('Portuguese - Brazil (CC)')).toBe('Portuguese - Brazil (CC)');
         expect(sourceLabelOf('English / SDH: 2')).toBe('English _ SDH_ 2');
         expect(sourceLabelOf('English   ')).toBe('English');
-        expect(sourceLabelOf('日本語')).toBe('___');
+        expect(sourceLabelOf('日本語')).toBe('日本語');
+        expect(sourceLabelOf('中文（繁体）')).toBe('中文（繁体）');
+        expect(sourceLabelOf('Tiếng Việt')).toBe('Tiếng Việt');
+        expect(sourceLabelOf('ภาษาไทย')).toBe('ภาษาไทย');
         expect(sourceLabelOf('a.b_c-d')).toBe('a.b_c-d');
     });
 
     it('tells two labels apart by their name, not by the case nor by how many "_" the same name has', () => {
         expect(sourceLabelKey('English')).toBe(sourceLabelKey('english'));
-        expect(sourceLabelKey('日本語')).toBe(sourceLabelKey('日本'));
+        expect(sourceLabelKey('中文（繁体）')).not.toBe(sourceLabelKey('中文（简体）'));
+        expect(sourceLabelKey('Español')).toBe(sourceLabelKey('ESPAN\u0303OL'));
         expect(sourceLabelKey('English')).not.toBe(sourceLabelKey('Spanish'));
         expect(sourceLabelKey('English  ')).toBe(sourceLabelKey('English'));
     });
@@ -603,7 +608,7 @@ describe('assToWebVtt, sourceSubtitleToWebVtt, and normalizeDownloadedSubtitles'
         expect(sourceSubtitleToWebVtt('garbage')).toBeNull();
     });
 
-    it('normalizes downloaded ASS and SRT files on disk to WebVTT while leaving existing WebVTT, garbage, unreadable, and oversized files untouched', () => {
+    it('normalizes downloaded ASS and SRT files on disk to WebVTT while leaving existing WebVTT, unreadable, and oversized files untouched, and deletes what is no subtitle', () => {
         const defaultVtt = join(DIR, 'Naruto Episode 1.vtt');
         const assTrack = join(DIR, 'Naruto Episode 1.subtitle-English.vtt');
         const srtTrack = join(DIR, 'Naruto Episode 1.subtitle-Spanish.vtt');
@@ -624,7 +629,8 @@ describe('assToWebVtt, sourceSubtitleToWebVtt, and normalizeDownloadedSubtitles'
         const readSpy = vi.fn((path: string) => {
             return path === missingTrack ? null : baseFiles.read(path);
         });
-        const files: SubtitleFileSystem & { written: Record<string, string> } = { ...baseFiles, read: readSpy };
+        const remove = vi.fn();
+        const files: SubtitleFileSystem & { written: Record<string, string> } = { ...baseFiles, read: readSpy, remove };
 
         normalizeDownloadedSubtitles(VIDEO, files);
 
@@ -636,6 +642,7 @@ describe('assToWebVtt, sourceSubtitleToWebVtt, and normalizeDownloadedSubtitles'
         expect(files.written[hugeTrack]).toBeUndefined();
         expect(files.written[missingTrack]).toBeUndefined();
         expect(readSpy).not.toHaveBeenCalledWith(hugeTrack);
+        expect(remove.mock.calls).toEqual([[badTrack]]);
     });
 
     it('handles ASS edge cases: blank line collapse, HTML escaping, case-insensitive headers, custom Format order, 3-digit ms, and invalid timestamps', () => {
@@ -698,5 +705,71 @@ describe('subtitles a source sends broken', () => {
             }
         });
         expect(written).toEqual(['E.subtitle-B.vtt']);
+    });
+});
+
+describe('the subtitles of a download on the disk', () => {
+    function downloaded(contents: Record<string, string | Buffer>): { directory: string; video: string; names: () => string[]; text: (name: string) => string } {
+        const directory = makeTempDir();
+        Object.entries(contents).forEach(([name, content]) => {
+            writeFileSync(join(directory, name), content);
+        });
+        return {
+            directory,
+            video: join(directory, 'E.mp4'),
+            names: () => {
+                return readdirSync(directory).sort();
+            },
+            text: (name) => {
+                return readFileSync(join(directory, name), 'utf-8');
+            }
+        };
+    }
+    const vtt = (text: string): string => {
+        return `WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n${text}\n`;
+    };
+
+    it('get the names of the list, in any alphabet, and one never takes the place of another', () => {
+        const { video, names, text } = downloaded({
+            'E.subtitles.tsv': '1\t中文（繁体）\n2\t中文（简体）\n3\tEnglish\n4\tEnglish\n5\tภาษาไทย\n6\tA/B: "C"\n7\tNot saved\nbroken\n',
+            ...Object.fromEntries(['traditional', 'simplified', 'full', 'signs', 'thai', 'odd'].map((content, position) => {
+                return [`E.subtitle-${String(position + 1)}.vtt`, content];
+            })),
+            'E.subtitle-9.vtt': 'left by an earlier try',
+            'E.import-mine.vtt': 'mine'
+        });
+        nameDownloadedSubtitles(video);
+        expect(names()).toEqual(['E.import-mine.vtt', 'E.subtitle-A_B_ _C_.vtt', 'E.subtitle-English (2).vtt', 'E.subtitle-English.vtt', 'E.subtitle-ภาษาไทย.vtt', 'E.subtitle-中文（简体）.vtt', 'E.subtitle-中文（繁体）.vtt'].sort());
+        expect(text('E.subtitle-中文（繁体）.vtt')).toBe('traditional');
+        expect(text('E.subtitle-中文（简体）.vtt')).toBe('simplified');
+        expect(text('E.subtitle-English.vtt')).toBe('full');
+        expect(text('E.subtitle-English (2).vtt')).toBe('signs');
+    });
+
+    it('stay as they are without a list', () => {
+        const { video, names } = downloaded({ 'E.subtitle-1.vtt': 'x' });
+        nameDownloadedSubtitles(video);
+        expect(names()).toEqual(['E.subtitle-1.vtt']);
+    });
+
+    it('keep their accents when they come in an old encoding, and are left alone when it is not known', () => {
+        const srt = '1\n00:00:01,000 --> 00:00:02,000\n';
+        const russian = Buffer.concat([Buffer.from(srt), Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0xec, 0xe8, 0xf0, 0xcf, 0xf0])]);
+        const { directory, video, text } = downloaded({
+            'E.subtitle-Portuguese.vtt': Buffer.from(`${srt}Não é ação, mas está bem\n`, 'latin1'),
+            'E.subtitle-French.vtt': Buffer.from(vtt('Déjà vu, mon ami'), 'latin1'),
+            'E.subtitle-Russian.vtt': russian
+        });
+        normalizeDownloadedSubtitles(video);
+        expect(text('E.subtitle-Portuguese.vtt')).toBe('WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nNão é ação, mas está bem\n');
+        expect(text('E.subtitle-French.vtt')).toBe(vtt('Déjà vu, mon ami'));
+        expect(readFileSync(join(directory, 'E.subtitle-Russian.vtt'))).toEqual(russian);
+    });
+
+    it('are deleted when they are no subtitle, so they can be looked for again, but never the ones of the user', () => {
+        const page = '<html>403 Forbidden</html>';
+        const { video, names } = downloaded({ 'E.vtt': page, 'E.subtitle-English.vtt': page, 'E.import-mine.vtt': page, 'E.generated-English.vtt': page, 'E.translated-Portuguese.vtt': page });
+        normalizeDownloadedSubtitles(video);
+        expect(names()).toEqual(['E.generated-English.vtt', 'E.import-mine.vtt', 'E.translated-Portuguese.vtt']);
     });
 });

@@ -99,7 +99,9 @@ if [ "$ANI_CLI_PLAYER" = debug ] && [ -n "$index" ] && [ -n "$episode" ]; then
     url="$(cat "$ANI_CLI_HIST_DIR/stream-url")"
     subtitles="$(cat "$ANI_CLI_HIST_DIR/stream-subtitles" 2>/dev/null)"
     list="$(cat "$ANI_CLI_HIST_DIR/stream-subtitle-list" 2>/dev/null)"
-    printf 'All links:\n1080 >%s\nSelected link:\n%s\nSubtitles:\n%s\nReferer:\nhttps://embed.example/\nSubtitle list:\n%s\n' "$url" "$url" "$subtitles" "$list"
+    format=hls
+    case "$url" in *.mp4) format=file ;; esac
+    printf 'All links:\n1080 >%s\nSelected link:\n%s\nSubtitles:\n%s\nReferer:\nhttps://embed.example/\nFormat:\n%s\nSubtitle list:\n%s\n' "$url" "$url" "$subtitles" "$format" "$list"
     exit 0
 fi
 

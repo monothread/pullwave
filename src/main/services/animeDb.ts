@@ -121,6 +121,7 @@ const ERROR_CODES: readonly AniErrorCode[] = [
     'NOT_MATCHED',
     'BLOCKED',
     'HELPER_MISSING',
+    'HELPER_FAILED',
     'NETWORK',
     'NO_SOURCES',
     'EPISODE_NOT_RELEASED',

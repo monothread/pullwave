@@ -25,7 +25,8 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
     const t = useTranslator();
     const video = useRef<HTMLVideoElement | null>(null);
     const [failed, setFailed] = useState(false);
-    const supported = Hls.isSupported();
+    const isFile = stream.isFile === true;
+    const supported = isFile || Hls.isSupported();
     const language = useAppLanguage();
     const tracks = streamTracks(stream);
     const [subtitle, setSubtitle] = useState<string | null>(tracks[0]?.id ?? null);
@@ -39,7 +40,7 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
 
     useEffect(() => {
         const element = video.current;
-        if (!element || !supported) {
+        if (!element || !supported || isFile) {
             return undefined;
         }
         const hls = new Hls({ enableWorker: false, maxBufferLength: STREAM_BUFFER_SECONDS });
@@ -59,7 +60,7 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
         return () => {
             hls.destroy();
         };
-    }, [stream.url, supported]);
+    }, [stream.url, supported, isFile]);
 
     return createPortal(
         <>
@@ -70,6 +71,10 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
             )}
             <video
                 ref={video}
+                src={isFile ? stream.url : undefined}
+                onError={() => {
+                    setFailed(failed || isFile);
+                }}
                 className="player__video"
                 crossOrigin="anonymous"
                 autoPlay
@@ -102,7 +107,7 @@ function StreamVideo({ stream, stageSlot, next, onNext }: StreamVideoProps) {
                 selectedSubtitle={subtitle}
                 onSelectSubtitle={setSubtitle}
                 autoNext={{ enabled: autoNext, onToggle: toggleAutoNext }}
-                preview={{ kind: 'hls', url: stream.url }}
+                preview={{ kind: isFile ? 'file' : 'hls', url: stream.url }}
             />
         </>,
         stageSlot

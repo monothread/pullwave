@@ -1430,3 +1430,5 @@ New setting `jsRuntime` → `--js-runtimes <value>` (YouTube needs a JS runtime 
   - When the source changes, what unfinished downloads left is removed, since yt-dlp would go on with the other video.
   - DOWNLOAD AGAIN works in the folder `replacement`, and the old video is only replaced when the new one is complete.
   - `FlareSolverrDocker.ensureResponding()` starts a new container when the one it had died; a stop during a start also stops the container that was starting; the commands of Docker, except the pull, give up after 60 s.
+  - Between servers of the same resolution the last one the source lists goes first (`aniServerOrder.ts`), the same on every system: tried on 2026-12-06, the first one answered yt-dlp with 403 in 2 of 4 episodes and the last one worked in all. The change is optional for a new ani-cli.
+  - The script numbers the subtitles and lists their languages; the app names the files (`nameDownloadedSubtitles`), in any alphabet and without one taking the place of another. What is not a subtitle is deleted, and one in an encoding the app cannot be sure of is left as it came.

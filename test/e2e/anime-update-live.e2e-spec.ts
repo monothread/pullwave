@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MARKER_FILE } from '../../src/main/services/tools/toolInstaller';
 import { installPrograms, programsEnv } from './programs';
+import { LIVE_SOLVER, LIVE_SOLVER_SETTINGS, NEEDS_LIVE_SOLVER } from './liveSolver';
 
 const ROOT = resolve(__dirname, '../..');
 const ELECTRON_PATH = createRequire(__filename)('electron') as unknown as string;
@@ -16,6 +17,7 @@ const HAS_ANI_TOOLS = process.platform !== 'win32' && ['busybox', 'curl', 'ani-c
     return existsSync(join(ANI_DIR, name));
 });
 test.skip(process.env.PULLWAVE_LIVE !== '1' || !HAS_ANI_TOOLS, 'set PULLWAVE_LIVE=1 (needs the network and `npm run fetch-binaries`)');
+test.skip(LIVE_SOLVER === '', NEEDS_LIVE_SOLVER);
 test.setTimeout(300000);
 
 const OLDER = '0'.repeat(40);
@@ -40,7 +42,7 @@ test.beforeEach(async () => {
     workDir = mkdtempSync(join(tmpdir(), 'pullwave-update-live-'));
     const userData = join(workDir, 'user-data');
     mkdirSync(userData, { recursive: true });
-    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ language: 'en', checkUpdatesOnStart: false, animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') }));
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ language: 'en', checkUpdatesOnStart: false, ...LIVE_SOLVER_SETTINGS, animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') }));
     tools = installPrograms(join(workDir, 'tools')).directory;
     rmSync(join(tools, 'anicli'), { recursive: true, force: true });
     installOlderAniCli(tools);

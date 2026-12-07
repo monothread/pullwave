@@ -49,9 +49,13 @@ describe('stripAnsi', () => {
 });
 
 describe('mapAniError', () => {
+    it('leaves out the advice of ani-cli that does not work inside the app', () => {
+        expect(mapAniError('Blocked by cloudflare. Try installing curl-impersonate', 1)).toMatchObject({ code: 'BLOCKED', raw: 'Blocked by cloudflare.' });
+    });
+
     const cases: Array<[string, string, ReturnType<typeof mapAniError>['code']]> = [
         ['no results', `${ESC}[2K\r${ESC}[1;31mNo results found!${ESC}[0m`, 'NO_RESULTS'],
-        ['cloudflare block', 'Blocked by cloudflare. Try installing curl-impersonate', 'BLOCKED'],
+        ['cloudflare block', 'Blocked by cloudflare.', 'BLOCKED'],
         ['episode not released', 'Episode not released!', 'EPISODE_NOT_RELEASED'],
         ['no sources', 'No sources found for sub!', 'NO_SOURCES'],
         ['released but no valid sources', 'Episode is released, but no valid sources!', 'NO_SOURCES'],

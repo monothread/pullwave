@@ -72,6 +72,7 @@ describe('animeErrorKey', () => {
         ['NOT_MATCHED', 'anime.error.NOT_MATCHED'],
         ['BLOCKED', 'anime.error.BLOCKED'],
         ['HELPER_MISSING', 'anime.error.HELPER_MISSING'],
+        ['HELPER_FAILED', 'anime.error.HELPER_FAILED'],
         ['NETWORK', 'anime.error.NETWORK'],
         ['NO_SOURCES', 'anime.error.NO_SOURCES'],
         ['EPISODE_NOT_RELEASED', 'anime.error.EPISODE_NOT_RELEASED'],

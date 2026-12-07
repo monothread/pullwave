@@ -18,7 +18,9 @@ const ORIGINAL = [
 const PATCHED_BRANCH = [
     '        debug)',
     '            [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"',
-    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "${pullwave_all_subs:-}"',
+    '            _pw_format=hls',
+    '            [ "$hls" = 0 ] && _pw_format=file',
+    '            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\nFormat:\\n%s\\nSubtitle list:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "$_pw_format" "${pullwave_all_subs:-}"',
     '            ;;'
 ].join('\n');
 
@@ -188,7 +190,7 @@ describe.skipIf(process.platform === 'win32')('patchDebugReferer and the audio o
 
     it('still prints the audio track where ani-cli prints it and restores hls to 1', () => {
         expect(printedWith(AUDIO)).toBe(
-            `All links:\n1080p Vid >${VARIANT}\nSelected link:\n${MASTER}\nAudio:\n${AUDIO}\nSubtitles:\n\nReferer:\nhttps://embed.example/\nOrigin:\nhttps://embed.example\nSubtitle list:\n\n`
+            `All links:\n1080p Vid >${VARIANT}\nSelected link:\n${MASTER}\nAudio:\n${AUDIO}\nSubtitles:\n\nReferer:\nhttps://embed.example/\nOrigin:\nhttps://embed.example\nFormat:\nhls\nSubtitle list:\n\n`
         );
     });
 
@@ -204,6 +206,17 @@ describe.skipIf(process.platform === 'win32')('patchDebugReferer and the audio o
 
     it('keeps the variant in the list of all links, which is what the quality choice reads', () => {
         expect(printedWith(AUDIO)).toContain(`All links:\n1080p Vid >${VARIANT}\n`);
+    });
+});
+
+describe('the format of a stream', () => {
+    const output = (format: string): string => {
+        return ['Selected link:', 'https://v.example/1.mp4', 'Referer:', 'https://r.example/', 'Format:', format, 'Subtitle list:'].join('\n');
+    };
+
+    it('is told only for a video that is one file', () => {
+        expect(parseStreamOutput(output('file'))).toEqual({ url: 'https://v.example/1.mp4', subtitleUrl: null, referer: 'https://r.example/', subtitles: [], isFile: true });
+        expect(parseStreamOutput(output('hls'))).toEqual({ url: 'https://v.example/1.mp4', subtitleUrl: null, referer: 'https://r.example/', subtitles: [] });
     });
 });
 

@@ -6,6 +6,7 @@ export interface ResolvedStream {
     referer: string | null;
     origin?: string | null;
     subtitles: SourceSubtitle[];
+    isFile?: true;
 }
 
 const HLS_FLAG_ANCHOR = '                                    _me_hls=1';
@@ -23,9 +24,12 @@ const VIDEO_LINK_PATCHED = [
 const ORIGINAL_DEBUG_OUTPUT =
     'debug) printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" ;;';
 const SUBTITLE_LIST_MARKER = 'Subtitle list:';
+const FORMAT_MARKER = 'Format:';
 const PATCHED_DEBUG_OUTPUT = `debug)
             [ -n "$audio_link" ] && [ -n "$master_link" ] && video_link="$master_link"
-            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\n${SUBTITLE_LIST_MARKER}\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "\${pullwave_all_subs:-}"
+            _pw_format=hls
+            [ "$hls" = 0 ] && _pw_format=file
+            printf "All links:\\n%s\\nSelected link:\\n%s\\nAudio:\\n%s\\nSubtitles:\\n%s\\nReferer:\\n%s\\nOrigin:\\n%s\\n${FORMAT_MARKER}\\n%s\\n${SUBTITLE_LIST_MARKER}\\n%s\\n" "$links" "$video_link" "$audio_link" "$sub_link" "$refr" "$origin" "$_pw_format" "\${pullwave_all_subs:-}"
             ;;`;
 
 export const DEBUG_REFERER_NEEDS = ['links', 'video_link', 'audio_link', 'sub_link', 'refr', 'origin', 'hls', '_me_url'] as const;
@@ -110,6 +114,7 @@ export function parseStreamOutput(output: string): ResolvedStream | null {
         subtitleUrl: valueAfter(lines, 'Subtitles:'),
         referer: valueAfter(lines, 'Referer:'),
         ...(origin === null ? {} : { origin }),
-        subtitles: parseSubtitleList(output).subtitles
+        subtitles: parseSubtitleList(output).subtitles,
+        ...(lines[lines.indexOf(FORMAT_MARKER) + 1] === 'file' ? { isFile: true } : {})
     };
 }

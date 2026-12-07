@@ -90,8 +90,8 @@ describe('AniClearance.renew', () => {
     it.each([
         ['DISABLED', 'HELPER_MISSING'],
         ['NO_DOCKER', 'HELPER_MISSING'],
-        ['PULL_FAILED', 'BLOCKED'],
-        ['START_FAILED', 'BLOCKED']
+        ['PULL_FAILED', 'HELPER_FAILED'],
+        ['START_FAILED', 'HELPER_FAILED']
     ] as const)('turns the failure %s of FlareSolverr into %s', async (code, expected) => {
         const { clearance, fetchImpl, write } = setup(null, [], {
             solverUrl: () => {
@@ -108,17 +108,17 @@ describe('AniClearance.renew', () => {
         ['an answer without the cookie', { message: 'Challenge not detected!', solution: { userAgent: 'Browser 1', cookies: [] } }, 'Challenge not detected!'],
         ['a cookie that does not fit a header', { ...(solution('a\r\nb') as object), message: 'odd' }, 'odd'],
         ['an answer without the browser', { ...(solution('new', null) as object), message: undefined }, 'no reason given']
-    ])('says the site is still closed with %s, and tries again the next time', async (_case, answer, reason) => {
+    ])('says FlareSolverr failed with %s, and tries again the next time', async (_case, answer, reason) => {
         const { clearance, fetchImpl, write } = setup(null, [answer, solution()]);
-        expect(await clearance.renew(HOST, null)).toMatchObject({ code: 'BLOCKED', raw: `FlareSolverr did not get past the check of miruro.cx: ${reason}` });
+        expect(await clearance.renew(HOST, null)).toMatchObject({ code: 'HELPER_FAILED', raw: `FlareSolverr did not get past the check of miruro.cx: ${reason}` });
         expect(write).not.toHaveBeenCalled();
         expect(await clearance.renew(HOST, null)).toBeNull();
         expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
-    it('says the site is still closed when FlareSolverr does not answer', async () => {
+    it('says FlareSolverr failed when it does not answer', async () => {
         const { clearance, fetchImpl } = setup(null, []);
         fetchImpl.mockRejectedValue(new Error('fetch failed'));
-        expect(await clearance.renew(HOST, null)).toMatchObject({ code: 'BLOCKED', raw: 'fetch failed' });
+        expect(await clearance.renew(HOST, null)).toMatchObject({ code: 'HELPER_FAILED', raw: 'fetch failed' });
     });
 });

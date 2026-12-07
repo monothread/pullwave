@@ -134,6 +134,30 @@ describe('patchSubtitleSelection', () => {
             expect(pick(inlineProv, 'Russian|Spanish|English')).toBe('https://s/es.vtt');
         });
 
+        const offering = (...subtitles: string[]): string => {
+            return `{provider:"hop",subtitles:[${subtitles
+                .map((subtitle, position) => {
+                    return `{${subtitle},file:"https://s/${String(position + 1)}.vtt",default:false}`;
+                })
+                .join(',')}]}`;
+        };
+
+        it.each([
+            ['its own name', 'Portuguese|English', ['label:"English"', 'label:"Português (Brasil)"'], 2],
+            ['a code with its country', 'Portuguese|English', ['language:"en-US"', 'language:"pt-BR"'], 2],
+            ['a code of three letters', 'Portuguese|English', ['language:"eng"', 'language:"por"'], 2],
+            ['the one of Brazil before the one of Portugal', 'Portuguese', ['label:"Portuguese (Portugal)"', 'label:"Portuguese (Brazil)"'], 2],
+            ['the code of Brazil before the one of Portugal', 'Portuguese', ['language:"pt-PT"', 'language:"pt-BR"'], 2],
+            ['Spanish by its own name', 'Spanish', ['label:"English"', 'label:"Español"'], 2],
+            ['French by its own name', 'French', ['label:"English"', 'label:"Français"'], 2],
+            ['German by its own name', 'German', ['label:"English"', 'label:"Deutsch"'], 2],
+            ['Italian by its code', 'Italian', ['language:"en"', 'language:"it"'], 2],
+            ['Russian by its own name', 'Russian', ['label:"English"', 'label:"Русский"'], 2],
+            ['no code inside another word', 'Italian|English', ['label:"Title signs"', 'label:"English"'], 2]
+        ])('knows a language by %s', (_case, labels, subtitles, expected) => {
+            expect(pick(offering(...subtitles), labels)).toBe(`https://s/${String(expected)}.vtt`);
+        });
+
         it('ignores the case of the language', () => {
             expect(pick(inlineProv, 'portuguese')).toBe('https://s/pt.vtt');
         });
@@ -248,7 +272,7 @@ describe('patchAllSubtitles', () => {
             '{"label":"No source","default":false}'
         ].join('\n');
 
-        function save(source: string, chosen = ''): string[] {
+        function save(source: string, chosen = ''): { target: string; printed: string[]; list: string | null } {
             const directory = makeTempDir();
             const tools = join(directory, 'tools');
             mkdirSync(tools);
@@ -258,6 +282,7 @@ describe('patchAllSubtitles', () => {
                 });
             }
             const file = join(directory, 'save.sh');
+            const target = join(directory, 'Naruto Episode 1').replaceAll('\\', '/');
             writeFileSync(
                 file,
                 [
@@ -268,7 +293,7 @@ describe('patchAllSubtitles', () => {
                     'origin=https://ref.example',
                     'b64="$(printf "%s" "$SUBS" | base64 | tr -d \'\\r\\n\')"',
                     'pullwave_all_subs="$(pullwave_decode_subs "$b64")"',
-                    `pullwave_save_subtitles "/dl/Naruto Episode 1" "${chosen}"`,
+                    `pullwave_save_subtitles "${target}" "${chosen}"`,
                     'echo "rc=$?"'
                 ].join('\n')
             );
@@ -276,20 +301,25 @@ describe('patchAllSubtitles', () => {
                 env: { SUBS: source, PATH: tools, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
                 encoding: 'utf-8'
             });
-            return output.trim().split('\n');
+            const list = `${target}.subtitles.tsv`;
+            return { target, printed: output.trim().split('\n'), list: existsSync(list) ? readFileSync(list, 'utf-8') : null };
         }
 
-        const FLAGS = '-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10 -A ua -e https://ref.example/ -H Origin: https://ref.example';
+        const FLAGS = '-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-filesize 5242880 --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10 -A ua -e https://ref.example/ -H Origin: https://ref.example';
 
-        it('asks at once for the chosen subtitle and every one that has a source, named after the video and its language, and succeeds', () => {
-            expect(save(subs, 'https://s/pt.vtt')).toEqual([
-                `${FLAGS} -o /dl/Naruto Episode 1.vtt https://s/pt.vtt -o /dl/Naruto Episode 1.subtitle-English.vtt https://s/en.vtt -o /dl/Naruto Episode 1.subtitle-Japanese.vtt https://s/ja.vtt -o /dl/Naruto Episode 1.subtitle-Portuguese (- Portuguese(Brazil)).vtt https://s/pt.vtt`,
+        it('asks at once for the chosen subtitle and every one that has a source, numbered, with a list of what each one is, and succeeds', () => {
+            const { target, printed, list } = save(subs, 'https://s/pt.vtt');
+            expect(printed).toEqual([
+                `${FLAGS} -o ${target}.vtt https://s/pt.vtt -o ${target}.subtitle-1.vtt https://s/en.vtt -o ${target}.subtitle-2.vtt https://s/ja.vtt -o ${target}.subtitle-3.vtt https://s/pt.vtt`,
                 'rc=0'
             ]);
+            expect(list).toBe('1\tEnglish\n2\tJapanese\n3\tPortuguese (- Portuguese(Brazil))\n');
         });
 
-        it('leaves the chosen one out when there is none', () => {
-            expect(save('{"label":"English","src":"https://s/en.vtt"}')).toEqual([`${FLAGS} -o /dl/Naruto Episode 1.subtitle-English.vtt https://s/en.vtt`, 'rc=0']);
+        it('leaves the chosen one out when there is none, and keeps any alphabet in the list', () => {
+            const { target, printed, list } = save('{"label":"中文（繁体）","src":"https://s/zh.vtt"}');
+            expect(printed).toEqual([`${FLAGS} -o ${target}.subtitle-1.vtt https://s/zh.vtt`, 'rc=0']);
+            expect(list).toBe('1\t中文（繁体）\n');
         });
 
         it.skipIf(process.platform === 'win32')('gets what failed the first time, and leaves nothing of what broke halfway, with the curl of the app', async () => {
@@ -324,12 +354,12 @@ describe('patchAllSubtitles', () => {
                 server.close();
             }
             expect(asked).toEqual({ '/en.vtt': 2, '/cut[1].vtt': 4 });
-            expect(readFileSync(join(directory, 'Episode 1.subtitle-English.vtt'), 'utf-8')).toBe('WEBVTT');
-            expect(existsSync(join(directory, 'Episode 1.subtitle-Cut.vtt'))).toBe(false);
+            expect(readFileSync(join(directory, 'Episode 1.subtitle-1.vtt'), 'utf-8')).toBe('WEBVTT');
+            expect(existsSync(join(directory, 'Episode 1.subtitle-2.vtt'))).toBe(false);
         });
 
         it('saves nothing for a source without subtitles', () => {
-            expect(save('')).toEqual(['rc=0']);
+            expect(save('')).toMatchObject({ printed: ['rc=0'], list: null });
         });
     });
 });

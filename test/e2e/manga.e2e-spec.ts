@@ -1010,7 +1010,7 @@ test.describe('manga section', () => {
         await expect(session.page.getByTestId('manga-helper-docker')).toHaveCount(0);
         await session.page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
         await expect(session.page.getByTestId('manga-helper-docker')).toContainText('Docker must be installed and running.');
-        await expect(session.page.getByText('Not installed. Only the sites protected by Cloudflare need it.')).toBeVisible();
+        await expect(session.page.getByText('Not installed. The anime section and the manga sites protected by Cloudflare need it.')).toBeVisible();
         await session.page.getByRole('button', { name: 'INSTALL', exact: true }).click();
         await expect.poll(() => {
             return JSON.parse(readFileSync(join(session!.userData, 'settings.json'), 'utf8')) as { mangaFlaresolverrEnabled?: boolean };

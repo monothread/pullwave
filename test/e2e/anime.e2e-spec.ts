@@ -2887,7 +2887,7 @@ test.describe('a source behind the check of Cloudflare', () => {
         session = await launch(join(workDir, 'unhelped'), {}, { PULLWAVE_ANI_CLI: guardedAniCli(), PULLWAVE_MANGA_URL: 'http://127.0.0.1:9' });
         await openAnimeTab(session.page);
         await search(session.page, 'fake');
-        await expect(session.page.getByText('It needs Docker running and FlareSolverr installed in SETTINGS (GLOBAL).')).toBeVisible();
+        await expect(session.page.getByText('It needs Docker running and FlareSolverr installed in SETTINGS (GLOBAL), or the address of a FlareSolverr you already run.')).toBeVisible();
         expect(runs()).toEqual(['||']);
         expect(asked).toEqual([]);
     });
@@ -3275,6 +3275,7 @@ test.describe('watching without downloading', () => {
             FFMPEG,
             ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-force_key_frames', 'expr:gte(t,n_forced*2)', '-c:a', 'aac', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_filename', join(hlsDir, 'seg%d.ts'), join(hlsDir, 'index.m3u8')]
         );
+        execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', join(hlsDir, 'index.m3u8'), '-c', 'copy', '-movflags', '+faststart', join(hlsDir, 'whole.mp4')]);
         writeFileSync(join(hlsDir, 'en.vtt'), 'WEBVTT\n\n00:00.000 --> 00:08.000\nHello from the stream\n');
         writeFileSync(join(hlsDir, 'pt.vtt'), 'WEBVTT\n\n00:00.000 --> 00:08.000\nOla do stream\n');
         writeFileSync(join(hlsDir, 'es.vtt'), 'WEBVTT\n\n00:00.000 --> 00:08.000\nHola del stream\n');
@@ -3296,7 +3297,7 @@ test.describe('watching without downloading', () => {
                 response.writeHead(request.headers.referer !== REFERER ? 403 : 404).end();
                 return;
             }
-            const types: Record<string, string> = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.vtt': 'text/vtt', '.jpg': 'image/jpeg' };
+            const types: Record<string, string> = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.vtt': 'text/vtt', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
             const extension = path.slice(path.lastIndexOf('.'));
             response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream' }).end(readFileSync(file));
         });
@@ -3328,6 +3329,22 @@ test.describe('watching without downloading', () => {
         await openFirstResult(page);
         await page.getByRole('button', { name: `EP ${episode}`, exact: true }).click();
     }
+
+    test('plays an episode that the source gives as one file', { tag: '@windows' }, async () => {
+        const { page, userData } = session;
+        writeFileSync(join(userData, 'anime', 'history', 'stream-url'), `${baseUrl}/whole.mp4`);
+        await watchEpisode(page, '1');
+        const dialog = page.getByRole('dialog', { name: 'Fake Anime · EP 1' });
+        await expect.poll(async () => {
+            return dialog.locator('video').evaluate((video: HTMLVideoElement) => {
+                return [video.videoWidth, video.videoHeight, video.currentTime > 0.5, video.textTracks.length];
+            });
+        }, { timeout: 20000 }).toEqual([160, 120, true, 1]);
+        await expect(dialog.getByRole('alert')).toHaveCount(0);
+        expect(seen.filter((request) => {
+            return request.path === '/whole.mp4';
+        })[0]).toMatchObject({ referer: REFERER });
+    });
 
     test('plays an episode whose segments are hidden behind a picture', async () => {
         const { page, userData } = session;

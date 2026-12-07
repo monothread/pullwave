@@ -150,6 +150,14 @@ describe.skipIf(process.platform === 'win32')('the search of the patched script,
     const b1 = entryOf('B One', 3);
     const b2 = entryOf('B Two', 4);
     const c1 = entryOf('C One', 5);
+    it('keeps the whole title when it has quotes or slashes in it', () => {
+        const quoted = ['\\"Deji\\" Meets Girl', 'A \\\\ B', 'Plain'].map(entryOf);
+        const run = runSearch(patched, () => {
+            return { titles: quoted, nextCursor: null };
+        });
+        expect(run.stdout).toBe('100:m0:200\t"Deji" Meets Girl\n101:m1:201\tA \\ B\n102:m2:202\tPlain\n');
+    });
+
     const three = (page: number): Page => {
         if (page === 1) {
             return { titles: [a1, a2], nextCursor: 'cur_2' };

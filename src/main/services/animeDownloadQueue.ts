@@ -69,7 +69,7 @@ interface PendingReplacement {
 export const ANIME_SHUTDOWN_TIMEOUT_MS = 5000;
 export const ANIME_MAX_TRIES = 3;
 export const REPLACEMENT_FOLDER = 'replacement';
-const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
 function unknownError(error: unknown): AniError {
     return { code: 'UNKNOWN', raw: error instanceof Error ? error.message : String(error) };
@@ -89,6 +89,7 @@ export class AnimeDownloadQueue {
     private readonly pauseRequested = new Set<number>();
     private readonly tries = new Map<number, number>();
     private held = false;
+    private heldByFailure = false;
     private readonly startsWhileHeld = new Set<number>();
     private readonly pendingReplacements = new Map<number, PendingReplacement>();
 
@@ -173,6 +174,9 @@ export class AnimeDownloadQueue {
             return;
         }
         this.tries.delete(episodeId);
+        if (this.heldByFailure) {
+            this.setHeld(false);
+        }
         this.queueEpisode(anime, this.deps.db.ensureEpisode(anime.id, episode.number));
         this.deps.onLibraryEntryChanged(anime.id);
         this.pump();
@@ -240,6 +244,7 @@ export class AnimeDownloadQueue {
     }
 
     pauseAll(): void {
+        this.heldByFailure = false;
         this.setHeld(true);
         this.startsWhileHeld.clear();
         this.list().forEach((job) => {
@@ -408,6 +413,7 @@ export class AnimeDownloadQueue {
     }
 
     private setHeld(held: boolean): void {
+        this.heldByFailure = held && this.heldByFailure;
         if (this.held !== held) {
             this.held = held;
             this.deps.onHeldChange?.(held);
@@ -731,6 +737,7 @@ export class AnimeDownloadQueue {
             this.finishWithError(job, error);
             if (isSiteClosed(error.code) && this.hasQueuedJob(job.episodeId)) {
                 this.startsWhileHeld.clear();
+                this.heldByFailure = !this.held || this.heldByFailure;
                 this.setHeld(true);
             }
             return;

@@ -10,6 +10,7 @@ export const ANIME_PROMPT = 'Select anime:';
 export const EPISODE_PROMPT = 'Select episode:';
 
 const RAW_LIMIT = 4000;
+const USELESS_ADVICE = / Try installing curl-impersonate/g;
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, 'g');
 const PROGRESS_PATTERN = /^\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*(\d+(?:\.\d+)?)([KMGT]?i?B)(?:\s+in\s+\S+)?(?:\s+at\s+(\S+(?:\s\S+)?\/s))?(?:\s+ETA\s+(\S+))?/;
 const DESTINATION_PATTERN = /^\[download\] Destination: (.+)$/;
@@ -49,7 +50,7 @@ function truncateRaw(text: string): string {
 }
 
 export function mapAniError(output: string, exitCode: number | null, known: Partial<ErrorDetails> = {}): AniError {
-    const raw = truncateRaw(stripAnsi(output));
+    const raw = truncateRaw(stripAnsi(output).replace(USELESS_ADVICE, ''));
     const details: ErrorDetails = { occurredAt: Date.now(), ...(exitCode === null ? {} : { exitCode }), ...known };
     const matchedRule = ERROR_RULES.find((rule) => {
         return rule.patterns.some((pattern) => {

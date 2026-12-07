@@ -1,5 +1,5 @@
 import type { AnimeSubtitleTrack, TranslationLanguage } from '@shared/anime';
-import { sourceLabelKey } from './subtitleFiles';
+import { asciiLabelKey } from './subtitleFiles';
 
 const PORTUGUESE_NAMES = ['portuguese', 'português', 'brazil', 'brasil', 'brasileiro'];
 
@@ -53,7 +53,7 @@ function asciiLetters(text: string): number {
 
 function formsOf(name: string): string[] {
     const forms = new Set([name, withoutAccents(name)]);
-    const fileForm = sourceLabelKey(name);
+    const fileForm = asciiLabelKey(name);
     if (asciiLetters(fileForm) >= MIN_ASCII_LETTERS) {
         forms.add(fileForm);
     }
@@ -74,7 +74,7 @@ function formsOfLanguage(language: TranslationLanguage): readonly string[] {
 export function labelIsInLanguage(label: string, language: TranslationLanguage): boolean {
     const lower = label.trim().toLowerCase();
     const plain = withoutAccents(lower);
-    const fileForm = sourceLabelKey(lower);
+    const fileForm = asciiLabelKey(lower);
     const named = formsOfLanguage(language).some((form) => {
         return lower.includes(form) || plain.includes(form) || fileForm.includes(form);
     });

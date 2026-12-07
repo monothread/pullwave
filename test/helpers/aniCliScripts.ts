@@ -35,6 +35,15 @@ export const SELECTION_PART = [
     '}'
 ].join('\n');
 
+export const SORT_PARTS = [
+    'miruro_m3u8() {',
+    '        sed "$_m3u8_abs" | sort -n -r -s)"',
+    '}',
+    'sort_media() {',
+    '    links=$(printf "%s\\n" "$_me_links" | sort -n -r -s)',
+    '}'
+].join('\n');
+
 export const SUBTITLE_SAVE_LINE =
     '    [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$download_dir/$_name.vtt"';
 export const YTDLP_LINE =

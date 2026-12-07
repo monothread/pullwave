@@ -15,6 +15,7 @@ export type AniErrorCode =
     | 'NOT_MATCHED'
     | 'BLOCKED'
     | 'HELPER_MISSING'
+    | 'HELPER_FAILED'
     | 'NETWORK'
     | 'NO_SOURCES'
     | 'EPISODE_NOT_RELEASED'
@@ -25,7 +26,7 @@ export type AniErrorCode =
 export const NOT_MATCHED_ERROR: AniError = { code: 'NOT_MATCHED', raw: 'No result of the search is surely this anime.' };
 
 export function isSiteClosed(code: AniErrorCode): boolean {
-    return code === 'BLOCKED' || code === 'HELPER_MISSING';
+    return code === 'BLOCKED' || code === 'HELPER_MISSING' || code === 'HELPER_FAILED';
 }
 
 export interface AniError {
@@ -523,6 +524,7 @@ export interface AnimeStream {
     url: string;
     subtitleUrl: string | null;
     subtitles: AnimeStreamSubtitle[];
+    isFile?: true;
 }
 
 export type AnimeStreamResponse = { ok: true; stream: AnimeStream } | { ok: false; error: AniError };

@@ -1,4 +1,4 @@
-import type { AnimeSubtitleSetting } from '@shared/anime';
+import { MAX_SUBTITLE_BYTES, type AnimeSubtitleSetting } from '@shared/anime';
 import { SUBTITLE_FALLBACK_LABEL, SUBTITLE_LABEL_OF_LANGUAGE } from '@shared/subtitleTarget';
 import type { LanguageCode } from '@shared/types';
 
@@ -55,6 +55,20 @@ export const SUBTITLE_PICK_FUNCTION = `pullwave_extract_subtitles() {
     done
 }
 
+pullwave_language() {
+    _pw_first='no first choice'
+    case "$1" in
+        [Pp]ortuguese) _pw_names='portuguese|portugu[^"]{1,3}s|brasil|brazil'; _pw_codes='pt|por|pob'; _pw_first='brasil|brazil' ;;
+        [Ss]panish) _pw_names='spanish|espa[^"]{1,2}ol|castellano|latino'; _pw_codes='es|spa' ;;
+        [Ff]rench) _pw_names='french|fran[^"]{1,2}ais'; _pw_codes='fr|fre|fra' ;;
+        [Gg]erman) _pw_names='german|deutsch'; _pw_codes='de|ger|deu' ;;
+        [Ii]talian) _pw_names='italian'; _pw_codes='it|ita' ;;
+        [Rr]ussian) _pw_names='russian|Русский|русский'; _pw_codes='ru|rus' ;;
+        [Ee]nglish) _pw_names='english'; _pw_codes='en|eng' ;;
+        *) _pw_names="$1"; _pw_codes='no code' ;;
+    esac
+}
+
 pullwave_pick_subtitle() {
     _subs="$1"
     [ -n "$_subs" ] || return 0
@@ -62,7 +76,10 @@ pullwave_pick_subtitle() {
     _old_ifs="$IFS"
     IFS='|'
     for _label in $${SUBTITLE_LABELS_VARIABLE}; do
-        _matches="$(printf "%s\\n" "$_subs" | grep -i "\\"label\\":\\"[^\\"]*$_label")"
+        pullwave_language "$_label"
+        _matches="$(printf "%s\\n" "$_subs" | grep -Ei "\\"label\\":\\"([^\\"]*($_pw_names)|($_pw_codes)([-_][a-z0-9]{2,4})?\\")")"
+        _pw_preferred="$(printf "%s\\n" "$_matches" | grep -Ei "\\"label\\":\\"([^\\"]*($_pw_first)|(pt|por)[-_]br\\")")"
+        [ -n "$_pw_preferred" ] && _matches="$_pw_preferred"
         _pick="$(printf "%s\\n" "$_matches" | grep -m 1 '"default":true')"
         [ -n "$_pick" ] || _pick="$(printf "%s\\n" "$_matches" | head -n 1)"
         [ -n "$_pick" ] && break
@@ -114,7 +131,7 @@ const READ_FIELDS_PATCHED = `    IFS='|' read -r _result refr origin hls audio_l
 
 const SAVE_ANCHOR_V520 =
     '    [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$download_dir/$_name.vtt"\n';
-const PARALLEL_FLAGS = '-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10';
+const PARALLEL_FLAGS = `-gfsSL -Z --parallel-immediate --parallel-max 16 --remove-on-error --max-filesize ${MAX_SUBTITLE_BYTES} --max-time 10 --retry 3 --retry-delay 1 --retry-all-errors --retry-max-time 10`;
 const EMBED_ANCHOR_V521 =
     '    [ -f "$_vtt" ] && command -v "ffmpeg" >/dev/null && ffmpeg -y -loglevel error -i "$download_dir/$_name.mp4" -i "$_vtt" -map 0 -map -0:s -map 1 -c copy -c:s mov_text "$_subbed" && mv "$_subbed" "$download_dir/$_name.mp4" && rm "$_vtt"\n';
 const SAVE_CALL = '    pullwave_save_subtitles "$download_dir/$_name" "$sub_link"\n';
@@ -130,12 +147,18 @@ export const SAVE_SUBTITLES_FUNCTION = `pullwave_decode_subs() {
 pullwave_save_subtitles() {
     _pw_target="$1"
     _pw_chosen="$2"
+    _pw_number=0
+    _pw_list="$_pw_target.subtitles.tsv"
     set --
     [ -n "$_pw_chosen" ] && set -- -o "$_pw_target.vtt" "$_pw_chosen"
     while IFS= read -r _line; do
         _src="$(printf "%s" "$_line" | sed -nE 's|.*"src":"([^"]*)".*|\\1|p')"
-        _label="$(printf "%s" "$_line" | sed -nE 's|.*"label":"([^"]*)".*|\\1|p' | sed 's|[^A-Za-z0-9 ._()-]|_|g; s| *$||')"
-        [ -n "$_src" ] && [ -n "$_label" ] && set -- "$@" -o "$_pw_target.subtitle-$_label.vtt" "$_src"
+        _label="$(printf "%s" "$_line" | sed -nE 's|.*"label":"([^"]*)".*|\\1|p')"
+        [ -n "$_src" ] && [ -n "$_label" ] || continue
+        _pw_number=$((_pw_number + 1))
+        [ "$_pw_number" -eq 1 ] && : >"$_pw_list"
+        printf '%s\\t%s\\n' "$_pw_number" "$_label" >>"$_pw_list"
+        set -- "$@" -o "$_pw_target.subtitle-$_pw_number.vtt" "$_src"
     done <<PULLWAVE_SUBTITLES
 \${pullwave_all_subs:-}
 PULLWAVE_SUBTITLES

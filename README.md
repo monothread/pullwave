@@ -167,7 +167,7 @@ In **Video Downloader → ⚙ → Status of the programs**, you can inspect inst
 
 ## Anime
 
-Pullwave ships ready to run with [ani-cli](https://github.com/pystardust/ani-cli) and its supporting utilities, fetching covers from [AniList](https://anilist.co) with [Kitsu](https://kitsu.io) as fallback.
+Pullwave ships ready to run with [ani-cli](https://github.com/pystardust/ani-cli) and its supporting utilities, fetching covers from [AniList](https://anilist.co) with [Kitsu](https://kitsu.io) as fallback. Its source sits behind Cloudflare, so searching and downloading need [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr): install it in the **global settings** (it runs in **Docker**) or give the address of one you already run.
 
 ### Schedule
 ![Anime airing schedule](docs/screenshots/anime-schedule.png)

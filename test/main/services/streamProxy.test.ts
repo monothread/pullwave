@@ -440,4 +440,43 @@ describe('createStreamHandler', () => {
         expect(response.headers.get('content-type')).toBe('application/vnd.apple.mpegurl');
         expect(await response.text()).toBe(`#EXTM3U\n${proxyUrl('sess', 'https://edge.example/token/seg.ts')}`);
     });
+
+    it('stops reading a subtitle or a playlist that never ends, and answers 502', async () => {
+        let sent = 0;
+        const { get } = setup(() => {
+            return new Response(
+                new ReadableStream<Uint8Array>({
+                    pull: (controller) => {
+                        sent += 1_000_000;
+                        controller.enqueue(new Uint8Array(1_000_000));
+                    }
+                })
+            );
+        });
+        expect((await get('https://cdn.example/subs/pt.vtt')).status).toBe(502);
+        expect((await get(MASTER)).status).toBe(502);
+        expect(sent).toBeLessThan(2 * MAX_SUBTITLE_BYTES + 6_000_000);
+    });
+
+    it('answers 502 when a subtitle is cut halfway', async () => {
+        const { get } = setup(() => {
+            return new Response(
+                new ReadableStream<Uint8Array>({
+                    pull: (controller) => {
+                        controller.error(new TypeError('terminated'));
+                    }
+                })
+            );
+        });
+        expect((await get('https://cdn.example/subs/pt.vtt')).status).toBe(502);
+    });
+
+    it('tells the player when the video is one file', () => {
+        const stream = { url: 'https://cdn.example/1.mp4', subtitleUrl: null, referer: null, subtitles: [] };
+        const sessions = new StreamSessions(() => {
+            return 's';
+        });
+        expect(sessions.create({ ...stream, isFile: true })).toMatchObject({ isFile: true });
+        expect(sessions.create(stream)).not.toHaveProperty('isFile');
+    });
 });

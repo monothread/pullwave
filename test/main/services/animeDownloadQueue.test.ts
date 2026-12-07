@@ -2625,7 +2625,7 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(downloads[1]?.options.episode).toBe('2');
     });
 
-    it.each(['BLOCKED', 'HELPER_MISSING'] as const)('fails immediately on %s and holds remaining queued episodes without retrying', async (code) => {
+    it.each(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED'] as const)('fails immediately on %s and holds remaining queued episodes without retrying', async (code) => {
         const { queue, downloads, db, heldChanges } = setup({ maxConcurrent: 1 });
         queue.enqueue({ ...REQUEST, episodes: ['1', '2'] });
 
@@ -2645,6 +2645,26 @@ describe('AnimeDownloadQueue tries again by itself', () => {
         expect(heldChanges).toEqual([true, false]);
         expect(downloads).toHaveLength(2);
         expect(downloads[1]?.options.episode).toBe('2');
+    });
+
+    it('goes on with everything when the episode that was blocked is tried again, but not when the user paused the queue', async () => {
+        const { queue, downloads } = setup({ maxConcurrent: 2 });
+        queue.enqueue({ ...REQUEST, episodes: ['1'] });
+        queue.enqueue({ ...REQUEST, episodes: ['2', '3', '4'] });
+        downloads[0]?.finish({ status: 'error', error: { code: 'BLOCKED', raw: 'Blocked by cloudflare.' } });
+        await settleResults();
+        expect(queue.isHeld()).toBe(true);
+
+        queue.retry(1);
+        expect(queue.isHeld()).toBe(false);
+        expect(downloads).toHaveLength(3);
+
+        queue.pauseAll();
+        downloads[1]?.finish({ status: 'error', error: { code: 'NO_SOURCES', raw: 'Nothing.' } });
+        await settleResults();
+        queue.retry(2);
+        expect(queue.isHeld()).toBe(true);
+        expect(downloads).toHaveLength(3);
     });
 
     it('does not hold the queue on BLOCKED when no other episodes are waiting', async () => {

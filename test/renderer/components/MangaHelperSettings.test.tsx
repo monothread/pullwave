@@ -31,9 +31,9 @@ describe('MangaHelperSettings', () => {
         expect(screen.getByTestId('manga-helper-docker')).toHaveTextContent('Docker must be installed and running.');
     });
 
-    it('offers to install when it is not installed, and says only the sites behind Cloudflare need it', () => {
+    it('offers to install when it is not installed, and says what needs it', () => {
         render(<MangaHelperSettings enabled={false} external={false} url="" onEnabledChange={vi.fn()} onUrlChange={vi.fn()} />);
-        expect(screen.getByText('Not installed. Only the sites protected by Cloudflare need it.')).toBeInTheDocument();
+        expect(screen.getByText('Not installed. The anime section and the manga sites protected by Cloudflare need it.')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'INSTALL' })).toBeEnabled();
         expect(screen.queryByRole('button', { name: 'REMOVE' })).not.toBeInTheDocument();
         expect(screen.queryByTestId('helper-updates')).not.toBeInTheDocument();
@@ -61,6 +61,15 @@ describe('MangaHelperSettings', () => {
         expect(screen.queryByRole('button', { name: 'INSTALL' })).not.toBeInTheDocument();
     });
 
+    it.each(['missing', 'downloading'] as const)('keeps showing the update, and does not say it is not installed, while it is made (%s)', (status) => {
+        useMangaStore.setState({ status: makeMangaStatus({ helper: helper({ status, percent: 40 }) }), updating: { helper: true } });
+        render(<MangaHelperSettings enabled external={false} url="" onEnabledChange={vi.fn()} onUrlChange={vi.fn()} />);
+        expect(screen.getByTestId('helper-updates')).toBeInTheDocument();
+        expect(screen.getByText('UPDATING…')).toBeInTheDocument();
+        expect(screen.queryByText(/^Not installed/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'REMOVE' })).toBeDisabled();
+    });
+
     it('turns the setting off and removes it', async () => {
         const user = userEvent.setup();
         const onEnabledChange = vi.fn();
@@ -69,7 +78,7 @@ describe('MangaHelperSettings', () => {
         await user.click(screen.getByRole('button', { name: 'REMOVE' }));
         expect(onEnabledChange).not.toHaveBeenCalled();
         expect(mock.api.manga.removeHelper).not.toHaveBeenCalled();
-        expect(within(confirmDialog('Remove the helper for Cloudflare?')).getByText('The sites that Cloudflare protects will not work until it is installed again.')).toBeInTheDocument();
+        expect(within(confirmDialog('Remove the helper for Cloudflare?')).getByText('The anime section and the manga sites that Cloudflare protects may not work until it is installed again.')).toBeInTheDocument();
         await answerDialog(user, 'Remove the helper for Cloudflare?', 'REMOVE');
         expect(onEnabledChange).toHaveBeenCalledWith(false);
         expect(mock.api.manga.removeHelper).toHaveBeenCalledTimes(1);

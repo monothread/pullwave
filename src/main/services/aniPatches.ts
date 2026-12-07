@@ -2,6 +2,7 @@ import { ALL_SUBTITLES_NEEDS, patchAllSubtitles, patchSubtitleSelection, SUBTITL
 import { patchMenuIds } from './aniMenuIds';
 import { patchSearchPages, SEARCH_PAGES_NEEDS } from './aniSearchPages';
 import { patchSingleResult } from './aniSingleResult';
+import { patchServerOrder } from './aniServerOrder';
 import { DEBUG_REFERER_NEEDS, patchDebugReferer } from './aniStream';
 
 export interface PatchReport {
@@ -47,5 +48,6 @@ export function patchAniCli(source: string): string | null {
     PATCH_NAMES.forEach((name) => {
         result = PATCHES[name].apply(result) ?? result;
     });
+    result = patchServerOrder(result) ?? result;
     return result === source ? null : result;
 }

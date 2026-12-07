@@ -55,18 +55,20 @@ describe('labelIsInLanguage', () => {
     });
 
     it('finds the names of the source once the patch of ani-cli wrote them in a file name', () => {
-        expect(sourceLabelOf('Español')).toBe('Espa_ol');
+        expect(labelIsInLanguage('Espa_ol', 'Spanish')).toBe(true);
+        expect(labelIsInLanguage('Portugu_s - Brasil', 'Portuguese (Brazil)')).toBe(true);
+        expect(labelIsInLanguage('Fran_ais', 'French')).toBe(true);
         expect(labelIsInLanguage(sourceLabelOf('Español'), 'Spanish')).toBe(true);
+        expect(labelIsInLanguage(sourceLabelOf('Русский'), 'Russian')).toBe(true);
         expect(labelIsInLanguage(sourceLabelOf('Português - Brasil'), 'Portuguese (Brazil)')).toBe(true);
         expect(labelIsInLanguage(sourceLabelOf('Français'), 'French')).toBe(true);
         expect(labelIsInLanguage(sourceLabelOf('Türkçe'), 'Turkish')).toBe(true);
     });
 
     it('does not take a name the file name turned into underscores for any language', () => {
-        expect(sourceLabelOf('Русский')).toBe('_______');
         TRANSLATION_LANGUAGES.forEach((language) => {
-            expect(labelIsInLanguage(sourceLabelOf('Русский'), language)).toBe(false);
-            expect(labelIsInLanguage(sourceLabelOf('日本語'), language)).toBe(false);
+            expect(labelIsInLanguage('_______', language)).toBe(false);
+            expect(labelIsInLanguage('___', language)).toBe(false);
         });
     });
 

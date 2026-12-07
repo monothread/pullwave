@@ -26,9 +26,12 @@ export function MangaHelperSettings({ enabled, external, url, onEnabledChange, o
     const removeHelper = useMangaStore((state) => {
         return state.removeHelper;
     });
+    const updating = useMangaStore((state) => {
+        return state.updating.helper;
+    });
     const [working, setWorking] = useState(false);
     const installing = helper !== null && (helper.status === 'downloading' || helper.status === 'verifying' || helper.status === 'extracting');
-    const ready = enabled && helper?.status === 'ready';
+    const ready = enabled && (updating || helper?.status === 'ready');
 
     async function handleInstall(): Promise<void> {
         setWorking(true);
@@ -54,7 +57,7 @@ export function MangaHelperSettings({ enabled, external, url, onEnabledChange, o
                 <p className="field__hint">{t('settings.mangaHelper.external')}</p>
             ) : (
                 <>
-                    <p className="field__hint">{t(ready ? 'settings.mangaHelper.installed' : 'settings.mangaHelper.notInstalled')}</p>
+                    <p className="field__hint">{t(updating ? 'manga.updates.working' : ready ? 'settings.mangaHelper.installed' : 'settings.mangaHelper.notInstalled')}</p>
                     {enabled && helper?.status === 'error' && helper.error && (
                         <p className="field__warning" role="alert">
                             <ErrorNotice report={toolErrorReport(t, helper.error)} />
@@ -70,7 +73,7 @@ export function MangaHelperSettings({ enabled, external, url, onEnabledChange, o
                             <button
                                 type="button"
                                 className="btn btn--small btn--primary"
-                                disabled={working || installing}
+                                disabled={working || installing || updating}
                                 onClick={() => {
                                     void handleInstall();
                                 }}
@@ -81,7 +84,7 @@ export function MangaHelperSettings({ enabled, external, url, onEnabledChange, o
                         {enabled && (
                             <ConfirmButton
                                 className="btn btn--small btn--hot"
-                                disabled={working || installing}
+                                disabled={working || installing || updating}
                                 dialog={{ title: t('confirm.helperRemove.title'), message: t('confirm.helperRemove.message'), confirmLabel: t('settings.mangaHelper.remove') }}
                                 onConfirm={() => {
                                     void handleRemove();

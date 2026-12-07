@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ANIME_STREAM_SCHEME, MAX_SUBTITLE_BYTES, type AnimeStream } from '@shared/anime';
 import type { ResolvedStream } from './aniStream';
 import { sourceSubtitleToWebVtt } from './subtitleFiles';
+import { decodeSubtitle, readLimited } from './subtitleText';
 
 export const STREAM_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 export const UPSTREAM_TIMEOUT_MS = 30000;
@@ -94,7 +95,8 @@ export class StreamSessions {
             subtitleUrl: stream.subtitleUrl === null ? null : proxyUrl(session.id, stream.subtitleUrl),
             subtitles: stream.subtitles.map((subtitle, position) => {
                 return { id: `stream-${position + 1}`, label: subtitle.label, url: proxyUrl(session.id, subtitle.src) };
-            })
+            }),
+            ...(stream.isFile === true ? { isFile: true } : {})
         };
     }
 
@@ -187,6 +189,15 @@ function upstreamHeaders(session: StreamSession, request: Request): Record<strin
     return headers;
 }
 
+async function readText(response: Response): Promise<string | null> {
+    try {
+        const bytes = await readLimited(response, MAX_SUBTITLE_BYTES);
+        return bytes === null ? null : decodeSubtitle(bytes);
+    } catch {
+        return null;
+    }
+}
+
 export function createStreamHandler(sessions: StreamSessions, fetchRemote: StreamFetch = fetch): (request: Request) => Promise<Response> {
     return async (request) => {
         const parsed = parseProxyUrl(request.url);
@@ -211,12 +222,8 @@ export function createStreamHandler(sessions: StreamSessions, fetchRemote: Strea
             return reply(upstream.status);
         }
         if (session.subtitles.has(parsed.remoteUrl)) {
-            const declared = Number(upstream.headers.get('content-length') ?? '');
-            if (Number.isFinite(declared) && declared > MAX_SUBTITLE_BYTES) {
-                return reply(502);
-            }
-            const text = await upstream.text();
-            if (Buffer.byteLength(text, 'utf-8') > MAX_SUBTITLE_BYTES) {
+            const text = await readText(upstream);
+            if (text === null) {
                 return reply(502);
             }
             const stripped = text.replace(/^\uFEFF/, '');
@@ -232,7 +239,8 @@ export function createStreamHandler(sessions: StreamSessions, fetchRemote: Strea
         const effectiveUrl = upstream.url || parsed.remoteUrl;
         const contentType = upstream.headers.get('content-type') ?? '';
         if (isPlaylist(contentType, [parsed.remoteUrl, effectiveUrl])) {
-            return reply(200, { 'Content-Type': PLAYLIST_TYPE }, rewritePlaylist(await upstream.text(), effectiveUrl, session));
+            const playlist = await readText(upstream);
+            return playlist === null ? reply(502) : reply(200, { 'Content-Type': PLAYLIST_TYPE }, rewritePlaylist(playlist, effectiveUrl, session));
         }
         const headers: Record<string, string> = {};
         FORWARDED_HEADERS.forEach((name) => {

@@ -1,6 +1,8 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { MAX_SUBTITLE_BYTES, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack } from '@shared/anime';
+import { decodeSubtitle } from './subtitleText';
 
 export const SOURCE_SUBTITLE_PREFIX = 'subtitle-';
 export const IMPORTED_SUBTITLE_PREFIX = 'import-';
@@ -14,6 +16,9 @@ const SRT_STAMP = /(\d{1,2}):(\d{2}:\d{2})[,.](\d{1,3})/g;
 const ASS_HEADER = /^[ \t]*\[(?:Script Info|Events)\][ \t]*$/im;
 const ASS_TIME = /^(\d+):(\d{2}):(\d{2})[.:](\d{2,3})$/;
 const ASS_DRAWING = /\\p[1-9]/;
+const UNSAFE_SOURCE_LABEL_CHARACTERS = /[^\p{L}\p{M}\p{N} ._()（）-]/gu;
+const LISTED_SUBTITLE = /^(\d+)\t(.+)$/;
+const NUMBERED_SUBTITLE = /\.subtitle-\d+\.vtt$/;
 const UNSAFE_LABEL_CHARACTERS = /[^\p{L}\p{N} ._()-]/gu;
 
 export interface SubtitleFileSystem {
@@ -22,6 +27,8 @@ export interface SubtitleFileSystem {
     size: (path: string) => number | null;
     write: (path: string, content: string) => void;
     remove?: (path: string) => void;
+    readBytes?: (path: string) => Uint8Array | null;
+    rename?: (from: string, to: string) => void;
 }
 
 export const defaultSubtitleFileSystem: SubtitleFileSystem = {
@@ -53,6 +60,16 @@ export const defaultSubtitleFileSystem: SubtitleFileSystem = {
     },
     remove: (path) => {
         rmSync(path, { force: true });
+    },
+    readBytes: (path) => {
+        try {
+            return readFileSync(path);
+        } catch {
+            return null;
+        }
+    },
+    rename: (from, to) => {
+        renameSync(from, to);
     }
 };
 
@@ -152,11 +169,15 @@ export function importedLabel(fileName: string): string {
 }
 
 export function sourceLabelOf(label: string): string {
-    return label.replace(/[^A-Za-z0-9 ._()-]/g, '_').replace(/ +$/, '');
+    return label.normalize('NFC').replace(UNSAFE_SOURCE_LABEL_CHARACTERS, '_').slice(0, MAX_LABEL_LENGTH).replace(/ +$/, '');
 }
 
 export function sourceLabelKey(label: string): string {
     return sourceLabelOf(label).replace(/_+/g, '_').toLowerCase();
+}
+
+export function asciiLabelKey(label: string): string {
+    return label.replace(/[^A-Za-z0-9 ._()-]/g, '_').replace(/ +$/, '').replace(/_+/g, '_').toLowerCase();
 }
 
 export function sourceSubtitlePath(videoPath: string, label: string): string {
@@ -320,32 +341,86 @@ export function sourceSubtitleToWebVtt(text: string): string | null {
     return toWebVtt(text) ?? assToWebVtt(text);
 }
 
-function writeIfPossible(path: string, content: string, files: SubtitleFileSystem): void {
+function tryChange(change: () => void): void {
     try {
-        files.write(path, content);
+        change();
     } catch {
         return;
     }
 }
 
+function freeLabel(label: string, taken: Set<string>): string {
+    let free = sourceLabelOf(label);
+    for (let copy = 2; taken.has(sourceLabelKey(free)); copy += 1) {
+        free = `${sourceLabelOf(label)} (${String(copy)})`;
+    }
+    taken.add(sourceLabelKey(free));
+    return free;
+}
+
+export function nameDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
+    const directory = dirname(videoPath);
+    const base = join(directory, baseNameOf(videoPath));
+    const list = files.read(`${base}.subtitles.tsv`);
+    if (list === null) {
+        return;
+    }
+    const saved = new Set(files.list(directory));
+    const taken = new Set<string>();
+    list.split('\n').forEach((line) => {
+        const [, number, label] = LISTED_SUBTITLE.exec(line.trimEnd()) ?? [];
+        const path = `${base}.${SOURCE_SUBTITLE_PREFIX}${number ?? ''}.vtt`;
+        if (label !== undefined && saved.delete(basename(path))) {
+            tryChange(() => {
+                files.rename?.(path, sourceSubtitlePath(videoPath, freeLabel(label, taken)));
+            });
+        }
+    });
+    const leftovers = [...saved].filter((name) => {
+        return name.startsWith(`${basename(base)}.`) && NUMBERED_SUBTITLE.test(name);
+    });
+    [`${basename(base)}.subtitles.tsv`, ...leftovers].forEach((name) => {
+        tryChange(() => {
+            files.remove?.(join(directory, name));
+        });
+    });
+}
+
+function readSubtitle(path: string, files: SubtitleFileSystem): { text: string | null; isUtf8: boolean } | null {
+    if (files.readBytes === undefined) {
+        const text = files.read(path);
+        return text === null ? null : { text, isUtf8: true };
+    }
+    const bytes = files.readBytes(path);
+    return bytes === null ? null : { text: decodeSubtitle(bytes), isUtf8: isUtf8(bytes) };
+}
+
 export function normalizeDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
-    subtitleFilesOf(videoPath, files).forEach((path) => {
+    const base = baseNameOf(videoPath);
+    const downloaded = subtitleFilesOf(videoPath, files).filter((path) => {
+        return basename(path) === `${base}.vtt` || basename(path).startsWith(`${base}.${SOURCE_SUBTITLE_PREFIX}`);
+    });
+    downloaded.forEach((path) => {
         const size = files.size(path);
         if (size !== null && size > MAX_SUBTITLE_BYTES) {
             return;
         }
-        const text = files.read(path);
-        if (text === null || Buffer.byteLength(text, 'utf-8') > MAX_SUBTITLE_BYTES) {
+        const subtitle = readSubtitle(path, files);
+        if (subtitle === null || subtitle.text === null) {
             return;
         }
-        const stripped = text.replace(/^\uFEFF/, '');
-        if (/^WEBVTT(\s|$)/.test(stripped)) {
+        const stripped = subtitle.text.replace(/^\uFEFF/, '');
+        if (subtitle.isUtf8 && /^WEBVTT(\s|$)/.test(stripped)) {
             return;
         }
         const converted = sourceSubtitleToWebVtt(stripped);
-        if (converted !== null) {
-            writeIfPossible(path, converted, files);
-        }
+        tryChange(() => {
+            if (converted === null) {
+                files.remove?.(path);
+            } else {
+                files.write(path, converted);
+            }
+        });
     });
 }
 

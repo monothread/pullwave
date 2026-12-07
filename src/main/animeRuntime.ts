@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isAnimeSupported, type AnimeScheduleRequest, type AutoTranslateOffReason, type SubtitleGenerateResponse, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
+import { isAnimeSupported, MAX_SUBTITLE_BYTES, type AnimeScheduleRequest, type AutoTranslateOffReason, type SubtitleGenerateResponse, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { resolveLanguage } from '@shared/i18n';
 import { LLM_PROVIDERS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechPartSeconds, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
@@ -41,11 +41,12 @@ import { transcribeWithGemini } from './services/geminiSpeech';
 import { transcribeTextWithSpeechService, transcribeWithSpeechService } from './services/speechProviders';
 import { estimateSubtitleGeneration, generateEpisodeSubtitle, type SpeechAccess } from './services/subtitleGeneration';
 import { SubtitleGenerationQueue } from './services/subtitleGenerationQueue';
+import { decodeSubtitle, readLimited } from './services/subtitleText';
 import { checkSubtitles } from './services/subtitleCheck';
 import { canBeTranslated, estimateSubtitleTranslation, translateEpisodeSubtitle, type LlmAccess } from './services/subtitleTranslation';
 import { createTranslatedBatches } from './services/subtitleTranslator';
 import { SubtitleTranslationQueue } from './services/subtitleTranslationQueue';
-import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
+import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, nameDownloadedSubtitles, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
 
 export const REMOVE_RETRY_MS = 500;
 export const CLEARANCE_FILE = 'site-clearance.json';
@@ -125,7 +126,8 @@ export async function fetchSubtitleText(
             headers.Origin = resolvedOrigin;
         }
         const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
-        return response.ok ? await response.text() : null;
+        const bytes = response.ok ? await readLimited(response, MAX_SUBTITLE_BYTES) : null;
+        return bytes === null ? null : decodeSubtitle(bytes);
     } catch {
         return null;
     }
@@ -247,6 +249,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             const episode = db.getEpisode(episodeId);
             const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
             if (episode?.filePath) {
+                nameDownloadedSubtitles(episode.filePath, subtitleFiles);
                 normalizeDownloadedSubtitles(episode.filePath, subtitleFiles);
             }
             refreshEpisodeMetadata(db, episodeId, subtitleFiles, options.platform);

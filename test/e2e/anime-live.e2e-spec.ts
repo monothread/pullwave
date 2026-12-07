@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writ
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { appEnv } from './programs';
+import { LIVE_SOLVER, LIVE_SOLVER_SETTINGS, NEEDS_LIVE_SOLVER } from './liveSolver';
 
 const ROOT = resolve(__dirname, '../..');
 const ELECTRON_PATH = createRequire(__filename)('electron') as unknown as string;
@@ -15,6 +16,7 @@ const HAS_ANI_TOOLS = [`busybox${EXE}`, `curl${EXE}`, 'ani-cli'].every((name) =>
 });
 
 test.skip(process.env.PULLWAVE_LIVE !== '1' || !HAS_ANI_TOOLS, 'set PULLWAVE_LIVE=1 (needs the network and `npm run fetch-binaries`)');
+test.skip(LIVE_SOLVER === '', NEEDS_LIVE_SOLVER);
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(300000);
 
@@ -28,7 +30,7 @@ test.beforeAll(async () => {
     mkdirSync(userData, { recursive: true });
     writeFileSync(
         join(userData, 'settings.json'),
-        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') })
+        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, ...LIVE_SOLVER_SETTINGS, animeDownloadDir: join(workDir, 'anime'), downloadDir: join(workDir, 'downloads') })
     );
     app = await electron.launch({ executablePath: ELECTRON_PATH, args: [ROOT, '--no-sandbox', `--user-data-dir=${userData}`], env: appEnv(workDir) });
     page = await app.firstWindow();
@@ -56,7 +58,7 @@ test('finds the anime and its episodes in the real source', { tag: '@windows' },
     await expect(page.getByText('10 EPISODES', { exact: true })).toBeVisible();
 });
 
-test('downloads an episode at the lowest quality, with its subtitles, and plays it', { tag: '@windows' }, async () => {
+test('downloads an episode at the best quality, with its subtitles, and plays it', { tag: '@windows' }, async () => {
     await page.getByRole('button', { name: 'ADD TO LIBRARY', exact: true }).click();
     await page.getByRole('button', { name: 'CONFIRM' }).click();
     await page.getByRole('button', { name: 'VIEW IN LIBRARY', exact: true }).click();

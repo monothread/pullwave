@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { appEnv } from './programs';
+import { LIVE_SOLVER, LIVE_SOLVER_SETTINGS, NEEDS_LIVE_SOLVER } from './liveSolver';
 
 const ROOT = resolve(__dirname, '../..');
 const ELECTRON_PATH = createRequire(__filename)('electron') as unknown as string;
@@ -43,7 +44,7 @@ function writeSettings(settings: Record<string, unknown>): void {
     mkdirSync(userData, { recursive: true });
     writeFileSync(
         join(userData, 'settings.json'),
-        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, verifyLiveEnd: false, downloadDir, animeDownloadDir: animeDir, ...settings })
+        JSON.stringify({ language: 'en', checkUpdatesOnStart: false, ...LIVE_SOLVER_SETTINGS, verifyLiveEnd: false, downloadDir, animeDownloadDir: animeDir, ...settings })
     );
 }
 
@@ -252,6 +253,8 @@ test.describe('video downloads with the real yt-dlp', () => {
 });
 
 test.describe('anime downloads with the real ani-cli', () => {
+    test.skip(LIVE_SOLVER === '', NEEDS_LIVE_SOLVER);
+
     async function openFirstEpisodes(page: Page, episodes: number): Promise<void> {
         await page.getByRole('button', { name: 'ANIME', exact: true }).click();
         await page.getByRole('navigation', { name: 'Anime' }).getByRole('button', { name: 'SEARCH', exact: true }).click();
