@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import { getCACertificates, rootCertificates } from 'node:tls';
 import type { AniCliInfo } from '@shared/anime';
 import { ANIME_ID_VARIABLE } from './aniAnimeChoice';
 import type { SiteClearance } from './aniClearance';
@@ -18,6 +19,7 @@ export const ANI_PLAYER_COMMAND = 'pullwave_noplayer';
 export const ANI_RUNNER_SCRIPT = 'pullwave-run.sh';
 export const YTDLP_PLUGINS_DIR = 'plugins';
 export const PACE_FILE = 'pace.json';
+export const CA_BUNDLE_FILE = 'ca-bundle.pem';
 export const PATCHED_SCRIPT_PREFIX = 'ani-cli.';
 export const PATCHED_SCRIPT_SUFFIX = '.patched';
 export const LEGACY_PATCHED_SCRIPT = 'ani-cli.patched';
@@ -132,14 +134,47 @@ const defaultFs: AniToolsFs = {
     }
 };
 
+export function defaultRootCertificates(): readonly string[] {
+    const certificates = new Set<string>();
+    const add = (certificate: string): void => {
+        const trimmed = certificate.trim();
+        if (trimmed.length > 0) {
+            certificates.add(trimmed);
+        }
+    };
+    rootCertificates.forEach(add);
+    if (typeof getCACertificates === 'function') {
+        try {
+            getCACertificates('system').forEach(add);
+        } catch {
+            return [...certificates];
+        }
+    }
+    return [...certificates];
+}
+
+export function formatCaBundle(certificates: readonly string[]): string {
+    const lines: string[] = [];
+    certificates.forEach((certificate) => {
+        const trimmed = certificate.trim();
+        if (trimmed.length > 0) {
+            lines.push(trimmed);
+        }
+    });
+    return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+}
+
 export class AniCliLocator {
     private readonly path: typeof posix;
+    private caBundleReady = false;
+    private cachedCaBundle: string | null = null;
 
     constructor(
         private readonly locations: AniLocations,
         private readonly programs: AniPrograms,
         private readonly fs: AniToolsFs = defaultFs,
-        private readonly platform: NodeJS.Platform = process.platform
+        private readonly platform: NodeJS.Platform = process.platform,
+        private readonly rootCerts: () => readonly string[] = defaultRootCertificates
     ) {
         this.path = platform === 'win32' ? win32 : posix;
     }
@@ -154,6 +189,10 @@ export class AniCliLocator {
 
     get historyDir(): string {
         return this.path.join(this.locations.dataDir, 'history');
+    }
+
+    get caBundlePath(): string {
+        return this.path.join(this.locations.dataDir, CA_BUNDLE_FILE);
     }
 
     get runnerPath(): string {
@@ -215,9 +254,33 @@ export class AniCliLocator {
         return links;
     }
 
+    private caBundleContent(): string {
+        if (this.cachedCaBundle === null) {
+            this.cachedCaBundle = formatCaBundle(this.rootCerts());
+        }
+        return this.cachedCaBundle;
+    }
+
+    private ensureCaBundle(): void {
+        const target = this.caBundlePath;
+        if (this.caBundleReady && this.fs.exists(target)) {
+            return;
+        }
+        const content = this.caBundleContent();
+        if (content.length === 0) {
+            return;
+        }
+        if (this.fs.readText(target) !== content) {
+            this.fs.mkdir(this.locations.dataDir);
+            this.fs.writeText(target, content);
+        }
+        this.caBundleReady = true;
+    }
+
     prepareTools(tools: AniTools): void {
         if (this.platform === 'win32') {
             this.fs.mkdir(this.historyDir);
+            this.ensureCaBundle();
             return;
         }
         this.fs.mkdir(this.toolsDir);
@@ -316,6 +379,9 @@ export class AniCliLocator {
             ANI_CLI_TMP_DIR: this.forScript(options.downloadDir),
             [SUBTITLE_LABELS_VARIABLE]: options.subtitleLabels.join('|')
         };
+        if (this.platform === 'win32') {
+            env.CURL_CA_BUNDLE = this.caBundlePath;
+        }
         if (options.searchMin !== undefined) {
             env[SEARCH_MIN_VARIABLE] = String(options.searchMin);
         }

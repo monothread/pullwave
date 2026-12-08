@@ -1,12 +1,21 @@
-import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createServer as createHttpsServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { rootCertificates } from 'node:tls';
+import { promisify } from 'node:util';
 import { patchAniCli } from '@main/services/aniPatches';
 import { DEBUG_PART, HLS_LINE, SELECTION_LINES, VIDEO_LINK_LINE } from '../../helpers/aniCliScripts';
+import { BUSYBOX_PATH, CURL_PATH, prepareBusyboxTools } from '../../helpers/busybox';
 import {
     AniCliLocator,
     ANI_CLI_COMMAND,
     ANI_MENU_COMMAND,
     ANI_PLAYER_COMMAND,
     ANI_RUNNER_SCRIPT,
+    CA_BUNDLE_FILE,
+    defaultRootCertificates,
+    formatCaBundle,
     WINDOWS_SYSTEM_VARIABLES,
     BUSYBOX_APPLETS,
     type AniLocations,
@@ -115,6 +124,7 @@ describe('AniCliLocator paths', () => {
     it('derives every path from the locations and the installed programs', () => {
         expect(locator.toolsDir).toBe('/data/anime/tools');
         expect(locator.historyDir).toBe('/data/anime/history');
+        expect(locator.caBundlePath).toBe(`/data/anime/${CA_BUNDLE_FILE}`);
         expect(locator.runnerPath).toBe('/app/resources/ani-scripts/pullwave-run.sh');
         expect(locator.busyboxPath).toBe(BUSYBOX);
         expect(locator.curlPath).toBe(CURL);
@@ -255,6 +265,52 @@ describe('AniCliLocator.prepareTools', () => {
         expect(readlinkSync(join(root, 'data', 'tools', 'sed'))).toBe(busybox);
         expect(readlinkSync(join(root, 'data', 'tools', 'yt-dlp'))).toBe(join(root, 'bin', 'yt-dlp'));
         expect(existsSync(join(root, 'data', 'history'))).toBe(true);
+        expect(existsSync(join(root, 'data', CA_BUNDLE_FILE))).toBe(false);
+    });
+
+    it('writes the CA bundle on Windows once, skips redundant writes, and recreates it if removed', () => {
+        const existing: string[] = [];
+        const base = makeFs(existing);
+        const fs: AniToolsFs = {
+            ...base.fs,
+            writeText: (path, content) => {
+                base.fs.writeText(path, content);
+                if (!existing.includes(path)) {
+                    existing.push(path);
+                }
+            }
+        };
+        const certs = vi.fn(() => {
+            return ['-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----', '  -----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----  '];
+        });
+        const windows = new AniCliLocator({ scriptsDir: 'C:\\app\\s', dataDir: 'C:\\data\\anime' }, FULL, fs, 'win32', certs);
+        const bundlePath = 'C:\\data\\anime\\ca-bundle.pem';
+        const expected = '-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n';
+
+        windows.prepareTools(TOOLS);
+        windows.prepareTools(TOOLS);
+
+        expect(base.directories).toEqual(['C:\\data\\anime\\history', 'C:\\data\\anime', 'C:\\data\\anime\\history']);
+        expect(base.links.size).toBe(0);
+        expect(base.writes).toEqual([[bundlePath, expected]]);
+        expect(certs).toHaveBeenCalledTimes(1);
+
+        existing.length = 0;
+        base.texts.delete(bundlePath);
+        windows.prepareTools(TOOLS);
+        expect(base.writes).toEqual([
+            [bundlePath, expected],
+            [bundlePath, expected]
+        ]);
+    });
+
+    it('skips writing the CA bundle on Windows when no root certificates are available', () => {
+        const { fs, writes } = makeFs();
+        const windows = new AniCliLocator({ scriptsDir: 'C:\\app\\s', dataDir: 'C:\\data\\anime' }, FULL, fs, 'win32', () => {
+            return ['   '];
+        });
+        windows.prepareTools(TOOLS);
+        expect(writes).toEqual([]);
     });
 });
 
@@ -435,7 +491,7 @@ describe('AniCliLocator.withPatches', () => {
 });
 
 describe('AniCliLocator.prepareTools on the real file system of Windows', () => {
-    it.skipIf(process.platform !== 'win32')('makes no links, only the folder of the history, and can be repeated', () => {
+    it.skipIf(process.platform !== 'win32')('makes no links, creates the history folder and CA bundle, and can be repeated', () => {
         const root = makeTempDir();
         const locator = new AniCliLocator({ scriptsDir: join(root, 's'), dataDir: join(root, 'data') }, FULL);
         const tools: AniTools = { ytdlp: { path: join(root, 'bin', 'yt-dlp.exe'), source: 'installed' }, ffmpeg: { path: '', source: 'installed' }, deno: null, ffprobe: null };
@@ -445,6 +501,8 @@ describe('AniCliLocator.prepareTools on the real file system of Windows', () => 
 
         expect(existsSync(join(root, 'data', 'history'))).toBe(true);
         expect(existsSync(join(root, 'data', 'tools'))).toBe(false);
+        expect(existsSync(join(root, 'data', CA_BUNDLE_FILE))).toBe(true);
+        expect(readFileSync(join(root, 'data', CA_BUNDLE_FILE), 'utf-8')).toContain('-----BEGIN CERTIFICATE-----');
     });
 });
 
@@ -539,6 +597,7 @@ describe('AniCliLocator.env', () => {
         expect(env.SECRET).toBeUndefined();
         expect(env.ANI_CLI_DOWNLOAD_DIR).toBe('C:/Anime');
         expect(env.ANI_CLI_TMP_DIR).toBe('C:/Anime');
+        expect(env.CURL_CA_BUNDLE).toBe('C:\\data\\anime\\ca-bundle.pem');
     });
 
     it('gives the plugins of the app and the file of the pace to the yt-dlp the app installed, and not to one the user chose', () => {
@@ -582,5 +641,143 @@ describe('constants', () => {
         const readable = newLinuxLocator(LOCATIONS, makeFs([SCRIPT], {}, { [SCRIPT]: 'miruro_base="https://miruro.cx"\n' }).fs, FULL);
         expect(readable.readProvider('')).toBe('miruro.cx');
         expect(readable.provider).toBe('miruro.cx');
+    });
+});
+
+describe('CA bundle helpers', () => {
+    it('returns the bundled root certificates without blank entries', () => {
+        const certificates = defaultRootCertificates();
+        expect(certificates.length).toBeGreaterThanOrEqual(rootCertificates.length);
+        const first = rootCertificates[0];
+        expect(first).toBeDefined();
+        expect(certificates).toContain((first ?? '').trim());
+    });
+
+    it('formats PEM certificates into a single bundle and returns empty for blank inputs', () => {
+        expect(formatCaBundle([])).toBe('');
+        expect(formatCaBundle(['  ', '\n'])).toBe('');
+        expect(formatCaBundle(['  CERT-A\n', '', 'CERT-B  '])).toBe('CERT-A\nCERT-B\n');
+    });
+});
+
+const execFileAsync = promisify(execFile);
+
+function derLength(length: number): Buffer {
+    if (length < 0x80) {
+        return Buffer.from([length]);
+    }
+    const bytes: number[] = [];
+    for (let value = length; value > 0; value >>= 8) {
+        bytes.unshift(value & 0xff);
+    }
+    return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derElement(tag: number, ...parts: Buffer[]): Buffer {
+    const body = Buffer.concat(parts);
+    return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]);
+}
+
+function derInteger(bytes: Buffer): Buffer {
+    const needsLead = ((bytes[0] ?? 0) & 0x80) !== 0;
+    return derElement(0x02, needsLead ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+}
+
+function derOid(parts: readonly [number, number, ...number[]]): Buffer {
+    const encoded: number[] = [parts[0] * 40 + parts[1]];
+    parts.slice(2).forEach((part) => {
+        let value = part;
+        const group = [value & 0x7f];
+        value >>= 7;
+        while (value > 0) {
+            group.unshift((value & 0x7f) | 0x80);
+            value >>= 7;
+        }
+        encoded.push(...group);
+    });
+    return derElement(0x06, Buffer.from(encoded));
+}
+
+function createLoopbackCertificate(): { key: string; cert: string } {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const spki = publicKey.export({ type: 'spki', format: 'der' });
+    const sha256WithRsa = derElement(0x30, derOid([1, 2, 840, 113549, 1, 1, 11]), Buffer.from([0x05, 0x00]));
+    const subject = derElement(0x30, derElement(0x31, derElement(0x30, derOid([2, 5, 4, 3]), derElement(0x0c, Buffer.from('127.0.0.1')))));
+    const validity = derElement(0x30, derElement(0x17, Buffer.from('250101000000Z')), derElement(0x17, Buffer.from('350101000000Z')));
+    const basicConstraints = derElement(0x30, derOid([2, 5, 29, 19]), Buffer.from([0x01, 0x01, 0xff]), derElement(0x04, derElement(0x30, Buffer.from([0x01, 0x01, 0xff]))));
+    const subjectAltName = derElement(0x30, derOid([2, 5, 29, 17]), derElement(0x04, derElement(0x30, derElement(0x87, Buffer.from([127, 0, 0, 1])))));
+    const tbs = derElement(
+        0x30,
+        derElement(0xa0, derInteger(Buffer.from([2]))),
+        derInteger(Buffer.from([1])),
+        sha256WithRsa,
+        subject,
+        validity,
+        subject,
+        spki,
+        derElement(0xa3, derElement(0x30, basicConstraints, subjectAltName))
+    );
+    const signature = sign('sha256', tbs, privateKey);
+    const certificateDer = derElement(0x30, tbs, sha256WithRsa, derElement(0x03, Buffer.from([0]), signature));
+    const base64Lines = certificateDer.toString('base64').match(/.{1,64}/g) ?? [];
+    return {
+        key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        cert: `-----BEGIN CERTIFICATE-----\n${base64Lines.join('\n')}\n-----END CERTIFICATE-----\n`
+    };
+}
+
+describe.skipIf(!existsSync(BUSYBOX_PATH) || !existsSync(CURL_PATH))('bundled curl HTTPS verification with CURL_CA_BUNDLE', () => {
+    it('fails with exit 60 without a matching CA bundle and succeeds with the generated bundle', async () => {
+        const { key, cert } = createLoopbackCertificate();
+        const server = createHttpsServer({ key, cert }, (_request, response) => {
+            response.writeHead(200, { 'Content-Type': 'text/plain' });
+            response.end('HTTPS-OK');
+        });
+        await new Promise<void>((resolve) => {
+            server.listen(0, '127.0.0.1', resolve);
+        });
+        try {
+            const url = `https://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;
+            await expect(execFileAsync(CURL_PATH, ['-fsS', url])).rejects.toMatchObject({ code: 60 });
+
+            const root = makeTempDir();
+            const dataDir = join(root, 'data');
+            const tools: AniTools = { ytdlp: { path: '', source: 'installed' }, ffmpeg: { path: '', source: 'installed' }, deno: null, ffprobe: null };
+            const programs: AniPrograms = {
+                anicli: () => {
+                    return join(root, 'ani-cli');
+                },
+                busybox: () => {
+                    return BUSYBOX_PATH;
+                },
+                curl: () => {
+                    return CURL_PATH;
+                }
+            };
+            const locator = new AniCliLocator(
+                { scriptsDir: join(root, 'scripts'), dataDir },
+                programs,
+                undefined,
+                process.platform,
+                () => {
+                    return [cert];
+                }
+            );
+            locator.prepareTools(tools);
+            const env = locator.env({ downloadDir: root, subtitleLabels: [], tools });
+            if (process.platform !== 'win32') {
+                prepareBusyboxTools(locator.toolsDir);
+                writeFileSync(locator.caBundlePath, formatCaBundle([cert]));
+                env.CURL_CA_BUNDLE = locator.caBundlePath;
+            }
+            const { stdout } = await execFileAsync(BUSYBOX_PATH, ['sh', '-c', `curl -fsS "${url}"`], { env });
+            expect(stdout).toBe('HTTPS-OK');
+        } finally {
+            await new Promise<void>((resolve) => {
+                server.close(() => {
+                    resolve();
+                });
+            });
+        }
     });
 });
