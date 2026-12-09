@@ -19,11 +19,7 @@ PULLWAVE_DOWNLOAD_FAILED=PULLWAVE_DOWNLOAD_FAILED
 
 pullwave_fetch() {
     _pw_fragments="${PULLWAVE_FRAGMENTS:-16}"
-    if [ -n "${4:-}" ]; then
-        yt-dlp ${PULLWAVE_PLUGINS:+--plugin-dirs "$PULLWAVE_PLUGINS"} --referer "$1" --add-header "$4" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
-        return
-    fi
-    yt-dlp ${PULLWAVE_PLUGINS:+--plugin-dirs "$PULLWAVE_PLUGINS"} --referer "$1" "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
+    yt-dlp ${PULLWAVE_PLUGINS:+--plugin-dirs "$PULLWAVE_PLUGINS"} --referer "$1" --add-header "Sec-Fetch-Mode: cors" ${4:+--add-header "$4"} "$2" --no-skip-unavailable-fragments --fragment-retries infinite --retries 20 --retry-sleep http:exp=1:10 --retry-sleep fragment:exp=1:10 -N "$_pw_fragments" -o "$3"
 }
 
 pullwave_part() {

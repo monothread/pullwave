@@ -78,8 +78,36 @@ const AUDIO = 'https://cdn.example/aud/a0/index.m3u8';
 const download = (picture: string, audio: string): string => {
     return `ffmpeg -extension_picky 0 -referer "https://site.example/" -loglevel error -stats -i "${picture}" -extension_picky 0 -referer "https://site.example/" -i "${audio}" -c copy "$OUT/Reborn Episode 5.mp4"`;
 };
-const FETCH = (address: string, file: string, fragments = '16'): string[] => {
-    return ['--referer', 'https://site.example/', address, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', fragments, '-o', file];
+interface FetchOptions {
+    referer?: string;
+    header?: string;
+    fragments?: string;
+    plugins?: string;
+}
+
+const FETCH = (address: string, file: string, options: FetchOptions = {}): string[] => {
+    return [
+        ...(options.plugins === undefined ? [] : ['--plugin-dirs', options.plugins]),
+        '--referer',
+        options.referer ?? 'https://site.example/',
+        '--add-header',
+        'Sec-Fetch-Mode: cors',
+        ...(options.header === undefined ? [] : ['--add-header', options.header]),
+        address,
+        '--no-skip-unavailable-fragments',
+        '--fragment-retries',
+        'infinite',
+        '--retries',
+        '20',
+        '--retry-sleep',
+        'http:exp=1:10',
+        '--retry-sleep',
+        'fragment:exp=1:10',
+        '-N',
+        options.fragments ?? '16',
+        '-o',
+        file
+    ];
 };
 
 const SHELLS: Array<[string, string[]]> = [];
@@ -206,26 +234,40 @@ describe.skipIf(SHELLS.length === 0).each(RUN_SHELLS)('pullwave-run.sh, run by %
             const run = runScript(shell, `${cmd}\nprintf 'exit %s\\n' "$?"`);
             const file = run.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
             expect(run.ytdlpCalls).toEqual([
-                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', PICTURE, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '16', '-o', `${file}.video.mp4`],
-                ['--referer', 'https://krussdomi.com/', '--add-header', 'Origin: https://krussdomi.com', AUDIO, '--no-skip-unavailable-fragments', '--fragment-retries', 'infinite', '--retries', '20', '--retry-sleep', 'http:exp=1:10', '--retry-sleep', 'fragment:exp=1:10', '-N', '16', '-o', `${file}.audio.mp4`]
+                FETCH(PICTURE, `${file}.video.mp4`, { referer: 'https://krussdomi.com/', header: 'Origin: https://krussdomi.com' }),
+                FETCH(AUDIO, `${file}.audio.mp4`, { referer: 'https://krussdomi.com/', header: 'Origin: https://krussdomi.com' })
             ]);
             expect(run.files).toEqual(['Reborn Episode 5.mp4']);
 
+            const singleWithHeader = runScript(shell, `ffmpeg -extension_picky 0 -referer "https://krussdomi.com/" -headers "Origin: https://krussdomi.com" -loglevel error -stats -i "${PICTURE}" -c copy "$OUT/Single Episode 1.mp4"`);
+            const singleFile = singleWithHeader.ytdlpCalls[0]?.at(-1) as string;
+            expect(singleWithHeader.ytdlpCalls).toEqual([FETCH(PICTURE, singleFile, { referer: 'https://krussdomi.com/', header: 'Origin: https://krussdomi.com' })]);
+            expect(singleWithHeader.ffmpegCalls).toEqual([]);
+            expect(singleWithHeader.stdout).toBe(`[download] Destination: ${singleFile}\n`);
+            expect(singleWithHeader.files).toEqual(['Single Episode 1.mp4']);
+
+            const emptyHeader = runScript(shell, `ffmpeg -extension_picky 0 -referer "https://site.example/" -headers "" -loglevel error -stats -i "${PICTURE}" -c copy "$OUT/Empty Header.mp4"`);
+            const emptyHeaderFile = emptyHeader.ytdlpCalls[0]?.at(-1) as string;
+            expect(emptyHeader.ytdlpCalls).toEqual([FETCH(PICTURE, emptyHeaderFile)]);
+            expect(emptyHeader.ffmpegCalls).toEqual([]);
+            expect(emptyHeader.files).toEqual(['Empty Header.mp4']);
+
             const custom = runScript(shell, `${download(PICTURE, AUDIO)}`, { PULLWAVE_FRAGMENTS: '8' });
             const customFile = custom.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
-            expect(custom.ytdlpCalls).toEqual([FETCH(PICTURE, `${customFile}.video.mp4`, '8'), FETCH(AUDIO, `${customFile}.audio.mp4`, '8')]);
+            expect(custom.ytdlpCalls).toEqual([FETCH(PICTURE, `${customFile}.video.mp4`, { fragments: '8' }), FETCH(AUDIO, `${customFile}.audio.mp4`, { fragments: '8' })]);
         });
 
         it('gives yt-dlp the plugins of the app, also from a folder with spaces', () => {
-            const plugins = ['--plugin-dirs', '/opt/my app/plugins'];
-            const run = runScript(shell, download(PICTURE, AUDIO), { PULLWAVE_PLUGINS: '/opt/my app/plugins' });
+            const plugins = '/opt/my app/plugins';
+            const run = runScript(shell, download(PICTURE, AUDIO), { PULLWAVE_PLUGINS: plugins });
             const file = run.ytdlpCalls[0]?.at(-1)?.replace(/\.video\.mp4$/, '') as string;
             expect(run.ytdlpCalls).toEqual([
-                [...plugins, ...FETCH(PICTURE, `${file}.video.mp4`)],
-                [...plugins, ...FETCH(AUDIO, `${file}.audio.mp4`)]
+                FETCH(PICTURE, `${file}.video.mp4`, { plugins }),
+                FETCH(AUDIO, `${file}.audio.mp4`, { plugins })
             ]);
-            const withHeaders = runScript(shell, `ffmpeg -referer "https://site.example/" -headers "Origin: https://a.example" -stats -i "${PICTURE}" -c copy "$OUT/a.mp4"`, { PULLWAVE_PLUGINS: '/opt/my app/plugins' });
-            expect(withHeaders.ytdlpCalls[0]?.slice(0, 6)).toEqual([...plugins, '--referer', 'https://site.example/', '--add-header', 'Origin: https://a.example']);
+            const withHeaders = runScript(shell, `ffmpeg -referer "https://site.example/" -headers "Origin: https://a.example" -stats -i "${PICTURE}" -c copy "$OUT/a.mp4"`, { PULLWAVE_PLUGINS: plugins });
+            const withHeadersFile = withHeaders.ytdlpCalls[0]?.at(-1) as string;
+            expect(withHeaders.ytdlpCalls).toEqual([FETCH(PICTURE, withHeadersFile, { header: 'Origin: https://a.example', plugins })]);
         });
 
         it('leaves every other call of ffmpeg as it is', () => {

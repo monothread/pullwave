@@ -3,8 +3,9 @@ import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } fro
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
-import type { AniDownloadProgress } from '@shared/anime';
-import { asDownloadResult, runAniCli, type AniRunHandle } from '@main/services/aniCliRunner';
+import type { AniDownloadProgress, AniRunResult } from '@shared/anime';
+import { asDownloadResult, runAniCli, type AniRunHandle, type AniRunOutcome } from '@main/services/aniCliRunner';
+import { patchRetryWait } from '@main/services/aniRetryWait';
 import { executableName } from '@main/services/binaryResolver';
 import { ANI_CLI_PATH, BUSYBOX_PATH, busyboxEnv, prepareBusyboxTools, RESOURCES_DIR, RUNNER_PATH, toShellPath } from '../../helpers/busybox';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
@@ -16,13 +17,41 @@ const AVAILABLE = [RUNNER_PATH, BUSYBOX_PATH, ANI_CLI_PATH, YTDLP, FFMPEG, FFPRO
 const FRAMES = 500;
 const TITLE = 'Kaiju Episode 1';
 
+interface RequestRecord {
+    name: string;
+    mode: string;
+    origin: string;
+}
+
+interface NavigateGuard {
+    rejected: number;
+    requests: RequestRecord[];
+}
+
+interface ScriptOptions {
+    patched?: boolean;
+    origin?: string;
+}
+
 let hlsDir = '';
 let server: Server | null = null;
 let baseUrl = '';
 let flaky: { name: string; windowMs: number; firstHitAt: number | null } | null = null;
+let rejectNavigate: NavigateGuard | null = null;
 
 function serve(request: IncomingMessage, response: ServerResponse): void {
     const name = (request.url ?? '/').split('?')[0]?.slice(1) ?? '';
+    if (rejectNavigate !== null) {
+        const mode = String(request.headers['sec-fetch-mode'] ?? '');
+        const origin = String(request.headers.origin ?? '');
+        rejectNavigate.requests.push({ name, mode, origin });
+        if (mode.toLowerCase() === 'navigate') {
+            rejectNavigate.rejected += 1;
+            response.writeHead(403);
+            response.end();
+            return;
+        }
+    }
     if (flaky !== null && name === flaky.name) {
         const now = Date.now();
         flaky.firstHitAt = flaky.firstHitAt ?? now;
@@ -63,22 +92,56 @@ function runEnv(): NodeJS.ProcessEnv {
     return busyboxEnv([tools], { HOME: home });
 }
 
-function script(outDir: string, picture: string, audio: string): string {
+function script(outDir: string, picture: string, audio: string, options: ScriptOptions = {}): string {
     const file = join(makeTempDir(), 'ani-cli');
     const dir = toShellPath(outDir);
-    const body = ['#!/bin/sh', `download_dir="${dir}"`, `tmp_dir="${dir}"`, `refr="${baseUrl}/"`, `audio_link="${audio}"`, 'sub_link=""', downloadFunction(), `download "${picture}" "${TITLE}"`];
+    const fn = downloadFunction();
+    const downloadFn = options.patched === true ? patchRetryWait(fn) : fn;
+    if (downloadFn === null) {
+        throw new Error('patchRetryWait did not match download() in the pinned ani-cli');
+    }
+    const body = ['#!/bin/sh', `download_dir="${dir}"`, `tmp_dir="${dir}"`, `refr="${baseUrl}/"`, `origin="${options.origin ?? ''}"`, `audio_link="${audio}"`, 'sub_link=""', downloadFn, `download "${picture}" "${TITLE}"`];
     writeFileSync(file, `${body.join('\n')}\n`);
     return file;
 }
 
-function start(outDir: string, progress: AniDownloadProgress[], picture = `${baseUrl}/v.m3u8`, audio = `${baseUrl}/a.m3u8`): AniRunHandle {
+function start(outDir: string, progress: AniDownloadProgress[], picture = `${baseUrl}/v.m3u8`, audio = `${baseUrl}/a.m3u8`, options: ScriptOptions = {}): AniRunHandle {
     return runAniCli({
         binary: BUSYBOX_PATH,
-        args: ['sh', toShellPath(RUNNER_PATH), toShellPath(script(outDir, picture, audio))],
+        args: ['sh', toShellPath(RUNNER_PATH), toShellPath(script(outDir, picture, audio, options))],
         env: runEnv(),
         onProgress: (value) => {
             progress.push(value);
         }
+    });
+}
+
+function expectCleanCorsDownload(
+    result: AniRunResult<AniRunOutcome>,
+    outDir: string,
+    guard: NavigateGuard,
+    expectedOrigin: string,
+    expectedResources: readonly string[]
+): void {
+    expect(result.status).toBe('done');
+    const outcome = result.status === 'done' ? result.value : null;
+    expect(outcome).toMatchObject({ exitCode: 0, downloadFailed: false, destination: EPISODE(outDir) });
+    expect(outcome === null ? null : asDownloadResult(outcome).status).toBe('done');
+    expect(readdirSync(outDir)).toEqual([`${TITLE}.mp4`]);
+    expect(guard.rejected).toBe(0);
+    expect(guard.requests.length).toBeGreaterThan(0);
+    expect(
+        guard.requests.every((entry) => {
+            return entry.mode === 'cors' && entry.origin === expectedOrigin;
+        })
+    ).toBe(true);
+    const requestedNames = new Set(
+        guard.requests.map((entry) => {
+            return entry.name;
+        })
+    );
+    expectedResources.forEach((name) => {
+        expect(requestedNames.has(name)).toBe(true);
     });
 }
 
@@ -117,6 +180,7 @@ describe.skipIf(!AVAILABLE)('the download of an episode whose audio is a track o
 
     afterEach(() => {
         flaky = null;
+        rejectNavigate = null;
     });
 
     it('downloads the picture and the audio with yt-dlp, joins them into the file of the episode and leaves nothing else', async () => {
@@ -199,5 +263,36 @@ describe.skipIf(!AVAILABLE)('the download of an episode whose audio is a track o
         const result = await runAniCli({ binary: BUSYBOX_PATH, args: ['sh', toShellPath(RUNNER_PATH), toShellPath(file)], env: runEnv() }).result;
         expect(result.status === 'done' ? result.value : null).toMatchObject({ exitCode: 0, downloadFailed: false, destination: EPISODE(outDir) });
         expect(streams(EPISODE(outDir))).toMatchObject({ video: FRAMES, audio: 0 });
+    }, 60_000);
+
+    it('downloads separate picture and audio tracks from a server that refuses Sec-Fetch-Mode navigate with 403', async () => {
+        rejectNavigate = { rejected: 0, requests: [] };
+        const outDir = makeTempDir();
+        const result = await start(outDir, [], `${baseUrl}/v.m3u8`, `${baseUrl}/a.m3u8`, { origin: baseUrl }).result;
+        expectCleanCorsDownload(result, outDir, rejectNavigate, baseUrl, ['v.m3u8', 'v0.ts', 'a.m3u8', 'a0.ts']);
+        expect(streams(EPISODE(outDir))).toMatchObject({ video: FRAMES });
+        expect(streams(EPISODE(outDir)).audio).toBeGreaterThan(0);
+    }, 60_000);
+
+    it('downloads a single-track episode via patched ani-cli from a server that refuses Sec-Fetch-Mode navigate with 403 without falling back', async () => {
+        rejectNavigate = { rejected: 0, requests: [] };
+        const outDir = makeTempDir();
+        const result = await start(outDir, [], `${baseUrl}/v.m3u8`, '', { patched: true, origin: baseUrl }).result;
+        expectCleanCorsDownload(result, outDir, rejectNavigate, baseUrl, ['v.m3u8', 'v0.ts']);
+        expect(streams(EPISODE(outDir))).toMatchObject({ video: FRAMES, audio: 0 });
+    }, 60_000);
+
+    it('rejects unpatched single-track yt-dlp with 403 on Sec-Fetch-Mode navigate before falling back to pullwave_fetch with cors', async () => {
+        rejectNavigate = { rejected: 0, requests: [] };
+        const outDir = makeTempDir();
+        const result = await start(outDir, [], `${baseUrl}/v.m3u8`, '', { patched: false, origin: baseUrl }).result;
+        expect(result.status).toBe('done');
+        const outcome = result.status === 'done' ? result.value : null;
+        expect(outcome).toMatchObject({ exitCode: 0, downloadFailed: false, destination: EPISODE(outDir) });
+        expect(streams(EPISODE(outDir))).toMatchObject({ video: FRAMES, audio: 0 });
+        expect(rejectNavigate.rejected).toBeGreaterThan(0);
+        expect(rejectNavigate.requests).toContainEqual({ name: 'v.m3u8', mode: 'navigate', origin: baseUrl });
+        expect(rejectNavigate.requests).toContainEqual({ name: 'v.m3u8', mode: 'cors', origin: baseUrl });
+        expect(rejectNavigate.requests).toContainEqual({ name: 'v0.ts', mode: 'cors', origin: baseUrl });
     }, 60_000);
 });
