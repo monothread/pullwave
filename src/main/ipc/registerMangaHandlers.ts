@@ -153,6 +153,7 @@ function registerUnsupported(ipcMain: IpcMainLike): void {
         IPC.mangaDownloadMissing,
         IPC.mangaCancel,
         IPC.mangaRetry,
+        IPC.mangaStopAutoRetry,
         IPC.mangaPause,
         IPC.mangaResume,
         IPC.mangaPauseAll,
@@ -416,9 +417,10 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     ipcMain.handle(IPC.mangaQueueHeld, (): boolean => {
         return queue.isHeld();
     });
-    const byChapter: Array<[string, 'cancel' | 'retry' | 'pause' | 'resume']> = [
+    const byChapter: Array<[string, 'cancel' | 'retry' | 'stopAutoRetry' | 'pause' | 'resume']> = [
         [IPC.mangaCancel, 'cancel'],
         [IPC.mangaRetry, 'retry'],
+        [IPC.mangaStopAutoRetry, 'stopAutoRetry'],
         [IPC.mangaPause, 'pause'],
         [IPC.mangaResume, 'resume']
     ];
@@ -444,7 +446,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     byChapter.forEach(([channel, action]) => {
         ipcMain.handle(channel, (_event, chapterId) => {
             const id = asId(chapterId);
-            if (id !== null && (!migrating || action === 'cancel' || action === 'pause')) {
+            if (id !== null && (!migrating || action === 'cancel' || action === 'pause' || action === 'stopAutoRetry')) {
                 queue[action](id);
             }
         });
@@ -584,6 +586,20 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         });
         if (!outcome.ok) {
             return { ok: false, reason: outcome.reason };
+        }
+        const droppedIds = queue
+            .list()
+            .filter((job) => {
+                return job.mangaId === checked.mangaId && db.getChapter(job.chapterId) === null;
+            })
+            .map((job) => {
+                return job.chapterId;
+            });
+        if (droppedIds.length > 0) {
+            droppedIds.forEach((id) => {
+                queue.stopAutoRetry(id);
+            });
+            queue.forget(droppedIds);
         }
         deps.onLibraryChanged();
         refreshCover(checked.mangaId);

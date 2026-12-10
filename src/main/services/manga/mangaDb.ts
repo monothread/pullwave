@@ -116,7 +116,12 @@ const MIGRATIONS: readonly string[] = [
     );`,
     `ALTER TABLE chapter ADD COLUMN output_path TEXT;`,
     `ALTER TABLE chapter ADD COLUMN error_details TEXT;`,
-    `CREATE INDEX chapter_output_path ON chapter (output_path) WHERE output_path IS NOT NULL;`
+    `CREATE INDEX chapter_output_path ON chapter (output_path) WHERE output_path IS NOT NULL;`,
+    `CREATE TABLE chapter_auto_retry (
+        chapter_id INTEGER PRIMARY KEY REFERENCES chapter (id) ON DELETE CASCADE,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_retry_at INTEGER
+    );`
 ];
 
 type Row = Record<string, unknown>;
@@ -221,6 +226,25 @@ function toChapter(row: Row): MangaChapterRecord {
 
 function compareChapters(first: MangaChapterRecord, second: MangaChapterRecord): number {
     return second.sourceOrder - first.sourceOrder || first.id - second.id;
+}
+
+export interface ChapterAutoRetryRecord {
+    chapterId: number;
+    attempts: number;
+    nextRetryAt: number | null;
+}
+
+export interface AutoRetryChapter {
+    chapter: MangaChapterRecord;
+    retry: ChapterAutoRetryRecord;
+}
+
+function toAutoRetry(row: Row): ChapterAutoRetryRecord {
+    return {
+        chapterId: numeric(row, 'chapter_id'),
+        attempts: numeric(row, 'attempts'),
+        nextRetryAt: nullableNumeric(row, 'next_retry_at')
+    };
 }
 
 export interface ImportMangaInput {
@@ -504,7 +528,7 @@ export class MangaDb {
         return row === null ? null : nullableText(row, 'output_path');
     }
 
-    setOutputPath(chapterId: number, outputPath: string): void {
+    setOutputPath(chapterId: number, outputPath: string | null): void {
         this.run('UPDATE chapter SET output_path = ? WHERE id = ?', outputPath, chapterId);
     }
 
@@ -530,6 +554,56 @@ export class MangaDb {
 
     pausedChapters(): MangaChapterRecord[] {
         return this.all(`SELECT * FROM chapter WHERE status = 'paused' ORDER BY manga_id, source_order, id`).map(toChapter);
+    }
+
+    enableAutoRetry(chapterId: number): void {
+        this.run(
+            `INSERT INTO chapter_auto_retry (chapter_id, attempts, next_retry_at) VALUES (?, 0, NULL)
+             ON CONFLICT (chapter_id) DO UPDATE SET attempts = 0, next_retry_at = NULL`,
+            chapterId
+        );
+    }
+
+    getAutoRetry(chapterId: number): ChapterAutoRetryRecord | null {
+        const row = this.one('SELECT chapter_id, attempts, next_retry_at FROM chapter_auto_retry WHERE chapter_id = ?', chapterId);
+        return row === null ? null : toAutoRetry(row);
+    }
+
+    scheduleAutoRetry(chapterId: number, attempts: number, nextRetryAt: number): void {
+        this.run('UPDATE chapter_auto_retry SET attempts = ?, next_retry_at = ? WHERE chapter_id = ?', attempts, nextRetryAt, chapterId);
+    }
+
+    clearAutoRetrySchedule(chapterId: number): void {
+        this.run('UPDATE chapter_auto_retry SET next_retry_at = NULL WHERE chapter_id = ? AND next_retry_at IS NOT NULL', chapterId);
+    }
+
+    removeAutoRetry(chapterId: number): void {
+        this.run('DELETE FROM chapter_auto_retry WHERE chapter_id = ?', chapterId);
+    }
+
+    pruneFinishedAutoRetries(): void {
+        this.run(
+            `DELETE FROM chapter_auto_retry WHERE EXISTS (SELECT 1 FROM chapter WHERE id = chapter_auto_retry.chapter_id AND status IN ('done', 'incomplete', 'cancelled'))`
+        );
+    }
+
+    autoRetryChapters(): AutoRetryChapter[] {
+        return this.all(
+            `SELECT c.*, r.attempts AS retry_attempts, r.next_retry_at AS retry_next_at
+             FROM chapter_auto_retry r
+             JOIN chapter c ON c.id = r.chapter_id
+             WHERE c.status = 'error'
+             ORDER BY c.manga_id, c.source_order, c.id`
+        ).map((row) => {
+            return {
+                chapter: toChapter(row),
+                retry: {
+                    chapterId: numeric(row, 'id'),
+                    attempts: numeric(row, 'retry_attempts'),
+                    nextRetryAt: nullableNumeric(row, 'retry_next_at')
+                }
+            };
+        });
     }
 
     failInterrupted(): void {

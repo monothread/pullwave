@@ -2,10 +2,12 @@ import { IncrementalItems } from './IncrementalItems';
 import type { MangaJob } from '@shared/manga';
 import { DownloadHero } from '../downloads/DownloadHero';
 import { formatSpeed } from '../downloads/speed';
-import { useTranslator } from '../i18n/useTranslator';
+import { useAppTimeZone } from '../hooks/useAppTimeZone';
+import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import { useMangaStore } from '../store/mangaStore';
 import { memo, useState } from 'react';
 import { ConfirmButton } from './ConfirmButton';
+import { formatShortTime } from './dateFormat';
 import { formatDuration, formatPercent } from './jobStatus';
 import { jobStatusKey } from './mangaText';
 import { MangaErrorNotice } from './MangaErrorNotice';
@@ -43,6 +45,14 @@ function isFinished(job: MangaJob): boolean {
     return job.status === 'done' || job.status === 'error' || job.status === 'cancelled';
 }
 
+function isClearable(job: MangaJob): boolean {
+    return isFinished(job) && job.autoRetry === undefined;
+}
+
+function hasAutoRetry(job: MangaJob): boolean {
+    return job.status === 'error' && job.autoRetry !== undefined;
+}
+
 interface MangaJobBarProps {
     percent: number;
     title: string;
@@ -66,7 +76,10 @@ function etaText(job: MangaJob): string {
 
 const MangaJobRow = memo(function MangaJobRow({ job }: { job: MangaJob }) {
     const t = useTranslator();
+    const language = useAppLanguage();
+    const timeZone = useAppTimeZone();
     const title = `${job.mangaTitle} · ${job.chapterName}`;
+    const autoRetry = job.status === 'error' ? job.autoRetry : undefined;
     return (
         <article className={`job job--${job.status}`} data-testid="manga-job">
             <header className="job__head">
@@ -84,6 +97,15 @@ const MangaJobRow = memo(function MangaJobRow({ job }: { job: MangaJob }) {
             </div>
             {job.error && (
                 <MangaErrorNotice error={job.error} />
+            )}
+            {autoRetry !== undefined && (
+                <p className="field__hint" data-testid="manga-job-auto-retry">
+                    {t('manga.jobs.nextRetry', {
+                        time: formatShortTime(autoRetry.nextAt, language, timeZone),
+                        attempt: autoRetry.attempt,
+                        max: autoRetry.max
+                    })}
+                </p>
             )}
             <div className="job__actions">
                 {job.status === 'running' && (
@@ -128,6 +150,17 @@ const MangaJobRow = memo(function MangaJobRow({ job }: { job: MangaJob }) {
                         }}
                     >
                         {t('manga.jobs.retry')}
+                    </button>
+                )}
+                {autoRetry !== undefined && (
+                    <button
+                        type="button"
+                        className="btn btn--small btn--ghost"
+                        onClick={() => {
+                            void useMangaStore.getState().stopAutoRetry(job.chapterId);
+                        }}
+                    >
+                        {t('manga.jobs.stopAutoRetry')}
                     </button>
                 )}
             </div>
@@ -238,7 +271,7 @@ export function MangaJobs() {
                         {t('manga.jobs.retryAll', { count: failed })}
                     </button>
                 )}
-                {jobs.some(isFinished) && (
+                {jobs.some(isClearable) && (
                     <ConfirmButton
                         className="btn btn--small btn--ghost"
                         dialog={{ title: t('confirm.failedClear.title'), message: t('confirm.queueClear.message'), confirmLabel: t('manga.jobs.clear') }}
@@ -257,7 +290,7 @@ export function MangaJobs() {
                     }}
                 />
             )}
-            {queueHeld && jobs.some(isQueued) && <p className="field__hint">{t('manga.jobs.held')}</p>}
+            {queueHeld && (waiting > 0 || jobs.some(hasAutoRetry)) && <p className="field__hint">{t('manga.jobs.held')}</p>}
             <IncrementalItems items={sorted} listKey="manga-jobs" end="div" renderItem={(job) => {
                 return <MangaJobRow key={job.chapterId} job={job} />;
             }} />

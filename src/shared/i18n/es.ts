@@ -1387,6 +1387,8 @@ export const es: Messages = {
     'manga.jobs.held': 'Las descargas están en pausa: los capítulos en espera empiezan con REANUDAR TODO.',
     'manga.jobs.cancel': 'CANCELAR',
     'manga.jobs.retry': 'REINTENTAR',
+    'manga.jobs.stopAutoRetry': 'DETENER REINTENTOS',
+    'manga.jobs.nextRetry': 'Próximo reintento automático a las {time} ({attempt}/{max})',
     'manga.jobs.retryAll': 'REINTENTAR LAS FALLIDAS ({count})',
     'manga.jobs.clear': 'LIMPIAR FALLIDOS',
     'manga.jobs.manage': 'GESTIONAR',

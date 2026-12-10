@@ -1,7 +1,7 @@
-import { hasChapterFile } from '@shared/manga';
-import type { LibraryManga, MangaChapterRecord, MangaDownloadRequest, MangaError, MangaJob, MangaOutputFormat, MangaRecord } from '@shared/manga';
+import { hasChapterFile, MANGA_AUTO_RETRY_INTERVAL_MS, MANGA_AUTO_RETRY_MAX_ATTEMPTS } from '@shared/manga';
+import type { LibraryManga, MangaAutoRetry, MangaChapterRecord, MangaDownloadRequest, MangaError, MangaJob, MangaOutputFormat, MangaRecord } from '@shared/manga';
 import type { ChapterDownloadHandle, ChapterDownloadOptions, ChapterDownloadResult } from './mangaChapterDownloader';
-import type { MangaDb } from './mangaDb';
+import type { ChapterAutoRetryRecord, MangaDb } from './mangaDb';
 import { chapterOutputPath, chapterWorkDirectory, DEFAULT_MANGA_FOLDER, formatOfPath, mangaDirectory, numberedPath, uniquePath } from './mangaFiles';
 import { PageTransferRate } from './mangaTransferRate';
 import { join } from 'node:path';
@@ -41,6 +41,8 @@ export interface MangaQueueDependencies {
     limits?: MangaDownloadLimits;
     platform?: NodeJS.Platform;
     now?: () => number;
+    autoRetryIntervalMs?: number;
+    autoRetryMaxAttempts?: number;
 }
 
 function isActive(job: MangaJob): boolean {
@@ -65,6 +67,8 @@ export class MangaDownloadQueue {
     private readonly pauseRequested = new Set<number>();
     private held = false;
     private readonly startsWhileHeld = new Set<number>();
+    private readonly retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
+    private readonly deferredRetries = new Set<number>();
     private closed = false;
     private foldersMoving = false;
 
@@ -81,6 +85,7 @@ export class MangaDownloadQueue {
     setFoldersMoving(moving: boolean): void {
         this.foldersMoving = moving;
         if (!moving) {
+            this.flushDeferredRetries();
             this.pump();
         }
     }
@@ -148,10 +153,24 @@ export class MangaDownloadQueue {
                 return first.sourceOrder - second.sourceOrder;
             })
             .forEach((chapter) => {
-                this.queueChapter(manga, chapter);
+                if (hasChapterFile(chapter.status) || this.isActiveJob(chapter.id)) {
+                    return;
+                }
+                this.tries.delete(chapter.id);
+                this.deps.db.enableAutoRetry(chapter.id);
+                this.queueChapter(manga, chapter, false);
             });
         this.deps.onLibraryChanged();
         this.pump();
+    }
+
+    stopAutoRetry(chapterId: number): void {
+        this.clearAutoRetry(chapterId);
+        const job = this.jobs.get(chapterId);
+        if (job !== undefined && job.autoRetry !== undefined) {
+            delete job.autoRetry;
+            this.deps.onJobUpdate({ ...job });
+        }
     }
 
     retry(chapterId: number): void {
@@ -205,6 +224,19 @@ export class MangaDownloadQueue {
                 percent: chapter.pageCount > 0 ? (pagesDone / chapter.pageCount) * 100 : 0
             });
         });
+        this.deps.db.pruneFinishedAutoRetries();
+        this.deps.db.autoRetryChapters().forEach(({ chapter, retry }) => {
+            const manga = this.deps.db.getManga(chapter.mangaId);
+            if (manga === null || this.jobs.has(chapter.id)) {
+                return;
+            }
+            const autoRetry = this.restoredAutoRetry(chapter.id, retry);
+            if (autoRetry === undefined) {
+                return;
+            }
+            this.jobs.set(chapter.id, { ...this.newJob(manga, chapter), status: 'error', error: chapter.error, autoRetry });
+            this.armAutoRetry(chapter.id, autoRetry.nextAt);
+        });
     }
 
     pauseAll(): void {
@@ -226,6 +258,7 @@ export class MangaDownloadQueue {
                 this.resume(job.chapterId);
             }
         });
+        this.flushDeferredRetries();
         this.pump();
     }
 
@@ -265,11 +298,14 @@ export class MangaDownloadQueue {
         const handle = this.handles.get(chapterId);
         if (handle !== undefined) {
             this.pauseRequested.delete(chapterId);
+            this.clearAutoRetry(chapterId);
             handle.cancel();
             return;
         }
         this.discardWork(chapterId);
         this.startsWhileHeld.delete(chapterId);
+        this.clearAutoRetry(chapterId);
+        delete job.autoRetry;
         this.deps.db.markFailed(chapterId, 'cancelled', null);
         this.update(job, { status: 'cancelled' });
         this.deps.onLibraryEntryChanged(job.mangaId);
@@ -277,7 +313,7 @@ export class MangaDownloadQueue {
 
     clearFinished(): void {
         this.list().forEach((job) => {
-            if (!isActive(job) && job.status !== 'paused') {
+            if (!isActive(job) && job.status !== 'paused' && job.autoRetry === undefined) {
                 this.jobs.delete(job.chapterId);
             }
         });
@@ -293,6 +329,7 @@ export class MangaDownloadQueue {
             } else {
                 handle.cancel();
             }
+            this.clearAutoRetry(chapterId);
             this.jobs.delete(chapterId);
             this.lastReported.delete(chapterId);
             this.forgetRate(chapterId);
@@ -307,6 +344,11 @@ export class MangaDownloadQueue {
 
     async shutdown(timeoutMs: number = MANGA_SHUTDOWN_TIMEOUT_MS): Promise<void> {
         this.closed = true;
+        this.retryTimers.forEach((timer) => {
+            clearTimeout(timer);
+        });
+        this.retryTimers.clear();
+        this.deferredRetries.clear();
         if (this.held) {
             this.list().forEach((job) => {
                 if (job.status === 'queued' && !this.handles.has(job.chapterId)) {
@@ -337,6 +379,9 @@ export class MangaDownloadQueue {
         }
         discarded.forEach((chapterId) => {
             this.discardWork(chapterId);
+            if (this.deps.db.getAutoRetry(chapterId) !== null) {
+                this.deps.db.setOutputPath(chapterId, null);
+            }
         });
     }
 
@@ -376,9 +421,13 @@ export class MangaDownloadQueue {
         };
     }
 
-    private queueChapter(manga: MangaRecord, chapter: MangaChapterRecord): void {
+    private queueChapter(manga: MangaRecord, chapter: MangaChapterRecord, clearSchedule = true): void {
         if (hasChapterFile(chapter.status) || this.isActiveJob(chapter.id)) {
             return;
+        }
+        this.clearRetryTimer(chapter.id);
+        if (clearSchedule) {
+            this.deps.db.clearAutoRetrySchedule(chapter.id);
         }
         this.deps.db.markQueued(chapter.id);
         const job = this.newJob(manga, chapter);
@@ -574,7 +623,15 @@ export class MangaDownloadQueue {
                 this.update(job, { status: 'paused' });
             } else if (result.status === 'cancelled') {
                 this.discardWork(chapter.id);
-                db.markFailed(chapter.id, 'cancelled', null);
+                if (!this.closed) {
+                    this.clearAutoRetry(chapter.id);
+                }
+                delete job.autoRetry;
+                if (!this.closed || db.getAutoRetry(chapter.id) === null) {
+                    db.markFailed(chapter.id, 'cancelled', null);
+                } else {
+                    db.setOutputPath(chapter.id, null);
+                }
                 this.update(job, { status: 'cancelled' });
             } else if (result.status === 'error') {
                 this.onFailure(job, result.error);
@@ -639,6 +696,8 @@ export class MangaDownloadQueue {
         }
         this.outputPaths.delete(job.chapterId);
         this.tries.delete(job.chapterId);
+        this.clearAutoRetry(job.chapterId);
+        delete job.autoRetry;
         this.deps.onChapterDownloaded?.(job.mangaId);
         this.update(job, { status: 'done', percent: 100, pagesDone: pageCount, pageCount, missingPages: missingPages.length });
         this.jobs.delete(job.chapterId);
@@ -647,7 +706,123 @@ export class MangaDownloadQueue {
     private finishWithError(job: MangaJob, error: MangaError): void {
         this.discardWork(job.chapterId);
         this.deps.db.markFailed(job.chapterId, 'error', error);
+        const autoRetry = this.nextAutoRetry(job.chapterId);
+        if (autoRetry !== undefined) {
+            this.armAutoRetry(job.chapterId, autoRetry.nextAt);
+            this.update(job, { status: 'error', error, autoRetry });
+            return;
+        }
+        delete job.autoRetry;
         this.update(job, { status: 'error', error });
+    }
+
+    private autoRetryInterval(): number {
+        return this.deps.autoRetryIntervalMs ?? MANGA_AUTO_RETRY_INTERVAL_MS;
+    }
+
+    private autoRetryMax(): number {
+        return this.deps.autoRetryMaxAttempts ?? MANGA_AUTO_RETRY_MAX_ATTEMPTS;
+    }
+
+    private clearRetryTimer(chapterId: number): void {
+        const timer = this.retryTimers.get(chapterId);
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            this.retryTimers.delete(chapterId);
+        }
+        this.deferredRetries.delete(chapterId);
+    }
+
+    private clearAutoRetry(chapterId: number): void {
+        this.clearRetryTimer(chapterId);
+        this.deps.db.removeAutoRetry(chapterId);
+    }
+
+    private scheduleNextAutoRetry(chapterId: number, attempts: number, max: number): MangaAutoRetry | undefined {
+        if (attempts >= max) {
+            this.clearAutoRetry(chapterId);
+            return undefined;
+        }
+        const attempt = attempts + 1;
+        const nextAt = this.now() + this.autoRetryInterval();
+        this.deps.db.scheduleAutoRetry(chapterId, attempt, nextAt);
+        return { nextAt, attempt, max };
+    }
+
+    private nextAutoRetry(chapterId: number): MangaAutoRetry | undefined {
+        const stored = this.deps.db.getAutoRetry(chapterId);
+        if (stored === null) {
+            return undefined;
+        }
+        return this.scheduleNextAutoRetry(chapterId, stored.attempts, this.autoRetryMax());
+    }
+
+    private restoredAutoRetry(chapterId: number, retry: ChapterAutoRetryRecord): MangaAutoRetry | undefined {
+        const max = this.autoRetryMax();
+        if (retry.nextRetryAt !== null) {
+            if (retry.attempts > max) {
+                this.deps.db.removeAutoRetry(chapterId);
+                return undefined;
+            }
+            return { nextAt: retry.nextRetryAt, attempt: retry.attempts, max };
+        }
+        return this.scheduleNextAutoRetry(chapterId, retry.attempts, max);
+    }
+
+    private armAutoRetry(chapterId: number, nextAt: number): void {
+        this.clearRetryTimer(chapterId);
+        if (this.closed) {
+            return;
+        }
+        const delay = Math.max(0, nextAt - this.now());
+        const timer = setTimeout(() => {
+            this.retryTimers.delete(chapterId);
+            this.triggerAutoRetry(chapterId);
+        }, delay);
+        timer.unref?.();
+        this.retryTimers.set(chapterId, timer);
+    }
+
+    private flushDeferredRetries(): void {
+        if (this.closed || this.foldersMoving || this.held || this.deferredRetries.size === 0) {
+            return;
+        }
+        const deferred = [...this.deferredRetries];
+        this.deferredRetries.clear();
+        deferred.forEach((chapterId) => {
+            this.triggerAutoRetry(chapterId);
+        });
+    }
+
+    private triggerAutoRetry(chapterId: number): void {
+        if (this.closed) {
+            return;
+        }
+        const chapter = this.deps.db.getChapter(chapterId);
+        const manga = chapter === null ? null : this.deps.db.getManga(chapter.mangaId);
+        if (chapter === null || manga === null) {
+            this.stopAutoRetry(chapterId);
+            this.jobs.delete(chapterId);
+            return;
+        }
+        const stored = this.deps.db.getAutoRetry(chapterId);
+        if (stored === null || stored.nextRetryAt === null) {
+            return;
+        }
+        if (chapter.status !== 'error' || this.isActiveJob(chapterId)) {
+            if (hasChapterFile(chapter.status) || chapter.status === 'cancelled') {
+                this.stopAutoRetry(chapterId);
+            }
+            return;
+        }
+        if (this.foldersMoving || this.held) {
+            this.deferredRetries.add(chapterId);
+            return;
+        }
+        this.tries.delete(chapterId);
+        this.queueChapter(manga, chapter);
+        this.deps.onLibraryEntryChanged(manga.id);
+        this.pump();
     }
 
     private discardWork(chapterId: number): void {

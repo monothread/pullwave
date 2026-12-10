@@ -303,6 +303,7 @@ interface MangaState {
 
     cancelJob: (chapterId: number) => Promise<void>;
     retryJob: (chapterId: number) => Promise<void>;
+    stopAutoRetry: (chapterId: number) => Promise<void>;
     repairChapter: (chapterId: number) => Promise<void>;
     repairReaderPage: (pageIndex: number) => Promise<MangaError | null>;
     retryFailedJobs: () => Promise<void>;
@@ -1583,6 +1584,10 @@ export const useMangaStore = create<MangaState>((set, get) => {
             await window.api.manga.retry(chapterId);
         },
 
+        stopAutoRetry: async (chapterId) => {
+            await window.api.manga.stopAutoRetry(chapterId);
+        },
+
         repairChapter: async (chapterId) => {
             const result = await window.api.manga.repairChapter(chapterId, null);
             if (!result.ok) {
@@ -1653,7 +1658,7 @@ export const useMangaStore = create<MangaState>((set, get) => {
             set((state) => {
                 return {
                     jobs: state.jobs.filter((job) => {
-                        return job.status === 'queued' || job.status === 'running' || job.status === 'paused';
+                        return job.status === 'queued' || job.status === 'running' || job.status === 'paused' || job.autoRetry !== undefined;
                     })
                 };
             });

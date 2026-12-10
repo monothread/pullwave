@@ -1384,6 +1384,8 @@ export const en = {
     'manga.jobs.held': 'The downloads are paused: the chapters that wait start with RESUME ALL.',
     'manga.jobs.cancel': 'CANCEL',
     'manga.jobs.retry': 'RETRY',
+    'manga.jobs.stopAutoRetry': 'STOP RETRIES',
+    'manga.jobs.nextRetry': 'Next automatic retry at {time} ({attempt}/{max})',
     'manga.jobs.retryAll': 'RETRY FAILED ({count})',
     'manga.jobs.clear': 'CLEAR FAILED',
     'manga.jobs.manage': 'MANAGE',

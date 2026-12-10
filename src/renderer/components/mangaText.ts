@@ -273,7 +273,7 @@ export function downloadablePicks(manga: LibraryManga | null, picked: readonly n
 
 export function activeJobCount(jobs: readonly MangaJob[]): number {
     return jobs.filter((job) => {
-        return job.status === 'queued' || job.status === 'running';
+        return job.status === 'queued' || job.status === 'running' || (job.status === 'error' && job.autoRetry !== undefined);
     }).length;
 }
 

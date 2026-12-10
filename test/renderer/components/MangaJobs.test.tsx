@@ -3,6 +3,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { MangaErrorCode } from '@shared/manga';
+import { formatShortTime } from '@renderer/components/dateFormat';
 import { MangaJobs } from '@renderer/components/MangaJobs';
 import { useAppStore } from '@renderer/store/appStore';
 import { useMangaStore } from '@renderer/store/mangaStore';
@@ -302,6 +303,58 @@ describe('MangaJobs clearing the failed ones', () => {
         expect(useMangaStore.getState().jobs.map((job) => {
             return job.chapterId;
         })).toEqual([3]);
+    });
+
+    it('shows the next automatic retry time and STOP RETRIES only for failed downloads with automatic retries, and hides CLEAR FAILED when nothing else is finished', async () => {
+        const user = userEvent.setup();
+        const nextAt = Date.UTC(2026, 5, 10, 15, 30);
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', timeZone: 'UTC' } });
+        useMangaStore.setState({
+            jobs: [
+                makeMangaJob({
+                    chapterId: 11,
+                    chapterName: 'Auto Chapter',
+                    status: 'error',
+                    error: { code: 'REQUEST_FAILED', message: 'timeout' },
+                    autoRetry: { nextAt, attempt: 2, max: 24 }
+                })
+            ]
+        });
+        const { rerender } = render(<MangaJobs />);
+        const expectedTime = formatShortTime(nextAt, 'en', 'UTC');
+        expect(screen.getByTestId('manga-job-auto-retry')).toHaveTextContent(`Next automatic retry at ${expectedTime} (2/24)`);
+        expect(screen.queryByRole('button', { name: 'CLEAR FAILED' })).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'STOP RETRIES' }));
+        expect(mock.api.manga.stopAutoRetry).toHaveBeenCalledWith(11);
+
+        act(() => {
+            useMangaStore.setState({
+                jobs: [
+                    makeMangaJob({ chapterId: 12, chapterName: 'Manual Failed', status: 'error', error: { code: 'REQUEST_FAILED', message: 'timeout' } }),
+                    makeMangaJob({ chapterId: 13, chapterName: 'Manual Cancelled', status: 'cancelled' })
+                ]
+            });
+        });
+        rerender(<MangaJobs />);
+        expect(screen.queryByTestId('manga-job-auto-retry')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'STOP RETRIES' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'CLEAR FAILED' })).toBeInTheDocument();
+    });
+
+    it('shows the held notice when the queue is paused and an automatic retry is pending', () => {
+        useMangaStore.setState({
+            queueHeld: true,
+            jobs: [
+                makeMangaJob({
+                    chapterId: 14,
+                    status: 'error',
+                    error: { code: 'REQUEST_FAILED', message: 'timeout' },
+                    autoRetry: { nextAt: Date.UTC(2026, 5, 10, 16, 0), attempt: 1, max: 24 }
+                })
+            ]
+        });
+        render(<MangaJobs />);
+        expect(screen.getByText('The downloads are paused: the chapters that wait start with RESUME ALL.')).toBeInTheDocument();
     });
 });
 

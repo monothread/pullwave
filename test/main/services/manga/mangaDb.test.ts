@@ -72,10 +72,10 @@ describe('MangaDb schema', () => {
         before.markDownloading(id, '/library/One Piece/Chapter 1.cbz');
         before.close();
         const old = new DatabaseSync(path);
-        old.exec('DROP INDEX chapter_output_path; PRAGMA user_version = 10;');
+        old.exec('DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; PRAGMA user_version = 10;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 1.cbz', id + 1)).toBe(true);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 1.cbz', id)).toBe(false);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 2.cbz', id + 1)).toBe(false);
@@ -83,7 +83,7 @@ describe('MangaDb schema', () => {
     });
 
     it('applies the migrations and remembers the version', () => {
-        expect(new MangaDb(':memory:').schemaVersion).toBe(11);
+        expect(new MangaDb(':memory:').schemaVersion).toBe(12);
     });
 
     it('keeps the library in a file and reads it again', () => {
@@ -93,7 +93,7 @@ describe('MangaDb schema', () => {
         first.close();
         expect(existsSync(path)).toBe(true);
         const second = new MangaDb(path);
-        expect(second.schemaVersion).toBe(11);
+        expect(second.schemaVersion).toBe(12);
         expect(second.getManga(saved.id)).toEqual(saved);
         second.close();
     });
@@ -354,10 +354,10 @@ describe('MangaDb states of a download', () => {
         before.markPaused(id);
         before.close();
         const old = new DatabaseSync(path);
-        old.exec('DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; ALTER TABLE chapter DROP COLUMN output_path; PRAGMA user_version = 8;');
+        old.exec('DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; ALTER TABLE chapter DROP COLUMN output_path; PRAGMA user_version = 8;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.pausedChapters().map((item) => {
             return [item.id, item.status];
         })).toEqual([[id, 'paused']]);
@@ -373,10 +373,10 @@ describe('MangaDb states of a download', () => {
         before.markFailed(id, 'error', { code: 'DISK', message: 'full' });
         before.close();
         const old = new DatabaseSync(path);
-        old.exec('DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; PRAGMA user_version = 9;');
+        old.exec('DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; PRAGMA user_version = 9;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.getChapter(id)?.error).toEqual({ code: 'DISK', message: 'full' });
         db.markFailed(id, 'error', { code: 'DISK', message: 'full again', details: { occurredAt: 7 } });
         expect(db.getChapter(id)?.error).toEqual({ code: 'DISK', message: 'full again', details: { occurredAt: 7 } });
@@ -502,7 +502,7 @@ describe('MangaDb the page of the manga on its site', () => {
             PRAGMA user_version = 2;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.list()).toEqual([{ id: 1, sourceId: 's', remoteId: 1, title: 'Old', thumbnailUrl: null, url: null, author: 'Someone', artist: null, description: null, genres: [], status: 'unknown', createdAt: 3, series: null, season: null, seasonName: null, groupIds: [], chapters: [] }]);
         db.close();
     });
@@ -1088,7 +1088,7 @@ describe('MangaDb when a chapter was put in the library', () => {
             PRAGMA user_version = 4;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.chaptersOf(1)[0]).toMatchObject({ remoteId: 5, addedAt: null });
         db.close();
     });
@@ -1193,7 +1193,7 @@ describe('MangaDb the cover that is kept', () => {
             PRAGMA user_version = 5;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.coverHash(1)).toBeNull();
         expect(db.coverless().map((item) => {
             return item.title;
@@ -1478,7 +1478,7 @@ describe('MangaDb the tables of the histories in a library made before them', ()
             PRAGMA user_version = 6;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(db.updates()).toEqual([]);
         expect(db.readingHistory()).toEqual([]);
         db.recordReading({ sourceId: 's', mangaRemoteId: 1, title: 'Old', thumbnailUrl: null, chapterRemoteId: 2, chapterName: '', chapterNumber: null, page: 0, pageCount: 1 });
@@ -1505,7 +1505,7 @@ describe('MangaDb the order of the groups in a library made before it', () => {
             PRAGMA user_version = 7;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(11);
+        expect(db.schemaVersion).toBe(12);
         expect(
             db.listGroups().map((group) => {
                 return group.name;
@@ -1517,5 +1517,164 @@ describe('MangaDb the order of the groups in a library made before it', () => {
         expect(db.moveGroup(favorites.id, 'down')).toBe(true);
         expect(db.listGroups()[1]).toEqual(favorites);
         db.close();
+    });
+});
+
+describe('MangaDb chapter auto-retry', () => {
+    it('adds the chapter_auto_retry table when upgrading from version 11', () => {
+        const path = join(makeTempDir(), 'v11.db');
+        const before = new MangaDb(path);
+        const manga = before.upsertManga(MANGA);
+        const ch = before.ensureChapter(manga.id, chapter(1));
+        before.close();
+        const raw = new DatabaseSync(path);
+        raw.exec('DROP TABLE chapter_auto_retry; PRAGMA user_version = 11;');
+        raw.close();
+
+        const upgraded = new MangaDb(path);
+        expect(upgraded.schemaVersion).toBe(12);
+        upgraded.enableAutoRetry(ch.id);
+        expect(upgraded.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 0, nextRetryAt: null });
+        upgraded.close();
+
+        const check = new DatabaseSync(path);
+        const columns = (check.prepare('PRAGMA table_info(chapter_auto_retry)').all() as Array<{ name: string }>).map((column) => {
+            return column.name;
+        });
+        expect(columns).toEqual(['chapter_id', 'attempts', 'next_retry_at']);
+        check.close();
+    });
+
+    it('enables, schedules, clears schedule, resets on re-enable and removes auto-retry records', () => {
+        const { db, manga } = setup();
+        const ch = db.ensureChapter(manga.id, chapter(1));
+        expect(db.getAutoRetry(ch.id)).toBeNull();
+
+        db.enableAutoRetry(ch.id);
+        expect(db.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 0, nextRetryAt: null });
+
+        db.scheduleAutoRetry(ch.id, 3, 99_000);
+        expect(db.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 3, nextRetryAt: 99_000 });
+
+        db.clearAutoRetrySchedule(ch.id);
+        expect(db.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 3, nextRetryAt: null });
+
+        db.enableAutoRetry(ch.id);
+        expect(db.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 0, nextRetryAt: null });
+
+        db.removeAutoRetry(ch.id);
+        expect(db.getAutoRetry(ch.id)).toBeNull();
+    });
+
+    it('returns only errored chapters with auto-retry ordered by manga, sourceOrder and id', () => {
+        const { db, manga } = setup();
+        const other = db.upsertManga({ ...MANGA, remoteId: 8, title: 'Bleach' });
+        const chLate = db.ensureChapter(manga.id, chapter(10, { sourceOrder: 20 }));
+        const chEarlyFirst = db.ensureChapter(manga.id, chapter(11, { sourceOrder: 5 }));
+        const chEarlySecond = db.ensureChapter(manga.id, chapter(15, { sourceOrder: 5 }));
+        const chManualError = db.ensureChapter(manga.id, chapter(16, { sourceOrder: 1 }));
+        const chDone = db.ensureChapter(manga.id, chapter(12, { sourceOrder: 1 }));
+        const chIncomplete = db.ensureChapter(manga.id, chapter(13, { sourceOrder: 2 }));
+        const chPaused = db.ensureChapter(manga.id, chapter(14, { sourceOrder: 3 }));
+        const chOther = db.ensureChapter(other.id, chapter(1, { sourceOrder: 1 }));
+
+        [chLate, chEarlyFirst, chEarlySecond, chDone, chIncomplete, chPaused, chOther].forEach((item) => {
+            db.enableAutoRetry(item.id);
+        });
+        db.markFailed(chLate.id, 'error', { code: 'REQUEST_FAILED', message: 'late' });
+        db.scheduleAutoRetry(chLate.id, 2, 20_000);
+        db.markFailed(chEarlyFirst.id, 'error', { code: 'EMPTY_CHAPTER', message: 'early 1' });
+        db.scheduleAutoRetry(chEarlyFirst.id, 1, 10_000);
+        db.markFailed(chEarlySecond.id, 'error', { code: 'EMPTY_CHAPTER', message: 'early 2' });
+        db.scheduleAutoRetry(chEarlySecond.id, 1, 12_000);
+        db.markFailed(chManualError.id, 'error', { code: 'REQUEST_FAILED', message: 'manual' });
+        db.markDone(chDone.id, '/m/12.cbz', 100, 5);
+        db.markIncomplete(chIncomplete.id, '/m/13.cbz', 100, 5);
+        db.markPaused(chPaused.id);
+        db.markFailed(chOther.id, 'error', { code: 'IMAGE', message: 'bad' });
+
+        expect(
+            db.autoRetryChapters().map((entry) => {
+                return {
+                    id: entry.chapter.id,
+                    status: entry.chapter.status,
+                    error: entry.chapter.error,
+                    retry: entry.retry
+                };
+            })
+        ).toEqual([
+            {
+                id: chEarlyFirst.id,
+                status: 'error',
+                error: { code: 'EMPTY_CHAPTER', message: 'early 1' },
+                retry: { chapterId: chEarlyFirst.id, attempts: 1, nextRetryAt: 10_000 }
+            },
+            {
+                id: chEarlySecond.id,
+                status: 'error',
+                error: { code: 'EMPTY_CHAPTER', message: 'early 2' },
+                retry: { chapterId: chEarlySecond.id, attempts: 1, nextRetryAt: 12_000 }
+            },
+            {
+                id: chLate.id,
+                status: 'error',
+                error: { code: 'REQUEST_FAILED', message: 'late' },
+                retry: { chapterId: chLate.id, attempts: 2, nextRetryAt: 20_000 }
+            },
+            {
+                id: chOther.id,
+                status: 'error',
+                error: { code: 'IMAGE', message: 'bad' },
+                retry: { chapterId: chOther.id, attempts: 0, nextRetryAt: null }
+            }
+        ]);
+    });
+
+    it('prunes auto-retry rows for done, incomplete and cancelled chapters while keeping errored, queued and paused ones', () => {
+        const { db, manga } = setup();
+        const chError = db.ensureChapter(manga.id, chapter(1));
+        const chQueued = db.ensureChapter(manga.id, chapter(2));
+        const chPaused = db.ensureChapter(manga.id, chapter(3));
+        const chDone = db.ensureChapter(manga.id, chapter(4));
+        const chIncomplete = db.ensureChapter(manga.id, chapter(5));
+        const chCancelled = db.ensureChapter(manga.id, chapter(6));
+
+        [chError, chQueued, chPaused, chDone, chIncomplete, chCancelled].forEach((item) => {
+            db.enableAutoRetry(item.id);
+        });
+        db.markFailed(chError.id, 'error', { code: 'REQUEST_FAILED', message: 'err' });
+        db.markQueued(chQueued.id);
+        db.markPaused(chPaused.id);
+        db.markDone(chDone.id, '/m/4.cbz', 10, 1);
+        db.markIncomplete(chIncomplete.id, '/m/5.cbz', 10, 1);
+        db.markFailed(chCancelled.id, 'cancelled', null);
+
+        db.pruneFinishedAutoRetries();
+
+        expect(db.getAutoRetry(chError.id)).toEqual({ chapterId: chError.id, attempts: 0, nextRetryAt: null });
+        expect(db.getAutoRetry(chQueued.id)).toEqual({ chapterId: chQueued.id, attempts: 0, nextRetryAt: null });
+        expect(db.getAutoRetry(chPaused.id)).toEqual({ chapterId: chPaused.id, attempts: 0, nextRetryAt: null });
+        expect(db.getAutoRetry(chDone.id)).toBeNull();
+        expect(db.getAutoRetry(chIncomplete.id)).toBeNull();
+        expect(db.getAutoRetry(chCancelled.id)).toBeNull();
+    });
+
+    it('cascades deletion of auto-retry rows when a manga is removed or chapters are dropped in source migration', () => {
+        const { db, manga } = setup();
+        const chKeep = db.ensureChapter(manga.id, chapter(1));
+        const chDrop = db.ensureChapter(manga.id, chapter(2));
+        db.enableAutoRetry(chKeep.id);
+        db.enableAutoRetry(chDrop.id);
+
+        db.moveToSource(manga.id, {
+            manga: { remoteId: 77, sourceId: '999', title: 'One Piece', thumbnailUrl: null },
+            details: null,
+            chapters: [chapter(1)]
+        });
+        expect(db.getAutoRetry(chDrop.id)).toBeNull();
+        expect(db.getAutoRetry(chKeep.id)).toEqual({ chapterId: chKeep.id, attempts: 0, nextRetryAt: null });
+
+        db.removeManga(manga.id);
+        expect(db.getAutoRetry(chKeep.id)).toBeNull();
     });
 });

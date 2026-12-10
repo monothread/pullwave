@@ -257,6 +257,15 @@ export type MangaRetitleFailure = 'invalid' | 'not-found' | 'busy' | 'conflict' 
 
 export type MangaRetitleResponse = { ok: true; manga: LibraryManga } | { ok: false; reason: MangaRetitleFailure };
 
+export const MANGA_AUTO_RETRY_INTERVAL_MS = 60 * 60 * 1000;
+export const MANGA_AUTO_RETRY_MAX_ATTEMPTS = 24;
+
+export interface MangaAutoRetry {
+    nextAt: number;
+    attempt: number;
+    max: number;
+}
+
 export interface MangaJob {
     chapterId: number;
     mangaId: number;
@@ -271,6 +280,7 @@ export interface MangaJob {
     etaSeconds: number | null;
     error: MangaError | null;
     missingPages: number;
+    autoRetry?: MangaAutoRetry;
 }
 
 export interface MangaDownloadRequest {
@@ -460,6 +470,7 @@ export interface MangaApi {
     jobs: () => Promise<MangaJob[]>;
     cancel: (chapterId: number) => Promise<void>;
     retry: (chapterId: number) => Promise<void>;
+    stopAutoRetry: (chapterId: number) => Promise<void>;
     repairChapter: (chapterId: number, pageIndex: number | null) => Promise<MangaResult<MangaRepairResult>>;
     pause: (chapterId: number) => Promise<void>;
     resume: (chapterId: number) => Promise<void>;

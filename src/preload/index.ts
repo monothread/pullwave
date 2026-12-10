@@ -98,6 +98,9 @@ const manga: CyberApi['manga'] = {
     retry: (chapterId) => {
         return ipcRenderer.invoke(IPC.mangaRetry, chapterId);
     },
+    stopAutoRetry: (chapterId) => {
+        return ipcRenderer.invoke(IPC.mangaStopAutoRetry, chapterId);
+    },
     repairChapter: (chapterId, pageIndex) => {
         return ipcRenderer.invoke(IPC.mangaRepairChapter, chapterId, pageIndex);
     },

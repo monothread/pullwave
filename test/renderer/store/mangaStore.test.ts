@@ -1253,13 +1253,15 @@ describe('mangaStore library and jobs', () => {
         expect(mock.api.manga.library).toHaveBeenCalledTimes(2);
     });
 
-    it('cancels, retries, pauses and resumes a download', async () => {
+    it('cancels, retries, stops auto-retry, pauses and resumes a download', async () => {
         await state().cancelJob(1);
         await state().retryJob(2);
+        await state().stopAutoRetry(5);
         await state().pauseJob(3);
         await state().resumeJob(4);
         expect(mock.api.manga.cancel).toHaveBeenCalledWith(1);
         expect(mock.api.manga.retry).toHaveBeenCalledWith(2);
+        expect(mock.api.manga.stopAutoRetry).toHaveBeenCalledWith(5);
         expect(mock.api.manga.pause).toHaveBeenCalledWith(3);
         expect(mock.api.manga.resume).toHaveBeenCalledWith(4);
     });
@@ -1308,19 +1310,29 @@ describe('mangaStore library and jobs', () => {
         expect(mock.api.manga.resumeAll).not.toHaveBeenCalled();
     });
 
-    it('clears the downloads that are over and keeps the others', async () => {
+    it('clears the downloads that are over and keeps the others and pending auto-retries', async () => {
         useMangaStore.setState({
-            jobs: (['queued', 'running', 'paused', 'error', 'cancelled'] as const).map((status, index) => {
-                return makeMangaJob({ chapterId: index + 1, status });
-            })
+            jobs: [
+                makeMangaJob({ chapterId: 1, status: 'queued' }),
+                makeMangaJob({ chapterId: 2, status: 'running' }),
+                makeMangaJob({ chapterId: 3, status: 'paused' }),
+                makeMangaJob({ chapterId: 4, status: 'error' }),
+                makeMangaJob({ chapterId: 5, status: 'cancelled' }),
+                makeMangaJob({ chapterId: 6, status: 'error', autoRetry: { nextAt: 1000, attempt: 1, max: 24 } })
+            ]
         });
         await state().clearFinishedJobs();
         expect(mock.api.manga.clearFinished).toHaveBeenCalledTimes(1);
         expect(
             state().jobs.map((job) => {
-                return job.status;
+                return [job.chapterId, job.status];
             })
-        ).toEqual(['queued', 'running', 'paused']);
+        ).toEqual([
+            [1, 'queued'],
+            [2, 'running'],
+            [3, 'paused'],
+            [6, 'error']
+        ]);
     });
 });
 

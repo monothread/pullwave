@@ -156,11 +156,14 @@ describe('library helpers', () => {
         expect(chapterState(null, 11)).toBeNull();
     });
 
-    it('counts the downloads that are waiting or going on', () => {
-        const jobs = (['queued', 'running', 'paused', 'done', 'error', 'cancelled'] as const).map((status, index) => {
-            return makeMangaJob({ chapterId: index + 1, status });
-        });
-        expect(activeJobCount(jobs)).toBe(2);
+    it('counts the downloads that are waiting, going on, or awaiting automatic retry', () => {
+        const jobs = [
+            ...(['queued', 'running', 'paused', 'done', 'error', 'cancelled'] as const).map((status, index) => {
+                return makeMangaJob({ chapterId: index + 1, status });
+            }),
+            makeMangaJob({ chapterId: 7, status: 'error', autoRetry: { nextAt: 1000, attempt: 1, max: 24 } })
+        ];
+        expect(activeJobCount(jobs)).toBe(3);
         expect(activeJobCount([])).toBe(0);
     });
 });

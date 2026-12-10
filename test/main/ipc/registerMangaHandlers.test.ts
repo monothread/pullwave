@@ -80,6 +80,7 @@ const MANGA_CHANNELS = [
     IPC.mangaImportLibrary,
     IPC.mangaRepairChapter,
     IPC.mangaRetry,
+    IPC.mangaStopAutoRetry,
     IPC.mangaSourcePreferenceSet,
     IPC.mangaSourceFilters,
     IPC.mangaReadPages,
@@ -362,7 +363,7 @@ describe('registerMangaHandlers', () => {
         expect(ipc.call(IPC.mangaLibrary)).toEqual([]);
         expect(ipc.call(IPC.mangaJobs)).toEqual([]);
         expect(ipc.call(IPC.mangaQueueHeld)).toBe(false);
-        [IPC.mangaDownloadMissing, IPC.mangaCancel, IPC.mangaRetry, IPC.mangaPause, IPC.mangaResume, IPC.mangaPauseAll, IPC.mangaResumeAll, IPC.mangaPauseMangas, IPC.mangaResumeMangas, IPC.mangaCancelMangas, IPC.mangaClearFinished, IPC.mangaRemoveDownload, IPC.mangaRemoveManga, IPC.mangaOpenFolder].forEach((channel) => {
+        [IPC.mangaDownloadMissing, IPC.mangaCancel, IPC.mangaRetry, IPC.mangaStopAutoRetry, IPC.mangaPause, IPC.mangaResume, IPC.mangaPauseAll, IPC.mangaResumeAll, IPC.mangaPauseMangas, IPC.mangaResumeMangas, IPC.mangaCancelMangas, IPC.mangaClearFinished, IPC.mangaRemoveDownload, IPC.mangaRemoveManga, IPC.mangaOpenFolder].forEach((channel) => {
             expect(ipc.call(channel)).toBeUndefined();
         });
     });
@@ -685,18 +686,23 @@ describe('the library channels', () => {
         const spies = {
             cancel: vi.spyOn(queue, 'cancel'),
             retry: vi.spyOn(queue, 'retry'),
+            stopAutoRetry: vi.spyOn(queue, 'stopAutoRetry'),
             pause: vi.spyOn(queue, 'pause'),
             resume: vi.spyOn(queue, 'resume')
         };
         const id = db.chaptersOf(1)[0]!.id;
         call(IPC.mangaCancel, id);
         call(IPC.mangaRetry, id);
+        call(IPC.mangaStopAutoRetry, id);
         call(IPC.mangaPause, id);
         call(IPC.mangaResume, id);
         call(IPC.mangaCancel, 'x');
+        call(IPC.mangaStopAutoRetry, 'x');
+        call(IPC.mangaStopAutoRetry, 0);
         call(IPC.mangaPause, 0);
         expect(spies.cancel.mock.calls).toEqual([[id]]);
         expect(spies.retry.mock.calls).toEqual([[id]]);
+        expect(spies.stopAutoRetry.mock.calls).toEqual([[id]]);
         expect(spies.pause.mock.calls).toEqual([[id]]);
         expect(spies.resume.mock.calls).toEqual([[id]]);
     });
@@ -868,10 +874,13 @@ describe('the site and the folder of the mangas', () => {
         expect(call(IPC.mangaDownload, REQUEST)).toBeNull();
         call(IPC.mangaDownloadMissing, [1]);
         expect(repair.repairMissing).not.toHaveBeenCalled();
+        const stopSpy = vi.spyOn(queue, 'stopAutoRetry');
         call(IPC.mangaRetry, 1);
         call(IPC.mangaResume, 1);
         call(IPC.mangaRemoveDownload, 1);
         call(IPC.mangaRemoveManga, 1);
+        call(IPC.mangaStopAutoRetry, 1);
+        expect(stopSpy.mock.calls).toEqual([[1]]);
         expect(downloads).toEqual([]);
         expect(queue.list()).toEqual([]);
         expect(db.list()).toEqual([]);
@@ -1271,6 +1280,25 @@ describe('series, groups and the move to another source', () => {
             finish({ ok: false, reason: 'cancelled' });
             await moving;
             await expect(context.call(IPC.mangaMigrateSource, { mangaId: id, target: TARGET })).resolves.toMatchObject({ ok: true });
+        });
+
+        it('forgets dropped chapters with pending auto-retries from the queue when migrating source', async () => {
+            const context = setup();
+            const id = withChapters(context);
+            context.db.registerChapters(id, [chapter(99)]);
+            const droppedId = context.db.findChapter(id, 99)!.id;
+            context.db.enableAutoRetry(droppedId);
+            context.db.markFailed(droppedId, 'error', { code: 'EMPTY_CHAPTER', message: 'none' });
+            context.db.scheduleAutoRetry(droppedId, 1, Date.now() + 60_000);
+            context.queue.restore();
+            expect(context.queue.list()).toEqual([expect.objectContaining({ chapterId: droppedId, status: 'error', autoRetry: expect.objectContaining({ attempt: 1, max: 24 }) })]);
+
+            const stopSpy = vi.spyOn(context.queue, 'stopAutoRetry');
+            const forgetSpy = vi.spyOn(context.queue, 'forget');
+            await expect(context.call(IPC.mangaMigrateSource, { mangaId: id, target: TARGET })).resolves.toMatchObject({ ok: true, dropped: 2 });
+            expect(stopSpy.mock.calls).toEqual([[droppedId]]);
+            expect(forgetSpy.mock.calls).toEqual([[[droppedId]]]);
+            expect(context.queue.list()).toEqual([]);
         });
     });
 

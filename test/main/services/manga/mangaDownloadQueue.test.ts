@@ -1,3 +1,4 @@
+import { MANGA_AUTO_RETRY_INTERVAL_MS, MANGA_AUTO_RETRY_MAX_ATTEMPTS } from '@shared/manga';
 import type { MangaChapter, MangaDetails, MangaDownloadRequest, MangaError, MangaJob, MangaOutputFormat } from '@shared/manga';
 import type { ChapterDownloadHandle, ChapterDownloadOptions, ChapterRunResult, ChapterDownloadResult } from '@main/services/manga/mangaChapterDownloader';
 import { MangaDb } from '@main/services/manga/mangaDb';
@@ -36,7 +37,16 @@ function request(chapters: MangaChapter[], overrides: Partial<MangaDownloadReque
 
 function setup(
     settings: Partial<MangaQueueSettings> = {},
-    system: { platform?: NodeJS.Platform; existing?: string[]; failDirectory?: boolean; pages?: Record<string, number>; db?: MangaDb; limits?: MangaDownloadLimits | null } = {}
+    system: {
+        platform?: NodeJS.Platform;
+        existing?: string[];
+        failDirectory?: boolean;
+        pages?: Record<string, number>;
+        db?: MangaDb;
+        limits?: MangaDownloadLimits | null;
+        autoRetryIntervalMs?: number;
+        autoRetryMaxAttempts?: number;
+    } = {}
 ) {
     const db =
         system.db ??
@@ -100,6 +110,8 @@ function setup(
         now: () => {
             return clock.now;
         },
+        ...(system.autoRetryIntervalMs === undefined ? {} : { autoRetryIntervalMs: system.autoRetryIntervalMs }),
+        ...(system.autoRetryMaxAttempts === undefined ? {} : { autoRetryMaxAttempts: system.autoRetryMaxAttempts }),
         ...(system.limits === null ? {} : { limits: system.limits ?? { sources: 2, perSource: 1 } })
     });
     return { db, queue, downloads, updates, removed, ensured, state, counted, heldChanges, clock };
@@ -1762,5 +1774,523 @@ describe('MangaDownloadQueue pause, resume and cancel by manga', () => {
             expect(queue.list()).toEqual(before);
             expect(downloads[0]?.cancel).toHaveBeenCalledTimes(1);
         });
+    });
+});
+
+describe('MangaDownloadQueue automatic retries for new chapters', () => {
+    const FAILURE: Result = { status: 'error', error: { code: 'EMPTY_CHAPTER', message: 'no pages yet' } };
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('uses 1 hour interval and 24 max attempts by default', () => {
+        expect(MANGA_AUTO_RETRY_INTERVAL_MS).toBe(60 * 60 * 1000);
+        expect(MANGA_AUTO_RETRY_MAX_ATTEMPTS).toBe(24);
+    });
+
+    it('does not schedule automatic retries for manual enqueue or downloadMissing failures', async () => {
+        vi.useFakeTimers();
+        const { queue, downloads, db } = setup();
+        queue.enqueue(request([chapter(1)]));
+        const ch1 = db.findChapter(1, 1)!.id;
+        downloads[0]?.finish(FAILURE);
+        await flush();
+
+        expect(queue.list()[0]).toMatchObject({ chapterId: ch1, status: 'error' });
+        expect(queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(db.getAutoRetry(ch1)).toBeNull();
+
+        const other = db.upsertManga({ remoteId: 8, sourceId: 'src-b', title: 'Bleach', thumbnailUrl: null });
+        db.registerChapters(other.id, [chapter(2)]);
+        const ch2 = db.findChapter(other.id, 2)!.id;
+        queue.downloadMissing([other.id]);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.chapterRemoteId).toBe(2);
+        downloads[1]?.finish(FAILURE);
+        await flush();
+
+        const job2 = queue.list().find((job) => {
+            return job.chapterId === ch2;
+        });
+        expect(job2).toMatchObject({ chapterId: ch2, status: 'error' });
+        expect(job2?.autoRetry).toBeUndefined();
+        expect(db.getAutoRetry(ch2)).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(MANGA_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(2);
+    });
+
+    it('does not enable auto-retry for chapters already done, incomplete or active when downloadChapters is called', () => {
+        const { queue, downloads, db } = setup();
+        const manga = db.upsertManga({ remoteId: 7, sourceId: 'src-a', title: 'One Piece', thumbnailUrl: null });
+        db.registerChapters(manga.id, [chapter(1), chapter(2), chapter(3)]);
+        const chDone = db.findChapter(manga.id, 1)!.id;
+        const chIncomplete = db.findChapter(manga.id, 2)!.id;
+        const chActive = db.findChapter(manga.id, 3)!.id;
+        db.markDone(chDone, '/m/1.cbz', 10, 1);
+        db.markIncomplete(chIncomplete, '/m/2.cbz', 10, 2);
+        queue.enqueue(request([chapter(3)]));
+
+        queue.downloadChapters(manga.id, [1, 2, 3]);
+
+        expect(db.getAutoRetry(chDone)).toBeNull();
+        expect(db.getAutoRetry(chIncomplete)).toBeNull();
+        expect(db.getAutoRetry(chActive)).toBeNull();
+        expect(downloads).toHaveLength(1);
+    });
+
+    it('retries failed new-chapter downloads hourly up to the max attempts and stops afterwards', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1)]);
+        const { queue, downloads, updates, clock } = setup({}, { db, autoRetryIntervalMs: 60_000, autoRetryMaxAttempts: 2 });
+        clock.now = 10_000;
+        const chapterId = db.findChapter(mangaId, 1)!.id;
+
+        queue.downloadChapters(mangaId, [1]);
+        expect(downloads).toHaveLength(1);
+
+        downloads[0]?.finish(FAILURE);
+        await flush();
+        expect(queue.list()).toEqual([
+            expect.objectContaining({
+                chapterId,
+                status: 'error',
+                error: FAILURE.error,
+                autoRetry: { nextAt: 70_000, attempt: 1, max: 2 }
+            })
+        ]);
+        expect(db.getAutoRetry(chapterId)).toEqual({ chapterId, attempts: 1, nextRetryAt: 70_000 });
+
+        clock.now = 69_999;
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(downloads).toHaveLength(1);
+
+        clock.now = 70_000;
+        await vi.advanceTimersByTimeAsync(1);
+        expect(downloads).toHaveLength(2);
+        expect(db.getAutoRetry(chapterId)).toEqual({ chapterId, attempts: 1, nextRetryAt: null });
+
+        downloads[1]?.finish(FAILURE);
+        await flush();
+        expect(queue.list()[0]?.autoRetry).toEqual({ nextAt: 130_000, attempt: 2, max: 2 });
+
+        clock.now = 130_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(3);
+
+        downloads[2]?.finish(FAILURE);
+        await flush();
+        expect(queue.list()[0]?.status).toBe('error');
+        expect(queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(updates.at(-1)?.autoRetry).toBeUndefined();
+        expect(db.getAutoRetry(chapterId)).toBeNull();
+
+        clock.now = 500_000;
+        await vi.advanceTimersByTimeAsync(370_000);
+        expect(downloads).toHaveLength(3);
+    });
+
+    it('clears auto-retry when a retry finishes as done or incomplete', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads, clock } = setup({}, { db, limits: { sources: 2, perSource: 2 }, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+        const ch2 = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [1, 2]);
+        downloads[0]?.finish(FAILURE);
+        downloads[1]?.finish(FAILURE);
+        await flush();
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 1, nextRetryAt: 61_000 });
+        expect(db.getAutoRetry(ch2)).toEqual({ chapterId: ch2, attempts: 1, nextRetryAt: 61_000 });
+
+        clock.now = 61_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(4);
+
+        downloads[2]?.finish({ status: 'done', value: { filePath: '/m/1.cbz', sizeBytes: 10, pageCount: 3, missingPages: [] } });
+        downloads[3]?.finish({ status: 'done', value: { filePath: '/m/2.cbz', sizeBytes: 10, pageCount: 3, missingPages: [2] } });
+        await flush();
+
+        expect(db.getAutoRetry(ch1)).toBeNull();
+        expect(db.getAutoRetry(ch2)).toBeNull();
+        expect(queue.list()).toEqual([]);
+    });
+
+    it('stops automatic retries on demand, updates the card and allows clearing it afterwards', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads, updates, clock } = setup({}, { db, limits: { sources: 2, perSource: 2 }, autoRetryIntervalMs: 60_000 });
+        clock.now = 5000;
+        const chAuto = db.findChapter(mangaId, 1)!.id;
+        const chManual = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [1]);
+        queue.downloadMissing([mangaId]);
+        downloads[0]?.finish(FAILURE);
+        downloads[1]?.finish(FAILURE);
+        await flush();
+
+        queue.clearFinished();
+        expect(
+            queue.list().map((job) => {
+                return job.chapterId;
+            })
+        ).toEqual([chAuto]);
+        expect(db.getAutoRetry(chManual)).toBeNull();
+
+        queue.stopAutoRetry(999);
+        queue.stopAutoRetry(chAuto);
+        expect(db.getAutoRetry(chAuto)).toBeNull();
+        expect(queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(updates.at(-1)).toMatchObject({ chapterId: chAuto, status: 'error' });
+        expect(updates.at(-1)?.autoRetry).toBeUndefined();
+
+        clock.now = 120_000;
+        await vi.advanceTimersByTimeAsync(115_000);
+        expect(downloads).toHaveLength(2);
+
+        queue.clearFinished();
+        expect(queue.list()).toEqual([]);
+    });
+
+    it('supports manual retry while auto-retry is pending and cancels auto-retry on cancel or forget', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2), chapter(3)]);
+        const { queue, downloads, clock } = setup({}, { db, limits: { sources: 3, perSource: 3 }, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+        const ch2 = db.findChapter(mangaId, 2)!.id;
+        const ch3 = db.findChapter(mangaId, 3)!.id;
+
+        queue.downloadChapters(mangaId, [1, 2, 3]);
+        downloads[0]?.finish(FAILURE);
+        downloads[1]?.finish(FAILURE);
+        await flush();
+
+        queue.retry(ch1);
+        expect(downloads).toHaveLength(4);
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 1, nextRetryAt: null });
+
+        queue.cancel(ch2);
+        expect(db.getAutoRetry(ch2)).toBeNull();
+        expect(
+            queue.list().find((job) => {
+                return job.chapterId === ch2;
+            })?.autoRetry
+        ).toBeUndefined();
+
+        queue.cancel(ch3);
+        downloads[2]?.finish({ status: 'cancelled' });
+        await flush();
+        expect(db.getAutoRetry(ch3)).toBeNull();
+
+        downloads[3]?.finish(FAILURE);
+        await flush();
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 2, nextRetryAt: 61_000 });
+
+        queue.forget([ch1]);
+        expect(db.getAutoRetry(ch1)).toBeNull();
+        clock.now = 200_000;
+        await vi.advanceTimersByTimeAsync(199_000);
+        expect(downloads).toHaveLength(4);
+    });
+
+    it('defers due automatic retries while paused or moving folders and flushes them once both clear', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1)]);
+        const { queue, downloads, clock } = setup({}, { db, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+
+        queue.downloadChapters(mangaId, [1]);
+        downloads[0]?.finish(FAILURE);
+        await flush();
+
+        queue.pauseAll();
+        queue.setFoldersMoving(true);
+        clock.now = 61_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(1);
+
+        queue.setFoldersMoving(false);
+        expect(downloads).toHaveLength(1);
+
+        queue.resumeAll();
+        expect(downloads).toHaveLength(2);
+
+        downloads[1]?.finish(FAILURE);
+        await flush();
+
+        queue.setFoldersMoving(true);
+        clock.now = 121_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(2);
+
+        queue.setFoldersMoving(false);
+        expect(downloads).toHaveLength(3);
+    });
+
+    it('restores scheduled, overdue and interrupted auto-retries on startup and prunes finished or exhausted ones', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2), chapter(3), chapter(4), chapter(5), chapter(6)]);
+        const chFuture = db.findChapter(mangaId, 1)!.id;
+        const chOverdue = db.findChapter(mangaId, 2)!.id;
+        const chInterrupted = db.findChapter(mangaId, 3)!.id;
+        const chExhausted = db.findChapter(mangaId, 4)!.id;
+        const chOverMax = db.findChapter(mangaId, 5)!.id;
+        const chIncomplete = db.findChapter(mangaId, 6)!.id;
+
+        [chFuture, chOverdue, chInterrupted, chExhausted, chOverMax, chIncomplete].forEach((id) => {
+            db.enableAutoRetry(id);
+        });
+        db.markFailed(chFuture, 'error', { code: 'REQUEST_FAILED', message: 'later' });
+        db.scheduleAutoRetry(chFuture, 1, 120_000);
+
+        db.markFailed(chOverdue, 'error', { code: 'REQUEST_FAILED', message: 'overdue' });
+        db.scheduleAutoRetry(chOverdue, 2, 50_000);
+
+        db.markDownloading(chInterrupted, '/m/3.cbz');
+        db.failInterrupted();
+
+        db.markFailed(chExhausted, 'error', { code: 'REQUEST_FAILED', message: 'done trying' });
+        db.scheduleAutoRetry(chExhausted, 3, 120_000);
+        db.clearAutoRetrySchedule(chExhausted);
+
+        db.markFailed(chOverMax, 'error', { code: 'REQUEST_FAILED', message: 'too many' });
+        db.scheduleAutoRetry(chOverMax, 4, 120_000);
+
+        db.markIncomplete(chIncomplete, '/m/6.cbz', 10, 2);
+
+        const { queue, downloads, clock } = setup({}, { db, limits: { sources: 3, perSource: 3 }, autoRetryIntervalMs: 60_000, autoRetryMaxAttempts: 3 });
+        clock.now = 100_000;
+        queue.restore();
+
+        expect(
+            queue.list().map((job) => {
+                return { chapterId: job.chapterId, status: job.status, autoRetry: job.autoRetry };
+            })
+        ).toEqual([
+            { chapterId: chFuture, status: 'error', autoRetry: { nextAt: 120_000, attempt: 1, max: 3 } },
+            { chapterId: chOverdue, status: 'error', autoRetry: { nextAt: 50_000, attempt: 2, max: 3 } },
+            { chapterId: chInterrupted, status: 'error', autoRetry: { nextAt: 160_000, attempt: 1, max: 3 } }
+        ]);
+        expect(db.getAutoRetry(chExhausted)).toBeNull();
+        expect(db.getAutoRetry(chOverMax)).toBeNull();
+        expect(db.getAutoRetry(chIncomplete)).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(
+            downloads.map((item) => {
+                return item.options.chapterRemoteId;
+            })
+        ).toEqual([2]);
+
+        clock.now = 120_000;
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(
+            downloads.map((item) => {
+                return item.options.chapterRemoteId;
+            })
+        ).toEqual([2, 1]);
+
+        clock.now = 160_000;
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(
+            downloads.map((item) => {
+                return item.options.chapterRemoteId;
+            })
+        ).toEqual([2, 1, 3]);
+    });
+
+    it('preserves an in-flight auto-retry chapter on graceful shutdown, clears output_path and cancels armed retry timers', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads, clock } = setup({ mangaFormat: 'cbz' }, { db, limits: { sources: 2, perSource: 2 }, autoRetryIntervalMs: 60_000 });
+        clock.now = 10_000;
+        const chAuto = db.findChapter(mangaId, 1)!.id;
+        const chManual = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [1]);
+        queue.downloadMissing([mangaId]);
+        expect(downloads).toHaveLength(2);
+        expect(db.outputPathOf(chAuto)).toBe(`${ONE_PIECE}/Chapter 1.cbz`);
+
+        const closing = queue.shutdown(500);
+        downloads[0]?.finish({ status: 'cancelled' });
+        downloads[1]?.finish({ status: 'cancelled' });
+        await flush();
+        await closing;
+
+        expect(db.getChapter(chAuto)?.status).toBe('downloading');
+        expect(db.outputPathOf(chAuto)).toBeNull();
+        expect(db.getAutoRetry(chAuto)).toEqual({ chapterId: chAuto, attempts: 0, nextRetryAt: null });
+        expect(db.getChapter(chManual)?.status).toBe('cancelled');
+
+        db.failInterrupted();
+        const next = setup({ mangaDirectory: '/new-root', mangaFormat: 'folder' }, { db, autoRetryIntervalMs: 60_000 });
+        next.clock.now = 20_000;
+        next.queue.restore();
+        expect(next.queue.list()).toEqual([
+            expect.objectContaining({
+                chapterId: chAuto,
+                status: 'error',
+                autoRetry: { nextAt: 80_000, attempt: 1, max: 24 }
+            })
+        ]);
+        const closingNext = next.queue.shutdown(0);
+        await vi.advanceTimersByTimeAsync(0);
+        await closingNext;
+
+        next.clock.now = 200_000;
+        await vi.advanceTimersByTimeAsync(180_000);
+        expect(next.downloads).toEqual([]);
+
+        const third = setup({ mangaDirectory: '/new-root', mangaFormat: 'folder' }, { db, autoRetryIntervalMs: 60_000 });
+        third.clock.now = 80_000;
+        third.queue.restore();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(third.downloads).toHaveLength(1);
+        expect(third.downloads[0]?.options.outputPath).toBe('/new-root/One Piece/Chapter 1');
+    });
+
+    it('runs MAX_TRIES immediate retries on transient failures before scheduling hourly retry and resets immediate tries on each hourly retry', async () => {
+        vi.useFakeTimers();
+        const transient: Result = { status: 'error', error: { code: 'REQUEST_FAILED', message: '502' } };
+        const { db, mangaId } = libraryWith([chapter(1)]);
+        const { queue, downloads, clock } = setup({}, { db, autoRetryIntervalMs: 60_000, autoRetryMaxAttempts: 2 });
+        clock.now = 10_000;
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+
+        queue.downloadChapters(mangaId, [1]);
+        for (let attempt = 0; attempt < MAX_TRIES; attempt += 1) {
+            downloads[attempt]?.finish(transient);
+            await flush();
+        }
+        expect(downloads).toHaveLength(MAX_TRIES);
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 1, nextRetryAt: 70_000 });
+
+        clock.now = 70_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(MAX_TRIES + 1);
+        for (let attempt = 0; attempt < MAX_TRIES; attempt += 1) {
+            downloads[MAX_TRIES + attempt]?.finish(transient);
+            await flush();
+        }
+        expect(downloads).toHaveLength(MAX_TRIES * 2);
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 2, nextRetryAt: 130_000 });
+    });
+
+    it('clears auto-retry immediately when cancelling a running chapter so a concurrent shutdown or error cannot resurrect it', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads } = setup({}, { db, limits: { sources: 2, perSource: 2 }, autoRetryIntervalMs: 60_000 });
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+        const ch2 = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [1, 2]);
+        queue.cancel(ch1);
+        expect(db.getAutoRetry(ch1)).toBeNull();
+        queue.cancel(ch2);
+        expect(db.getAutoRetry(ch2)).toBeNull();
+
+        const closing = queue.shutdown(500);
+        downloads[0]?.finish({ status: 'cancelled' });
+        downloads[1]?.finish(FAILURE);
+        await flush();
+        await closing;
+
+        expect(db.getChapter(ch1)?.status).toBe('cancelled');
+        expect(db.getAutoRetry(ch1)).toBeNull();
+        expect(db.getAutoRetry(ch2)).toBeNull();
+    });
+
+    it('clears deferred auto-retries and running auto-retries when stopAutoRetry is called, and resets attempts when downloadChapters is called again', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads, clock } = setup({}, { db, limits: { sources: 2, perSource: 2 }, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+        const ch2 = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [1, 2]);
+        downloads[0]?.finish(FAILURE);
+        await flush();
+        queue.stopAutoRetry(ch2);
+        downloads[1]?.finish(FAILURE);
+        await flush();
+        expect(db.getAutoRetry(ch2)).toBeNull();
+        expect(
+            queue.list().find((job) => {
+                return job.chapterId === ch2;
+            })?.autoRetry
+        ).toBeUndefined();
+
+        queue.pauseAll();
+        clock.now = 61_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        queue.stopAutoRetry(ch1);
+        queue.resumeAll();
+        expect(downloads).toHaveLength(2);
+
+        queue.downloadChapters(mangaId, [1]);
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 0, nextRetryAt: null });
+        downloads[2]?.finish(FAILURE);
+        await flush();
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 1, nextRetryAt: 121_000 });
+
+        queue.downloadChapters(mangaId, [1]);
+        expect(db.getAutoRetry(ch1)).toEqual({ chapterId: ch1, attempts: 0, nextRetryAt: null });
+        expect(downloads).toHaveLength(4);
+    });
+
+    it('clears autoRetry from the job and notifies listeners if a chapter was completed externally before its timer fired', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1)]);
+        const { queue, downloads, updates, clock } = setup({}, { db, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+        const ch1 = db.findChapter(mangaId, 1)!.id;
+
+        queue.downloadChapters(mangaId, [1]);
+        downloads[0]?.finish(FAILURE);
+        await flush();
+        expect(queue.list()[0]?.autoRetry).toEqual({ nextAt: 61_000, attempt: 1, max: 24 });
+
+        db.markDone(ch1, '/imported/Chapter 1.cbz', 100, 3);
+        clock.now = 61_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(downloads).toHaveLength(1);
+        expect(db.getAutoRetry(ch1)).toBeNull();
+        expect(queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(updates.at(-1)?.autoRetry).toBeUndefined();
+        queue.clearFinished();
+        expect(queue.list()).toEqual([]);
+    });
+
+    it('cleans up cleanly if a scheduled chapter was dropped from the library before its timer fires', async () => {
+        vi.useFakeTimers();
+        const { db, mangaId } = libraryWith([chapter(1), chapter(2)]);
+        const { queue, downloads, clock } = setup({}, { db, autoRetryIntervalMs: 60_000 });
+        clock.now = 1000;
+        const ch2 = db.findChapter(mangaId, 2)!.id;
+
+        queue.downloadChapters(mangaId, [2]);
+        downloads[0]?.finish(FAILURE);
+        await flush();
+        expect(queue.list()).toHaveLength(1);
+
+        db.moveToSource(mangaId, {
+            manga: { remoteId: 70, sourceId: 'src-b', title: 'One Piece', thumbnailUrl: null },
+            details: null,
+            chapters: [chapter(1)]
+        });
+        expect(db.getChapter(ch2)).toBeNull();
+
+        clock.now = 61_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(downloads).toHaveLength(1);
+        expect(queue.list()).toEqual([]);
     });
 });

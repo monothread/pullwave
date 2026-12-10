@@ -376,7 +376,12 @@ export function createMockApi(): MockApiHandle {
             return [];
         }),
         cancel: vi.fn(async () => {return undefined}),
-        retry: vi.fn(async () => {return undefined}),
+        retry: vi.fn(async () => {
+            return undefined;
+        }),
+        stopAutoRetry: vi.fn(async () => {
+            return undefined;
+        }),
         repairChapter: vi.fn(async () => {
             return { ok: true, value: { missing: [] } };
         }),

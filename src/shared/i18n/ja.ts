@@ -1382,6 +1382,8 @@ export const ja: Messages = {
     'manga.jobs.held': 'ダウンロードは一時停止中です。待機中のチャプターは「すべて再開」で開始します。',
     'manga.jobs.cancel': 'キャンセル',
     'manga.jobs.retry': '再試行',
+    'manga.jobs.stopAutoRetry': '自動再試行を停止',
+    'manga.jobs.nextRetry': '次の自動再試行: {time} ({attempt}/{max})',
     'manga.jobs.retryAll': '失敗したものを再試行 ({count})',
     'manga.jobs.clear': '失敗を消去',
     'manga.jobs.manage': '管理',

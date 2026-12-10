@@ -168,6 +168,7 @@ export const IPC = {
     mangaJobs: 'manga:jobs',
     mangaCancel: 'manga:cancel',
     mangaRetry: 'manga:retry',
+    mangaStopAutoRetry: 'manga:stop-auto-retry',
     mangaRepairChapter: 'manga:repair-chapter',
     mangaPause: 'manga:pause',
     mangaResume: 'manga:resume',

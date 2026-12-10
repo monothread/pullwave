@@ -1381,6 +1381,8 @@ export const zh: Messages = {
     'manga.jobs.held': '下载已暂停：等待中的章节会在点击“全部继续”后开始。',
     'manga.jobs.cancel': '取消',
     'manga.jobs.retry': '重试',
+    'manga.jobs.stopAutoRetry': '停止重试',
+    'manga.jobs.nextRetry': '下次自动重试时间：{time} ({attempt}/{max})',
     'manga.jobs.retryAll': '重试失败的 ({count})',
     'manga.jobs.clear': '清除失败项',
     'manga.jobs.manage': '管理',

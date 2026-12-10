@@ -1387,6 +1387,8 @@ export const pt: Messages = {
     'manga.jobs.held': 'Os downloads estão pausados: os capítulos na fila começam com RETOMAR TUDO.',
     'manga.jobs.cancel': 'CANCELAR',
     'manga.jobs.retry': 'TENTAR DE NOVO',
+    'manga.jobs.stopAutoRetry': 'PARAR TENTATIVAS',
+    'manga.jobs.nextRetry': 'Próxima tentativa automática às {time} ({attempt}/{max})',
     'manga.jobs.retryAll': 'TENTAR AS FALHAS DE NOVO ({count})',
     'manga.jobs.clear': 'LIMPAR FALHAS',
     'manga.jobs.manage': 'GERENCIAR',

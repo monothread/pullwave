@@ -4843,4 +4843,44 @@ test.describe('manga: the orders kept, the cover behind the page and what to go 
         await session.page.getByRole('button', { name: 'IMPORT LIBRARY', exact: true }).click();
         await expect(session.page.locator('.toast--error .toast__message', { hasText: 'Only folders inside the manga folder can be imported:' })).toContainText(mangaFolder());
     });
+
+    test('persists a failed auto-downloaded new chapter in Downloads across restart and stops automatic retries on demand', async () => {
+        session = await launch({ mangaAutoDownloadNew: true }, { PULLWAVE_MANGA_CHECK_MS: '1000' });
+        await openManga(session.page);
+        await installExtension(session.page);
+        await openOnePiece(session.page);
+        await session.page.getByRole('button', { name: 'ADD TO LIBRARY' }).click();
+
+        fake.failingChapters.add(103);
+        fake.laterChapters = [103];
+
+        await expect(session.page.getByRole('button', { name: 'DOWNLOADS (1)' })).toBeVisible({ timeout: 20000 });
+        await session.page.getByRole('button', { name: 'DOWNLOADS (1)' }).click();
+
+        const job = session.page.getByTestId('manga-job');
+        await expect(job).toHaveCount(1);
+        await expect(job.getByRole('heading', { name: 'One Piece · Chapter 3' })).toBeVisible();
+        await expect(job.getByText('Failed')).toBeVisible({ timeout: 15000 });
+        await expect(job.getByTestId('manga-job-auto-retry')).toHaveText(/^Next automatic retry at .+ \(1\/24\)$/);
+        await expect(job.getByRole('button', { name: 'STOP RETRIES' })).toBeVisible();
+        await expect(session.page.getByRole('button', { name: 'CLEAR FAILED' })).toHaveCount(0);
+
+        await session.app.close();
+        session = await launch({ mangaAutoDownloadNew: true });
+        await openManga(session.page);
+        await expect(session.page.getByRole('button', { name: 'DOWNLOADS (1)' })).toBeVisible({ timeout: 20000 });
+        await session.page.getByRole('button', { name: 'DOWNLOADS (1)' }).click();
+
+        const restored = session.page.getByTestId('manga-job');
+        await expect(restored).toHaveCount(1);
+        await expect(restored.getByRole('heading', { name: 'One Piece · Chapter 3' })).toBeVisible();
+        await expect(restored.getByTestId('manga-job-auto-retry')).toHaveText(/^Next automatic retry at .+ \(1\/24\)$/);
+        await restored.getByRole('button', { name: 'STOP RETRIES' }).click();
+
+        await expect(restored.getByTestId('manga-job-auto-retry')).toHaveCount(0);
+        await expect(restored.getByRole('button', { name: 'STOP RETRIES' })).toHaveCount(0);
+        await expect(session.page.getByRole('button', { name: 'CLEAR FAILED' })).toBeVisible();
+        await session.page.getByRole('button', { name: 'BACK' }).click();
+        await expect(session.page.getByRole('button', { name: 'DOWNLOADS (0)' })).toBeVisible();
+    });
 });

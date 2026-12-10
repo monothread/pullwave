@@ -1494,3 +1494,96 @@ describe('the address of FlareSolverr for the other sections', () => {
         await expect(runtime?.solverUrl()).rejects.toMatchObject({ code: 'NO_DOCKER' });
     });
 });
+
+describe('createMangaRuntime automatic retries for new chapters', () => {
+    it('persists a failed new-chapter download across restart, restores its auto-retry card and lets the user stop retries', async () => {
+        const dir = makeTempDir();
+        const dataDir = join(dir, 'userData');
+        const defaultDownloadDir = join(dir, 'Downloads');
+        const fetchImpl = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body)) as { query: string };
+            if (body.query.includes('sources') && !body.query.includes('fetchMangaAndChapters')) {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            data: {
+                                sources: {
+                                    nodes: [{ id: '123', name: 'Site', displayName: 'Site', lang: 'en', iconUrl: null, supportsLatest: true, contentWarning: 'SAFE', extension: { pkgName: 'pkg', storeIndexUrl: null } }]
+                                }
+                            }
+                        }),
+                        { status: 200 }
+                    )
+                );
+            }
+            if (body.query.includes('fetchMangaAndChapters')) {
+                const manga = { id: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null, realUrl: null, author: null, artist: null, description: null, genre: [], status: 'ONGOING' };
+                const chapters = [1, 2].map((id) => {
+                    return { id, name: `Chapter ${id}`, chapterNumber: id, uploadDate: '0', scanlator: null, sourceOrder: id };
+                });
+                return Promise.resolve(new Response(JSON.stringify({ data: { fetchMangaAndChapters: { manga, chapters } } }), { status: 200 }));
+            }
+            if (body.query.includes('fetchChapterPages')) {
+                return Promise.resolve(new Response(JSON.stringify({ data: { fetchChapterPages: { pages: [] } } }), { status: 200 }));
+            }
+            return Promise.resolve(new Response(JSON.stringify({ errors: [{ message: 'not faked' }] }), { status: 200 }));
+        }) as unknown as typeof fetch;
+
+        const first = setup({
+            dataDir,
+            defaultDownloadDir,
+            fetchImpl,
+            settings: { mangaAutoDownloadNew: true }
+        });
+        let firstJob: MangaJob;
+        try {
+            const manga = first.runtime!.db.upsertManga({ remoteId: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null });
+            first.runtime!.db.registerChapters(manga.id, [{ remoteId: 1, name: 'Chapter 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 }]);
+
+            await first.runtime!.handlers.checkNewChapters(manga.id);
+            await vi.waitFor(() => {
+                const job = first.runtime!.queue.list()[0];
+                expect(job?.status).toBe('error');
+                expect(job?.autoRetry).toBeDefined();
+            });
+            firstJob = first.runtime!.queue.list()[0]!;
+            expect(firstJob).toMatchObject({
+                chapterName: 'Chapter 2',
+                status: 'error',
+                error: { code: 'EMPTY_CHAPTER' },
+                autoRetry: { attempt: 1, max: 24 }
+            });
+        } finally {
+            await first.runtime!.shutdown();
+        }
+
+        const second = setup({
+            dataDir,
+            defaultDownloadDir,
+            fetchImpl,
+            settings: { mangaAutoDownloadNew: true }
+        });
+        try {
+            expect(second.runtime!.queue.list()).toEqual([
+                expect.objectContaining({
+                    chapterId: firstJob.chapterId,
+                    chapterName: 'Chapter 2',
+                    status: 'error',
+                    error: firstJob.error,
+                    autoRetry: firstJob.autoRetry
+                })
+            ]);
+
+            second.runtime!.queue.stopAutoRetry(firstJob.chapterId);
+            expect(second.runtime!.queue.list()[0]?.autoRetry).toBeUndefined();
+            expect(second.runtime!.db.getAutoRetry(firstJob.chapterId)).toBeNull();
+            const jobEvents = second.sent.filter((item) => {
+                return item.channel === IPC.eventMangaJob;
+            });
+            expect(jobEvents.at(-1)?.payload).toMatchObject({ chapterId: firstJob.chapterId, status: 'error' });
+            expect((jobEvents.at(-1)?.payload as MangaJob).autoRetry).toBeUndefined();
+        } finally {
+            await second.runtime!.shutdown();
+        }
+    });
+});
