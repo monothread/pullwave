@@ -86,6 +86,7 @@ export const IPC = {
     animeJobs: 'anime:jobs',
     animeCancel: 'anime:cancel',
     animeRetry: 'anime:retry',
+    animeStopAutoRetry: 'anime:stop-auto-retry',
     animeRedownload: 'anime:redownload',
     animeRedownloadMany: 'anime:redownload-many',
     animePause: 'anime:pause',

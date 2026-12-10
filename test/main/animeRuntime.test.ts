@@ -114,6 +114,86 @@ describe('createAnimeRuntime', () => {
         expect(runtime?.db.getEpisode(episode.id)?.status).toBe('cancelled');
     });
 
+    it('restores failed auto-retry episodes on startup, defers retries while migrating and emits updates when stopped', async () => {
+        const { root, send, options: given } = options();
+        const path = join(root, 'data', 'anime', 'anime.db');
+        const previous = new AnimeDb(path);
+        const anime = previous.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        const episode = previous.ensureEpisode(anime.id, '24');
+        previous.enableAutoRetry(episode.id);
+        const nextAt = Date.now() + 3_600_000;
+        previous.scheduleAutoRetry(episode.id, 1, nextAt);
+        previous.markFailed(episode.id, 'error', { code: 'NETWORK', raw: 'offline' });
+        previous.close();
+
+        const runtime = open(given);
+        expect(runtime?.queue.list()).toEqual([
+            {
+                episodeId: episode.id,
+                animeId: anime.id,
+                animeTitle: 'Heavy Knight',
+                episode: '24',
+                status: 'error',
+                percent: 0,
+                speed: '',
+                eta: '',
+                error: { code: 'NETWORK', raw: 'offline' },
+                parts: null,
+                postProcess: null,
+                postProcessSteps: [],
+                autoRetry: { nextAt, attempt: 1, max: 24 }
+            }
+        ]);
+
+        runtime?.queue.stopAutoRetry(episode.id);
+        expect(runtime?.queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(runtime?.db.getAutoRetry(episode.id)).toBeNull();
+        expect(send).toHaveBeenCalledWith(IPC.eventAnimeJob, {
+            episodeId: episode.id,
+            animeId: anime.id,
+            animeTitle: 'Heavy Knight',
+            episode: '24',
+            status: 'error',
+            percent: 0,
+            speed: '',
+            eta: '',
+            error: { code: 'NETWORK', raw: 'offline' },
+            parts: null,
+            postProcess: null,
+            postProcessSteps: []
+        });
+
+        let releasePicker: (value: string | null) => void = () => {
+            return undefined;
+        };
+        const migrationSetup = options({
+            chooseMigrationFolder: () => {
+                return new Promise<string | null>((resolve) => {
+                    releasePicker = resolve;
+                });
+            }
+        });
+        const migrationDb = new AnimeDb(join(migrationSetup.root, 'data', 'anime', 'anime.db'));
+        const migratingAnime = migrationDb.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        const dueEpisode = migrationDb.ensureEpisode(migratingAnime.id, '24');
+        migrationDb.enableAutoRetry(dueEpisode.id);
+        migrationDb.scheduleAutoRetry(dueEpisode.id, 1, Date.now() + 40);
+        migrationDb.markFailed(dueEpisode.id, 'error', { code: 'NETWORK', raw: 'offline' });
+        migrationDb.close();
+
+        const migrationRuntime = open(migrationSetup.options);
+        const migrating = migrationRuntime?.handlers.migrateFolder();
+        await new Promise((resolve) => {
+            setTimeout(resolve, 80);
+        });
+        expect(migrationRuntime?.queue.pendingCount()).toBe(0);
+        expect(migrationRuntime?.queue.list()[0]?.status).toBe('error');
+        expect((migrationRuntime?.db.getAutoRetry(dueEpisode.id)?.nextRetryAt ?? 0) > Date.now()).toBe(true);
+        releasePicker(null);
+        expect(await migrating).toEqual({ ok: false, reason: 'cancelled' });
+        await migrationRuntime?.queue.shutdown(0);
+    });
+
     it('throws away the half of a download that came from another source, which would be joined to the new one, and nothing else', () => {
         const { root, options: given } = options();
         const previous = new AnimeDb(join(root, 'data', 'anime', 'anime.db'));

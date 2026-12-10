@@ -307,7 +307,7 @@ export function matchesSearch(title: string, search: string): boolean {
 
 export function activeJobCount(jobs: readonly AnimeJob[]): number {
     return jobs.filter((job) => {
-        return job.status === 'queued' || job.status === 'running';
+        return job.status === 'queued' || job.status === 'running' || (job.status === 'error' && job.autoRetry !== undefined);
     }).length;
 }
 

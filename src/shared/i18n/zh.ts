@@ -564,6 +564,8 @@ export const zh: Messages = {
     'anime.job.pause': '暂停',
     'anime.job.resume': '继续',
     'anime.job.retry': '重试',
+    'anime.job.stopAutoRetry': '停止重试',
+    'anime.job.nextRetry': '下次自动重试时间：{time} ({attempt}/{max})',
     'anime.status.queued': '排队中',
     'anime.status.downloading': '下载中',
     'anime.status.done': '已下载',

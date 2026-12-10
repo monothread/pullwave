@@ -191,6 +191,52 @@ describe('AnimeJobs', () => {
         expect(screen.getByRole('button', { name: 'CLEAR FAILED' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'CLEAR FINISHED' })).not.toBeInTheDocument();
     });
+
+    it('shows the next automatic retry time and STOP RETRIES only on failed jobs with autoRetry, and hides CLEAR FAILED when nothing else is clearable', async () => {
+        const user = userEvent.setup();
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, timeZone: 'UTC' } });
+        const nextAt = Date.UTC(2026, 11, 10, 19, 30, 0);
+        useAnimeStore.setState({
+            jobs: [
+                makeAnimeJob({
+                    episodeId: 24,
+                    animeTitle: 'Heavy Knight',
+                    episode: '24',
+                    status: 'error',
+                    error: { code: 'NETWORK', raw: 'offline' },
+                    autoRetry: { nextAt, attempt: 1, max: 24 }
+                })
+            ]
+        });
+        render(<AnimeJobs />);
+
+        expect(screen.getByTestId('anime-job-auto-retry')).toHaveTextContent('Next automatic retry at 07:30 PM (1/24)');
+        expect(screen.queryByRole('button', { name: 'CLEAR FAILED' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'RETRY FAILED (1)' })).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'STOP RETRIES' }));
+        expect(mock.api.stopAnimeAutoRetry).toHaveBeenCalledTimes(1);
+        expect(mock.api.stopAnimeAutoRetry).toHaveBeenCalledWith(24);
+    });
+
+    it('does not show STOP RETRIES or next retry hint on a regular failed job or non-error job, and shows CLEAR FAILED when mixed with auto-retry jobs', () => {
+        const nextAt = Date.UTC(2026, 11, 10, 19, 30, 0);
+        useAnimeStore.setState({
+            queueHeld: true,
+            jobs: [
+                makeAnimeJob({ episodeId: 10, episode: '10', status: 'error', error: { code: 'NETWORK', raw: 'offline' } }),
+                makeAnimeJob({ episodeId: 11, episode: '11', status: 'cancelled', autoRetry: { nextAt, attempt: 1, max: 24 } }),
+                makeAnimeJob({ episodeId: 12, episode: '12', status: 'error', error: { code: 'NETWORK', raw: 'offline' }, autoRetry: { nextAt, attempt: 2, max: 24 } })
+            ]
+        });
+        render(<AnimeJobs />);
+
+        expect(screen.getAllByTestId('anime-job-auto-retry')).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: 'STOP RETRIES' })).toHaveLength(1);
+        expect(screen.getByRole('button', { name: 'CLEAR FAILED' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'RETRY FAILED (3)' })).toBeInTheDocument();
+        expect(screen.getByText('The downloads are paused: the episodes that wait start with RESUME ALL.')).toBeInTheDocument();
+    });
 });
 
 describe('AnimeJobs pause and resume', () => {

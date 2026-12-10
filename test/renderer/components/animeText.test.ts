@@ -511,16 +511,17 @@ describe('libraryEntry', () => {
 });
 
 describe('activeJobCount', () => {
-    it('counts the downloads that are running or waiting', () => {
+    it('counts the downloads that are running, waiting, or scheduled for automatic retry', () => {
         expect(
             activeJobCount([
                 makeAnimeJob({ episodeId: 1, status: 'running' }),
                 makeAnimeJob({ episodeId: 2, status: 'queued' }),
                 makeAnimeJob({ episodeId: 3, status: 'done' }),
                 makeAnimeJob({ episodeId: 4, status: 'error' }),
-                makeAnimeJob({ episodeId: 5, status: 'cancelled' })
+                makeAnimeJob({ episodeId: 5, status: 'cancelled' }),
+                makeAnimeJob({ episodeId: 6, status: 'error', autoRetry: { nextAt: 1000, attempt: 1, max: 24 } })
             ])
-        ).toBe(2);
+        ).toBe(3);
         expect(activeJobCount([])).toBe(0);
     });
 });

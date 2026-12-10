@@ -2,11 +2,13 @@ import { IncrementalItems } from './IncrementalItems';
 import { memo, useState } from 'react';
 import type { AnimeJob } from '@shared/anime';
 import { DownloadHero } from '../downloads/DownloadHero';
+import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { AnimeCover } from './AnimeCover';
-import { useTranslator } from '../i18n/useTranslator';
+import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { ConfirmButton } from './ConfirmButton';
 import { animeErrorReport, animeStatusKey } from './animeText';
+import { formatShortTime } from './dateFormat';
 import { formatPercent, isJoined, processingTextKey } from './jobStatus';
 import { hasParts } from './PartBars';
 import { PartsZipper } from './PartsZipper';
@@ -18,6 +20,14 @@ const ORDER: Record<AnimeJob['status'], number> = { running: 0, done: 0, paused:
 
 function isFailed(job: AnimeJob): boolean {
     return job.status === 'error' || job.status === 'cancelled';
+}
+
+function isClearable(job: AnimeJob): boolean {
+    return isFailed(job) && job.autoRetry === undefined;
+}
+
+function hasAutoRetry(job: AnimeJob): boolean {
+    return job.status === 'error' && job.autoRetry !== undefined;
 }
 
 function isPausable(job: AnimeJob): boolean {
@@ -94,6 +104,8 @@ function AnimeJobMeta({ job }: { job: AnimeJob }) {
 
 const AnimeJobRow = memo(function AnimeJobRow({ job }: { job: AnimeJob }) {
     const t = useTranslator();
+    const language = useAppLanguage();
+    const timeZone = useAppTimeZone();
     const title = t('anime.job.title', { title: job.animeTitle, episode: job.episode });
     return (
         <article className={`job job--${job.status}`} data-testid="anime-job">
@@ -111,6 +123,15 @@ const AnimeJobRow = memo(function AnimeJobRow({ job }: { job: AnimeJob }) {
             {job.error && (
                 <p className="field__warning" role="alert">
                     <ErrorNotice report={animeErrorReport(t, job.error)} />
+                </p>
+            )}
+            {job.status === 'error' && job.autoRetry !== undefined && (
+                <p className="field__hint" data-testid="anime-job-auto-retry">
+                    {t('anime.job.nextRetry', {
+                        time: formatShortTime(job.autoRetry.nextAt, language, timeZone),
+                        attempt: job.autoRetry.attempt,
+                        max: job.autoRetry.max
+                    })}
                 </p>
             )}
             <div className="job__actions">
@@ -158,6 +179,17 @@ const AnimeJobRow = memo(function AnimeJobRow({ job }: { job: AnimeJob }) {
                         {t('anime.job.retry')}
                     </button>
                 )}
+                {job.status === 'error' && job.autoRetry !== undefined && (
+                    <button
+                        type="button"
+                        className="btn btn--small btn--ghost"
+                        onClick={() => {
+                            void useAnimeStore.getState().stopAutoRetry(job.episodeId);
+                        }}
+                    >
+                        {t('anime.job.stopAutoRetry')}
+                    </button>
+                )}
             </div>
         </article>
     );
@@ -189,6 +221,7 @@ export function AnimeJobs() {
         return <p className="empty">{t('anime.jobs.empty')}</p>;
     }
     const failed = jobs.filter(isFailed).length;
+    const hasClearable = jobs.some(isClearable);
     const canPauseAll = queueHeld ? jobs.some(isRunning) : jobs.some(isPausable);
     const canResumeAll = queueHeld || jobs.some(isPaused);
     const sorted = [...jobs].sort((first, second) => {
@@ -263,7 +296,7 @@ export function AnimeJobs() {
                         {t('anime.jobs.retryAll', { count: failed })}
                     </button>
                 )}
-                {failed > 0 && (
+                {hasClearable && (
                     <ConfirmButton
                         className="btn btn--small btn--ghost"
                         dialog={{ title: t('confirm.failedClear.title'), message: t('confirm.queueClear.message'), confirmLabel: t('anime.jobs.clear') }}
@@ -282,7 +315,7 @@ export function AnimeJobs() {
                     }}
                 />
             )}
-            {queueHeld && jobs.some(isQueued) && <p className="field__hint">{t('anime.jobs.held')}</p>}
+            {queueHeld && (jobs.some(isQueued) || jobs.some(hasAutoRetry)) && <p className="field__hint">{t('anime.jobs.held')}</p>}
             <IncrementalItems items={sorted} listKey="anime-jobs" end="div" renderItem={(job) => {
                 return <AnimeJobRow key={job.episodeId} job={job} />;
             }} />

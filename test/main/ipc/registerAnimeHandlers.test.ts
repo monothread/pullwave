@@ -78,6 +78,7 @@ const ANIME_CHANNELS = [
     IPC.animeRedownload,
     IPC.animeRedownloadMany,
     IPC.animeRetry,
+    IPC.animeStopAutoRetry,
     IPC.animeSchedule,
     IPC.animeSearch,
     IPC.animeSetAiring,
@@ -163,6 +164,7 @@ function setup(available = true) {
         }),
         cancel: vi.fn(),
         retry: vi.fn(),
+        stopAutoRetry: vi.fn(),
         redownload: vi.fn(),
         redownloadEpisodes: vi.fn(),
         pause: vi.fn(),
@@ -464,13 +466,15 @@ describe('registerAnimeHandlers', () => {
         expect(queue.list).toHaveBeenCalledTimes(1);
     });
 
-    it('cancels, retries and clears through the queue', () => {
+    it('cancels, retries, stops auto-retry and clears through the queue', () => {
         const { call, queue } = setup();
         call(IPC.animeCancel, 4);
         call(IPC.animeRetry, 5);
+        call(IPC.animeStopAutoRetry, 6);
         call(IPC.animeClearFinished);
         expect(queue.cancel).toHaveBeenCalledWith(4);
         expect(queue.retry).toHaveBeenCalledWith(5);
+        expect(queue.stopAutoRetry).toHaveBeenCalledWith(6);
         expect(queue.clearFinished).toHaveBeenCalledTimes(1);
     });
 
@@ -561,6 +565,7 @@ describe('registerAnimeHandlers', () => {
         ['4', 0, -1, 1.5, null, undefined, {}].forEach((id) => {
             call(IPC.animeCancel, id);
             call(IPC.animeRetry, id);
+            call(IPC.animeStopAutoRetry, id);
             call(IPC.animeRedownload, id);
             call(IPC.animePause, id);
             call(IPC.animeResume, id);
@@ -569,6 +574,7 @@ describe('registerAnimeHandlers', () => {
         });
         expect(queue.cancel).not.toHaveBeenCalled();
         expect(queue.retry).not.toHaveBeenCalled();
+        expect(queue.stopAutoRetry).not.toHaveBeenCalled();
         expect(queue.redownload).not.toHaveBeenCalled();
         expect(queue.pause).not.toHaveBeenCalled();
         expect(queue.resume).not.toHaveBeenCalled();
@@ -2179,7 +2185,7 @@ describe('registerAnimeHandlers where the section does not exist', () => {
         expect(ipc.call(IPC.animeSubtitleTranslatable, [1])).toEqual({ language: 'Portuguese (Brazil)', episodeIds: [] });
         expect(ipc.call(IPC.animeSubtitleGenerate, { episodeId: 1, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'missing' });
         expect(ipc.call(IPC.animeSubtitleGenerateEstimate, 1)).toEqual({ ok: false, reason: 'missing' });
-        [IPC.animeSubtitleGenerateCancel, IPC.animeSubtitleTranslateCancel, IPC.animeCancel, IPC.animeRetry, IPC.animeRedownload, IPC.animeRedownloadMany, IPC.animePause, IPC.animeResume, IPC.animeClearFinished, IPC.animePauseAll, IPC.animeResumeAll, IPC.animePauseAnimes, IPC.animeResumeAnimes, IPC.animeCancelAnimes, IPC.animeRemoveEpisode, IPC.animeRemoveAnime, IPC.animeOpenFolder, IPC.animeOpenSeriesFolder, IPC.animeDownloadMissing, IPC.animeProgress, IPC.animeStreamClose, IPC.animeHistoryRecord, IPC.animeHistoryRemove, IPC.animeHistoryClear].forEach((channel) => {
+        [IPC.animeSubtitleGenerateCancel, IPC.animeSubtitleTranslateCancel, IPC.animeCancel, IPC.animeRetry, IPC.animeStopAutoRetry, IPC.animeRedownload, IPC.animeRedownloadMany, IPC.animePause, IPC.animeResume, IPC.animeClearFinished, IPC.animePauseAll, IPC.animeResumeAll, IPC.animePauseAnimes, IPC.animeResumeAnimes, IPC.animeCancelAnimes, IPC.animeRemoveEpisode, IPC.animeRemoveAnime, IPC.animeOpenFolder, IPC.animeOpenSeriesFolder, IPC.animeDownloadMissing, IPC.animeProgress, IPC.animeStreamClose, IPC.animeHistoryRecord, IPC.animeHistoryRemove, IPC.animeHistoryClear].forEach((channel) => {
             expect(ipc.call(channel, 1)).toBeUndefined();
         });
     });

@@ -567,6 +567,8 @@ export const en = {
     'anime.job.pause': 'PAUSE',
     'anime.job.resume': 'RESUME',
     'anime.job.retry': 'RETRY',
+    'anime.job.stopAutoRetry': 'STOP RETRIES',
+    'anime.job.nextRetry': 'Next automatic retry at {time} ({attempt}/{max})',
     'anime.status.queued': 'QUEUED',
     'anime.status.downloading': 'DOWNLOADING',
     'anime.status.done': 'DOWNLOADED',

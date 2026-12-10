@@ -124,6 +124,15 @@ export interface LibraryAnime extends AnimeRecord {
     episodes: AnimeEpisodeRecord[];
 }
 
+export const ANIME_AUTO_RETRY_INTERVAL_MS = 60 * 60 * 1000;
+export const ANIME_AUTO_RETRY_MAX_ATTEMPTS = 24;
+
+export interface AnimeAutoRetry {
+    nextAt: number;
+    attempt: number;
+    max: number;
+}
+
 export interface AnimeJob {
     episodeId: number;
     animeId: number;
@@ -137,6 +146,7 @@ export interface AnimeJob {
     parts: DownloadPart[] | null;
     postProcess: string | null;
     postProcessSteps: string[];
+    autoRetry?: AnimeAutoRetry;
 }
 
 export const ANIME_JOIN_STEP = 'Merger';

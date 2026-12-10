@@ -5563,6 +5563,48 @@ test.describe('the look for new episodes', () => {
         await expect(page.getByTestId('anime-update').locator('.badge')).toHaveText(['AUTOMATIC', 'DOWNLOADED']);
     });
 
+    test('schedules hourly auto-retry when a new-episode download fails, restores it across restarts and lets the user stop retries', async () => {
+        const page = await relaunch({ animeCheckNewEpisodes: false, animeAutoDownloadNew: true }, {});
+        await openAnimeTab(page);
+        await search(page, 'fail');
+        await page.getByRole('button', { name: 'OPEN: Fake Anime', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'EP 3', exact: true })).toBeVisible();
+        await confirmAdd(page);
+        await expect(page.getByRole('button', { name: 'VIEW IN LIBRARY', exact: true })).toBeVisible();
+
+        await openUpdates(page);
+        await page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true }).click();
+        await expect(page.locator('.toast').filter({ hasText: 'No new episodes.' }).first()).toBeVisible();
+
+        sourceGetsAFourthEpisode();
+        await page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true }).click();
+        await expect(page.getByTestId('anime-update')).toHaveCount(1);
+
+        await expect(page.getByRole('button', { name: 'DOWNLOADS (1)', exact: true })).toBeVisible({ timeout: 20000 });
+        await page.getByRole('button', { name: 'DOWNLOADS (1)', exact: true }).click();
+        const card = page.getByTestId('anime-job');
+        await expect(card).toHaveCount(1);
+        await expect(card.getByText('FAILED', { exact: true })).toBeVisible({ timeout: 20000 });
+        await expect(card.getByTestId('anime-job-auto-retry')).toHaveText(/^Next automatic retry at .+ \(1\/24\)$/);
+        await expect(card.getByRole('button', { name: 'STOP RETRIES', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'CLEAR FAILED', exact: true })).toHaveCount(0);
+
+        const reopened = await relaunch({ animeCheckNewEpisodes: false, animeAutoDownloadNew: true }, {});
+        await openAnimeTab(reopened);
+        await expect(reopened.getByRole('button', { name: 'DOWNLOADS (1)', exact: true })).toBeVisible();
+        await reopened.getByRole('button', { name: 'DOWNLOADS (1)', exact: true }).click();
+        const restored = reopened.getByTestId('anime-job');
+        await expect(restored).toHaveCount(1);
+        await expect(restored.getByRole('heading', { name: 'Fake Anime · EP 4' })).toBeVisible();
+        await expect(restored.getByText('FAILED', { exact: true })).toBeVisible();
+        await expect(restored.getByTestId('anime-job-auto-retry')).toHaveText(/^Next automatic retry at .+ \(1\/24\)$/);
+        await restored.getByRole('button', { name: 'STOP RETRIES', exact: true }).click();
+
+        await expect(restored.getByTestId('anime-job-auto-retry')).toHaveCount(0);
+        await expect(restored.getByRole('button', { name: 'STOP RETRIES', exact: true })).toHaveCount(0);
+        await expect(reopened.getByRole('button', { name: 'CLEAR FAILED', exact: true })).toBeVisible();
+    });
+
     test('does not look by itself when the setting is off, and the button looks anyway, as a manual look', async () => {
         const page = await relaunch({ animeCheckNewEpisodes: false }, { PULLWAVE_ANIME_CHECK_MS: '700' });
         await addFakeAnime(page);

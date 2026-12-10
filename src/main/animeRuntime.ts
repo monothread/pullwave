@@ -219,6 +219,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         });
         return probeAniCli(probeService, onStep);
     };
+    let migrating = false;
     const queue = new AnimeDownloadQueue({
         db,
         sourceProvider: currentProvider,
@@ -276,6 +277,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         },
         onHeldChange: (held) => {
             options.send(IPC.eventAnimeQueueHeld, held);
+        },
+        canAutoRetry: () => {
+            return !migrating;
         }
     });
     currentProvider();
@@ -484,7 +488,6 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             return kind === 'episode' ? filePath : resolveSubtitlePath(filePath, trackId, options.subtitleFiles);
         }
     };
-    let migrating = false;
     let checkingAudio = false;
     let repairing = false;
     const airing = new AnimeAiringService({
@@ -674,12 +677,15 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             },
             migrateFolder: async () => {
                 const currentDirectory = animeBaseDirectory(options.getSettings(), options.defaultDownloadDir, options.platform);
-                const chosen = await (options.chooseMigrationFolder?.(currentDirectory) ?? Promise.resolve(null));
-                if (chosen === null) {
-                    return { ok: false, reason: 'cancelled' };
-                }
                 migrating = true;
                 try {
+                    const chosen = await (options.chooseMigrationFolder?.(currentDirectory) ?? Promise.resolve(null));
+                    if (chosen === null) {
+                        return { ok: false, reason: 'cancelled' };
+                    }
+                    if (queue.pendingCount() > 0) {
+                        return { ok: false, reason: 'busy' };
+                    }
                     const outcome = await migrateAnimeFolder({
                         db,
                         files: options.migrationFiles,

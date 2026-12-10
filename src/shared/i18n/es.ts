@@ -570,6 +570,8 @@ export const es: Messages = {
     'anime.job.pause': 'PAUSAR',
     'anime.job.resume': 'REANUDAR',
     'anime.job.retry': 'REINTENTAR',
+    'anime.job.stopAutoRetry': 'DETENER REINTENTOS',
+    'anime.job.nextRetry': 'Próximo reintento automático a las {time} ({attempt}/{max})',
     'anime.status.queued': 'EN COLA',
     'anime.status.downloading': 'DESCARGANDO',
     'anime.status.done': 'DESCARGADO',

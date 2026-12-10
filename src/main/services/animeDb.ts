@@ -108,7 +108,12 @@ const MIGRATIONS: readonly string[] = [
     CREATE INDEX anime_source_id ON anime (source_id, audio);`,
     `ALTER TABLE anime_history ADD COLUMN watched_at INTEGER;`,
     `ALTER TABLE episode ADD COLUMN no_audio INTEGER;`,
-    `ALTER TABLE anime_history ADD COLUMN source_provider TEXT;`
+    `ALTER TABLE anime_history ADD COLUMN source_provider TEXT;`,
+    `CREATE TABLE episode_auto_retry (
+        episode_id INTEGER PRIMARY KEY REFERENCES episode (id) ON DELETE CASCADE,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_retry_at INTEGER
+    );`
 ];
 
 export const MAX_HISTORY_ENTRIES = 50;
@@ -154,6 +159,17 @@ export interface NewAnime {
 export interface StoredCover {
     url: string | null;
     checkedAt: number;
+}
+
+export interface EpisodeAutoRetryRecord {
+    episodeId: number;
+    attempts: number;
+    nextRetryAt: number | null;
+}
+
+export interface AutoRetryEpisode {
+    episode: AnimeEpisodeRecord;
+    retry: EpisodeAutoRetryRecord;
 }
 
 type Row = Record<string, unknown>;
@@ -238,6 +254,14 @@ function toHistoryEntry(row: Row): AnimeHistoryEntry {
         episode: nullableText(row, 'episode'),
         openedAt: numeric(row, 'opened_at'),
         watchedAt: nullableNumeric(row, 'watched_at')
+    };
+}
+
+function toAutoRetry(row: Row): EpisodeAutoRetryRecord {
+    return {
+        episodeId: numeric(row, 'episode_id'),
+        attempts: numeric(row, 'attempts'),
+        nextRetryAt: nullableNumeric(row, 'next_retry_at')
     };
 }
 
@@ -823,6 +847,56 @@ export class AnimeDb {
 
     pausedEpisodes(): AnimeEpisodeRecord[] {
         return this.all(`SELECT * FROM episode WHERE status = 'paused' ORDER BY anime_id, id`).map(toEpisode);
+    }
+
+    enableAutoRetry(episodeId: number): void {
+        this.run(
+            `INSERT INTO episode_auto_retry (episode_id, attempts, next_retry_at) VALUES (?, 0, NULL)
+             ON CONFLICT (episode_id) DO UPDATE SET attempts = 0, next_retry_at = NULL`,
+            episodeId
+        );
+    }
+
+    getAutoRetry(episodeId: number): EpisodeAutoRetryRecord | null {
+        const row = this.one('SELECT episode_id, attempts, next_retry_at FROM episode_auto_retry WHERE episode_id = ?', episodeId);
+        return row ? toAutoRetry(row) : null;
+    }
+
+    scheduleAutoRetry(episodeId: number, attempts: number, nextRetryAt: number): void {
+        this.run('UPDATE episode_auto_retry SET attempts = ?, next_retry_at = ? WHERE episode_id = ?', attempts, nextRetryAt, episodeId);
+    }
+
+    clearAutoRetrySchedule(episodeId: number): void {
+        this.run('UPDATE episode_auto_retry SET next_retry_at = NULL WHERE episode_id = ? AND next_retry_at IS NOT NULL', episodeId);
+    }
+
+    removeAutoRetry(episodeId: number): void {
+        this.run('DELETE FROM episode_auto_retry WHERE episode_id = ?', episodeId);
+    }
+
+    pruneFinishedAutoRetries(): void {
+        this.run(
+            `DELETE FROM episode_auto_retry WHERE EXISTS (SELECT 1 FROM episode WHERE id = episode_auto_retry.episode_id AND status IN ('done', 'cancelled'))`
+        );
+    }
+
+    autoRetryEpisodes(): AutoRetryEpisode[] {
+        return this.all(
+            `SELECT e.*, r.attempts AS retry_attempts, r.next_retry_at AS retry_next_at
+             FROM episode_auto_retry r
+             JOIN episode e ON e.id = r.episode_id
+             WHERE e.status = 'error'
+             ORDER BY e.anime_id, e.id`
+        ).map((row) => {
+            return {
+                episode: toEpisode(row),
+                retry: {
+                    episodeId: numeric(row, 'id'),
+                    attempts: numeric(row, 'retry_attempts'),
+                    nextRetryAt: nullableNumeric(row, 'retry_next_at')
+                }
+            };
+        });
     }
 
     failInterrupted(): void {

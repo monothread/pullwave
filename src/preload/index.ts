@@ -533,6 +533,9 @@ const api: CyberApi = {
     retryAnimeJob: (episodeId) => {
         return ipcRenderer.invoke(IPC.animeRetry, episodeId);
     },
+    stopAnimeAutoRetry: (episodeId) => {
+        return ipcRenderer.invoke(IPC.animeStopAutoRetry, episodeId);
+    },
     redownloadAnimeEpisode: (episodeId) => {
         return ipcRenderer.invoke(IPC.animeRedownload, episodeId);
     },

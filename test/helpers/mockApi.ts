@@ -628,6 +628,9 @@ export function createMockApi(): MockApiHandle {
         retryAnimeJob: vi.fn(async () => {
             return undefined;
         }),
+        stopAnimeAutoRetry: vi.fn(async () => {
+            return undefined;
+        }),
         redownloadAnimeEpisode: vi.fn(async () => {
             return undefined;
         }),

@@ -570,6 +570,8 @@ export const pt: Messages = {
     'anime.job.pause': 'PAUSAR',
     'anime.job.resume': 'RETOMAR',
     'anime.job.retry': 'TENTAR DE NOVO',
+    'anime.job.stopAutoRetry': 'PARAR TENTATIVAS',
+    'anime.job.nextRetry': 'Próxima tentativa automática às {time} ({attempt}/{max})',
     'anime.status.queued': 'NA FILA',
     'anime.status.downloading': 'BAIXANDO',
     'anime.status.done': 'BAIXADO',

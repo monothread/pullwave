@@ -135,6 +135,7 @@ export interface AnimeState {
     setSeries: (animeId: number, series: string | null, season: number | null, seasonName: string | null) => Promise<AnimeSeriesResponse>;
     cancelJob: (episodeId: number) => Promise<void>;
     retryJob: (episodeId: number) => Promise<void>;
+    stopAutoRetry: (episodeId: number) => Promise<void>;
     redownloadEpisode: (episodeId: number) => Promise<void>;
     pauseJob: (episodeId: number) => Promise<void>;
     resumeJob: (episodeId: number) => Promise<void>;
@@ -903,6 +904,10 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
 
         retryJob: async (episodeId) => {
             await window.api.retryAnimeJob(episodeId);
+        },
+
+        stopAutoRetry: async (episodeId) => {
+            await window.api.stopAnimeAutoRetry(episodeId);
         },
 
         redownloadEpisode: async (episodeId) => {

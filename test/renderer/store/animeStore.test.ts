@@ -1693,11 +1693,13 @@ describe('jobs and library actions', () => {
         expect(mock.api.retryAnimeJob).not.toHaveBeenCalled();
     });
 
-    it('cancels and retries through the api', async () => {
+    it('cancels, retries and stops auto-retry through the api', async () => {
         await useAnimeStore.getState().cancelJob(4);
         await useAnimeStore.getState().retryJob(5);
+        await useAnimeStore.getState().stopAutoRetry(6);
         expect(mock.api.cancelAnimeJob).toHaveBeenCalledWith(4);
         expect(mock.api.retryAnimeJob).toHaveBeenCalledWith(5);
+        expect(mock.api.stopAnimeAutoRetry).toHaveBeenCalledWith(6);
     });
 
     it('downloads an episode whose file is gone again through the api, and not as a retry', async () => {

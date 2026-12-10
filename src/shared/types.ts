@@ -455,6 +455,7 @@ export interface CyberApi {
     listAnimeJobs: () => Promise<AnimeJob[]>;
     cancelAnimeJob: (episodeId: number) => Promise<void>;
     retryAnimeJob: (episodeId: number) => Promise<void>;
+    stopAnimeAutoRetry: (episodeId: number) => Promise<void>;
     redownloadAnimeEpisode: (episodeId: number) => Promise<void>;
     redownloadAnimeEpisodes: (episodeIds: number[]) => Promise<void>;
     pauseAnimeJob: (episodeId: number) => Promise<void>;

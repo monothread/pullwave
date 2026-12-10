@@ -8,6 +8,7 @@ import type {
     AniRunResult,
     AnimeAddRequest,
     AnimeAddResponse,
+    AnimeAutoRetry,
     AnimeDownloadRequest,
     AnimeEpisodeRecord,
     AnimeJob,
@@ -15,10 +16,10 @@ import type {
     AnimeSearchResult,
     LibraryAnime
 } from '@shared/anime';
-import { ANIME_JOIN_STEP, isSiteClosed, NOT_MATCHED_ERROR } from '@shared/anime';
+import { ANIME_AUTO_RETRY_INTERVAL_MS, ANIME_AUTO_RETRY_MAX_ATTEMPTS, ANIME_JOIN_STEP, isSiteClosed, NOT_MATCHED_ERROR } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
-import type { AnimeDb } from './animeDb';
+import type { AnimeDb, EpisodeAutoRetryRecord } from './animeDb';
 import {
     animeBaseDirectory,
     animeDownloadDirectory,
@@ -58,6 +59,10 @@ export interface AnimeQueueDependencies {
     sourceProvider?: () => string | null;
     maxConcurrent?: number;
     startGapMs?: number;
+    now?: () => number;
+    autoRetryIntervalMs?: number;
+    autoRetryMaxAttempts?: number;
+    canAutoRetry?: () => boolean;
 }
 
 interface ServerFailures {
@@ -78,6 +83,7 @@ export const REPLACEMENT_FOLDER = 'replacement';
 export const MAX_SERVER_FAILURES = 8;
 export const START_GAP_MS = 2000;
 export const TOO_MANY_WAIT_MS = 60_000;
+export const AUTO_RETRY_BUSY_WAIT_MS = 60_000;
 const LOCAL_PROBLEM = /no space left|disk full|permission denied|read-only file system/i;
 const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'NO_SERVERS', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
@@ -106,6 +112,8 @@ export class AnimeDownloadQueue {
     private heldByFailure = false;
     private readonly startsWhileHeld = new Set<number>();
     private readonly pendingReplacements = new Map<number, PendingReplacement>();
+    private readonly retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
+    private readonly deferredRetries = new Set<number>();
 
     constructor(private readonly deps: AnimeQueueDependencies) {}
 
@@ -171,10 +179,26 @@ export class AnimeDownloadQueue {
             return;
         }
         numbers.forEach((number) => {
-            this.queueEpisode(anime, this.deps.db.ensureEpisode(anime.id, number));
+            const existing = this.deps.db.getEpisodeByNumber(anime.id, number);
+            if (existing !== null && (existing.status === 'done' || this.isActiveJob(existing.id))) {
+                return;
+            }
+            const episode = this.deps.db.ensureEpisode(anime.id, number);
+            this.forgetFailures(episode.id);
+            this.deps.db.enableAutoRetry(episode.id);
+            this.queueEpisode(anime, episode);
         });
         this.deps.onLibraryChanged();
         this.pump();
+    }
+
+    stopAutoRetry(episodeId: number): void {
+        this.clearAutoRetry(episodeId);
+        const job = this.jobs.get(episodeId);
+        if (job !== undefined && job.autoRetry !== undefined) {
+            delete job.autoRetry;
+            this.deps.onJobUpdate({ ...job });
+        }
     }
 
     retry(episodeId: number): void {
@@ -235,6 +259,19 @@ export class AnimeDownloadQueue {
             }
             this.jobs.set(episode.id, { ...this.newJob(anime, episode), status: 'paused' });
         });
+        this.deps.db.pruneFinishedAutoRetries();
+        this.deps.db.autoRetryEpisodes().forEach(({ episode, retry }) => {
+            const anime = this.deps.db.getAnime(episode.animeId);
+            if (anime === null || this.jobs.has(episode.id)) {
+                return;
+            }
+            const autoRetry = this.restoredAutoRetry(episode.id, retry);
+            if (autoRetry === undefined) {
+                return;
+            }
+            this.jobs.set(episode.id, { ...this.newJob(anime, episode), status: 'error', error: episode.error, autoRetry });
+            this.armAutoRetry(episode.id, autoRetry.nextAt);
+        });
     }
 
     pause(episodeId: number): void {
@@ -276,6 +313,11 @@ export class AnimeDownloadQueue {
             if (job.status === 'paused') {
                 this.resume(job.episodeId);
             }
+        });
+        const deferred = [...this.deferredRetries];
+        this.deferredRetries.clear();
+        deferred.forEach((episodeId) => {
+            this.triggerAutoRetry(episodeId);
         });
         this.pump();
     }
@@ -331,6 +373,8 @@ export class AnimeDownloadQueue {
         this.removePartial(job.animeId, job.episode);
         this.startsWhileHeld.delete(episodeId);
         this.forgetFailures(episodeId);
+        this.clearAutoRetry(episodeId);
+        delete job.autoRetry;
         this.deps.db.markFailed(episodeId, 'cancelled', null);
         this.update(job, { status: 'cancelled' });
         this.deps.onLibraryEntryChanged(job.animeId);
@@ -338,7 +382,7 @@ export class AnimeDownloadQueue {
 
     clearFinished(): void {
         this.list().forEach((job) => {
-            if (!isActive(job) && job.status !== 'paused') {
+            if (!isActive(job) && job.status !== 'paused' && job.autoRetry === undefined) {
                 this.jobs.delete(job.episodeId);
             }
         });
@@ -357,6 +401,7 @@ export class AnimeDownloadQueue {
             } else if (episode && episode.status !== 'done') {
                 this.removePartial(episode.animeId, episode.number);
             }
+            this.clearAutoRetry(episodeId);
             this.jobs.delete(episodeId);
             this.lastReported.delete(episodeId);
             this.currentParts.delete(episodeId);
@@ -376,6 +421,11 @@ export class AnimeDownloadQueue {
         if (this.nextStart !== null) {
             clearTimeout(this.nextStart);
         }
+        this.retryTimers.forEach((timer) => {
+            clearTimeout(timer);
+        });
+        this.retryTimers.clear();
+        this.deferredRetries.clear();
         this.pendingReplacements.forEach((_replacement, episodeId) => {
             this.deps.db.keepOldVideo(episodeId);
         });
@@ -499,6 +549,8 @@ export class AnimeDownloadQueue {
         if (episode.status === 'done' || this.isActiveJob(episode.id)) {
             return;
         }
+        this.clearRetryTimer(episode.id);
+        this.deps.db.clearAutoRetrySchedule(episode.id);
         const job = this.newJob(anime, episode);
         this.jobs.set(episode.id, job);
         this.deps.onJobUpdate({ ...job });
@@ -652,8 +704,12 @@ export class AnimeDownloadQueue {
             } else if (result.status === 'cancelled') {
                 if (!this.closed) {
                     this.clearDirectory(downloadDir);
+                    this.clearAutoRetry(job.episodeId);
                 }
-                db.markFailed(job.episodeId, 'cancelled', null);
+                delete job.autoRetry;
+                if (!this.closed || this.deps.db.getAutoRetry(job.episodeId) === null) {
+                    db.markFailed(job.episodeId, 'cancelled', null);
+                }
                 this.update(job, { status: 'cancelled', speed: '', eta: '', postProcess: null });
             } else if (result.status === 'error') {
                 this.onFailure(job, result.error, progressed);
@@ -814,6 +870,7 @@ export class AnimeDownloadQueue {
             this.forgetFailures(job.episodeId);
             this.finishWithError(job, error);
             if (isSiteClosed(error.code) && this.hasQueuedJob(job.episodeId)) {
+                this.rescheduleHeldAutoRetries(job.episodeId, error);
                 this.startsWhileHeld.clear();
                 this.heldByFailure = !this.held || this.heldByFailure;
                 this.setHeld(true);
@@ -842,6 +899,10 @@ export class AnimeDownloadQueue {
             return;
         }
         this.forgetFailures(job.episodeId);
+        this.clearAutoRetry(job.episodeId);
+        if (this.heldByFailure) {
+            this.setHeld(false);
+        }
         this.deps.db.markDone(job.episodeId, finalPath, size);
         this.tellDownloaded(job.episodeId);
         this.update(job, { status: 'done', percent: 100, speed: '', eta: '', postProcess: null });
@@ -918,13 +979,146 @@ export class AnimeDownloadQueue {
         }
     }
 
+    private now(): number {
+        return (this.deps.now ?? Date.now)();
+    }
+
+    private autoRetryInterval(): number {
+        return this.deps.autoRetryIntervalMs ?? ANIME_AUTO_RETRY_INTERVAL_MS;
+    }
+
+    private autoRetryMax(): number {
+        return this.deps.autoRetryMaxAttempts ?? ANIME_AUTO_RETRY_MAX_ATTEMPTS;
+    }
+
+    private clearRetryTimer(episodeId: number): void {
+        const timer = this.retryTimers.get(episodeId);
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            this.retryTimers.delete(episodeId);
+        }
+        this.deferredRetries.delete(episodeId);
+    }
+
+    private clearAutoRetry(episodeId: number): void {
+        this.clearRetryTimer(episodeId);
+        this.deps.db.removeAutoRetry(episodeId);
+    }
+
+    private nextAutoRetry(episodeId: number): AnimeAutoRetry | undefined {
+        const stored = this.deps.db.getAutoRetry(episodeId);
+        if (stored === null) {
+            return undefined;
+        }
+        const max = this.autoRetryMax();
+        if (stored.attempts >= max) {
+            this.clearAutoRetry(episodeId);
+            return undefined;
+        }
+        const attempt = stored.attempts + 1;
+        const nextAt = this.now() + this.autoRetryInterval();
+        this.deps.db.scheduleAutoRetry(episodeId, attempt, nextAt);
+        return { nextAt, attempt, max };
+    }
+
+    private restoredAutoRetry(episodeId: number, retry: EpisodeAutoRetryRecord): AnimeAutoRetry | undefined {
+        const max = this.autoRetryMax();
+        if (retry.nextRetryAt !== null) {
+            if (retry.attempts > max) {
+                this.deps.db.removeAutoRetry(episodeId);
+                return undefined;
+            }
+            return { nextAt: retry.nextRetryAt, attempt: retry.attempts, max };
+        }
+        if (retry.attempts >= max) {
+            this.deps.db.removeAutoRetry(episodeId);
+            return undefined;
+        }
+        const attempt = retry.attempts + 1;
+        const nextAt = this.now() + this.autoRetryInterval();
+        this.deps.db.scheduleAutoRetry(episodeId, attempt, nextAt);
+        return { nextAt, attempt, max };
+    }
+
+    private armAutoRetry(episodeId: number, nextAt: number): void {
+        this.clearRetryTimer(episodeId);
+        if (this.closed) {
+            return;
+        }
+        const delay = Math.max(0, nextAt - this.now());
+        const timer = setTimeout(() => {
+            this.retryTimers.delete(episodeId);
+            this.triggerAutoRetry(episodeId);
+        }, delay);
+        this.retryTimers.set(episodeId, timer);
+    }
+
+    private rescheduleHeldAutoRetries(exceptEpisodeId: number, error: AniError): void {
+        this.startsWhileHeld.forEach((otherId) => {
+            if (otherId === exceptEpisodeId) {
+                return;
+            }
+            const other = this.jobs.get(otherId);
+            if (other?.status === 'queued' && this.deps.db.getAutoRetry(otherId) !== null) {
+                this.finishWithError(other, error);
+                this.deps.onLibraryEntryChanged(other.animeId);
+            }
+        });
+    }
+
+    private triggerAutoRetry(episodeId: number): void {
+        if (this.closed) {
+            return;
+        }
+        const stored = this.deps.db.getAutoRetry(episodeId);
+        if (stored === null || stored.nextRetryAt === null) {
+            return;
+        }
+        const episode = this.deps.db.getEpisode(episodeId);
+        const anime = episode === null ? null : this.deps.db.getAnime(episode.animeId);
+        if (episode === null || anime === null || episode.status !== 'error' || this.isActiveJob(episodeId)) {
+            if (episode === null || episode.status === 'done' || episode.status === 'cancelled') {
+                this.clearAutoRetry(episodeId);
+            }
+            return;
+        }
+        if (this.deps.canAutoRetry?.() === false) {
+            const nextAt = this.now() + Math.min(this.autoRetryInterval(), AUTO_RETRY_BUSY_WAIT_MS);
+            this.deps.db.scheduleAutoRetry(episodeId, stored.attempts, nextAt);
+            this.armAutoRetry(episodeId, nextAt);
+            const job = this.jobs.get(episodeId);
+            if (job !== undefined && job.status === 'error') {
+                this.update(job, { autoRetry: { nextAt, attempt: stored.attempts, max: this.autoRetryMax() } });
+            }
+            return;
+        }
+        if (this.held && !this.heldByFailure) {
+            this.deferredRetries.add(episodeId);
+            return;
+        }
+        if (this.heldByFailure) {
+            this.startsWhileHeld.add(episodeId);
+        }
+        this.forgetFailures(episodeId);
+        this.queueEpisode(anime, this.deps.db.ensureEpisode(anime.id, episode.number));
+        this.deps.onLibraryEntryChanged(anime.id);
+        this.pump();
+    }
+
     private finishWithError(job: AnimeJob, error: AniError): void {
         const replacement = this.pendingReplacements.get(job.episodeId);
         if (replacement === undefined) {
             this.deps.db.markFailed(job.episodeId, 'error', error);
+            const autoRetry = this.nextAutoRetry(job.episodeId);
+            if (autoRetry !== undefined) {
+                this.armAutoRetry(job.episodeId, autoRetry.nextAt);
+                this.update(job, { status: 'error', speed: '', eta: '', error, postProcess: null, autoRetry });
+                return;
+            }
         } else {
             this.abandonReplacement(job.episodeId, replacement);
         }
+        delete job.autoRetry;
         this.update(job, { status: 'error', speed: '', eta: '', error, postProcess: null });
     }
 }

@@ -1,10 +1,10 @@
 import { join } from 'node:path';
 import type { AniDownloadProgress, AniRunResult, AnimeAddRequest, AnimeDownloadRequest, AnimeJob, AnimeSearchResult } from '@shared/anime';
-import { ANIME_JOIN_STEP, MAX_SEARCH_RESULTS, NOT_MATCHED_ERROR } from '@shared/anime';
+import { ANIME_AUTO_RETRY_INTERVAL_MS, ANIME_AUTO_RETRY_MAX_ATTEMPTS, ANIME_JOIN_STEP, MAX_SEARCH_RESULTS, NOT_MATCHED_ERROR } from '@shared/anime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import { AnimeDb } from '@main/services/animeDb';
-import { ANIME_MAX_TRIES, AnimeDownloadQueue, MAX_SERVER_FAILURES, TOO_MANY_WAIT_MS, REPLACEMENT_FOLDER, type AnimeQueueDependencies } from '@main/services/animeDownloadQueue';
+import { ANIME_MAX_TRIES, AUTO_RETRY_BUSY_WAIT_MS, AnimeDownloadQueue, MAX_SERVER_FAILURES, TOO_MANY_WAIT_MS, REPLACEMENT_FOLDER, type AnimeQueueDependencies } from '@main/services/animeDownloadQueue';
 import { DEFAULT_ANIME_FOLDER } from '@main/services/animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from '@main/services/aniCliService';
 import type { RepairResult } from '@main/services/imageHeaderRepair';
@@ -3714,5 +3714,526 @@ describe('AnimeDownloadQueue does not press the source', () => {
         await closing;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(downloads).toHaveLength(1);
+    });
+});
+
+describe('AnimeDownloadQueue hourly auto-retry for new episodes', () => {
+    const FINAL_ERROR = { status: 'error' as const, error: { code: 'NO_SOURCES' as const, raw: 'No sources found!' } };
+    const BLOCKED_ERROR = { status: 'error' as const, error: { code: 'BLOCKED' as const, raw: 'Blocked by cloudflare.' } };
+
+    function episodeIdOf(db: AnimeDb, animeId: number, number: string): number {
+        const episode = db.getEpisodeByNumber(animeId, number);
+        if (episode === null) {
+            throw new Error(`Episode ${number} not found for anime ${animeId}`);
+        }
+        return episode.id;
+    }
+
+    function autoSetup(overrides: { maxConcurrent?: number; maxAttempts?: number; canAutoRetry?: () => boolean; db?: AnimeDb; files?: Record<string, number> } = {}) {
+        const db = overrides.db ?? new AnimeDb(':memory:', () => {
+            return Date.now();
+        });
+        const downloads: Download[] = [];
+        const updates: AnimeJob[] = [];
+        const files = { ...(overrides.files ?? {}) };
+        const queue = new AnimeDownloadQueue({
+            db,
+            download: (options): AniDownloadHandle => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            },
+            getSettings: () => {
+                return DEFAULT_SETTINGS;
+            },
+            defaultDownloadDir: DOWNLOADS,
+            maxConcurrent: overrides.maxConcurrent ?? 2,
+            autoRetryMaxAttempts: overrides.maxAttempts,
+            canAutoRetry: overrides.canAutoRetry,
+            ensureDirectory: vi.fn(),
+            fileSize: (path) => {
+                return files[path] ?? null;
+            },
+            directoryExists: () => {
+                return false;
+            },
+            onJobUpdate: (job) => {
+                updates.push(job);
+            },
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn()
+        });
+        return { db, queue, downloads, updates, files };
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-10T18:00:00Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('schedules hourly retries up to 24 attempts for failed new-episode downloads and stops after the 24th retry fails', async () => {
+        const { db, queue, downloads } = autoSetup();
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+
+        const start = Date.now();
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(queue.list()).toEqual([
+            {
+                episodeId,
+                animeId: anime.id,
+                animeTitle: 'Heavy Knight',
+                episode: '24',
+                status: 'error',
+                percent: 0,
+                speed: '',
+                eta: '',
+                error: FINAL_ERROR.error,
+                parts: null,
+                postProcess: null,
+                postProcessSteps: [],
+                autoRetry: { nextAt: start + ANIME_AUTO_RETRY_INTERVAL_MS, attempt: 1, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS }
+            }
+        ]);
+        expect(db.getAutoRetry(episodeId)).toEqual({ episodeId, attempts: 1, nextRetryAt: start + ANIME_AUTO_RETRY_INTERVAL_MS });
+
+        for (let attempt = 1; attempt <= ANIME_AUTO_RETRY_MAX_ATTEMPTS; attempt += 1) {
+            await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS - 1);
+            expect(downloads).toHaveLength(attempt);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(downloads).toHaveLength(attempt + 1);
+            expect(queue.list()[0]?.autoRetry).toBeUndefined();
+
+            downloads[attempt]?.finish(FINAL_ERROR);
+            await vi.advanceTimersByTimeAsync(0);
+
+            if (attempt < ANIME_AUTO_RETRY_MAX_ATTEMPTS) {
+                expect(queue.list()[0]?.autoRetry).toEqual({
+                    nextAt: Date.now() + ANIME_AUTO_RETRY_INTERVAL_MS,
+                    attempt: attempt + 1,
+                    max: ANIME_AUTO_RETRY_MAX_ATTEMPTS
+                });
+            } else {
+                expect(queue.list()[0]?.status).toBe('error');
+                expect(queue.list()[0]?.autoRetry).toBeUndefined();
+                expect(db.getAutoRetry(episodeId)).toBeNull();
+            }
+        }
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(ANIME_AUTO_RETRY_MAX_ATTEMPTS + 1);
+    });
+
+    it('does not schedule hourly auto-retry for manual enqueue or downloadMissing', async () => {
+        const { db, queue, downloads } = autoSetup();
+        queue.enqueue({ title: 'Naruto', query: 'naruto', index: 1, episodes: ['1'] });
+        const second = db.upsertAnime({ title: 'Bleach', query: 'bleach', searchIndex: 2 });
+        db.registerEpisodes(second.id, ['1']);
+        queue.downloadMissing([second.id]);
+
+        downloads[0]?.finish(FINAL_ERROR);
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(queue.list().every((job) => {
+            return job.status === 'error' && job.autoRetry === undefined;
+        })).toBe(true);
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(2);
+    });
+
+    it('does not overwrite an active downloading episode or enable auto-retry for skipped episodes, and resets attempts when re-queued by downloadEpisodes', async () => {
+        const { db, queue, downloads, files } = autoSetup({ maxConcurrent: 2 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        const ep1 = db.ensureEpisode(anime.id, '1');
+        files['/done/1.mp4'] = 1024;
+        db.markDone(ep1.id, '/done/1.mp4', 1024);
+
+        queue.enqueue({ title: 'Heavy Knight', query: 'heavy knight', index: 1, episodes: ['2'] });
+        const ep2Id = episodeIdOf(db, anime.id, '2');
+        expect(db.getEpisode(ep2Id)?.status).toBe('downloading');
+
+        queue.downloadEpisodes(anime.id, ['1', '2', '3']);
+        const ep3Id = episodeIdOf(db, anime.id, '3');
+        expect(db.getEpisode(ep2Id)?.status).toBe('downloading');
+        expect(db.getAutoRetry(ep1.id)).toBeNull();
+        expect(db.getAutoRetry(ep2Id)).toBeNull();
+        expect(db.getAutoRetry(ep3Id)).toEqual({ episodeId: ep3Id, attempts: 0, nextRetryAt: null });
+
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(db.getAutoRetry(ep3Id)?.attempts).toBe(1);
+
+        queue.downloadEpisodes(anime.id, ['3']);
+        expect(db.getAutoRetry(ep3Id)).toEqual({ episodeId: ep3Id, attempts: 0, nextRetryAt: null });
+    });
+
+    it('clears pending retry timers and schedule when re-queued through enqueue or downloadMissing', async () => {
+        const { db, queue, downloads } = autoSetup({ maxConcurrent: 2 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24', '25']);
+        const ep24 = episodeIdOf(db, anime.id, '24');
+        const ep25 = episodeIdOf(db, anime.id, '25');
+
+        downloads[0]?.finish(FINAL_ERROR);
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(db.getAutoRetry(ep24)?.nextRetryAt).not.toBeNull();
+        expect(db.getAutoRetry(ep25)?.nextRetryAt).not.toBeNull();
+
+        queue.enqueue({ title: 'Heavy Knight', query: 'heavy knight', index: 1, episodes: ['24'] });
+        queue.downloadMissing([anime.id]);
+        expect(db.getAutoRetry(ep24)).toEqual({ episodeId: ep24, attempts: 1, nextRetryAt: null });
+        expect(db.getAutoRetry(ep25)).toEqual({ episodeId: ep25, attempts: 1, nextRetryAt: null });
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(4);
+    });
+
+    it('stops automatic retries when stopAutoRetry is called, skips spurious updates when absent, and cancels deferred retries', async () => {
+        const { db, queue, downloads, updates } = autoSetup();
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+
+        const start = Date.now();
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.list()[0]?.autoRetry).toEqual({
+            nextAt: start + ANIME_AUTO_RETRY_INTERVAL_MS,
+            attempt: 1,
+            max: ANIME_AUTO_RETRY_MAX_ATTEMPTS
+        });
+
+        queue.pauseAll();
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(1);
+
+        queue.stopAutoRetry(episodeId);
+
+        expect(queue.list()[0]).toMatchObject({ episodeId, status: 'error', error: FINAL_ERROR.error });
+        expect(queue.list()[0]?.autoRetry).toBeUndefined();
+        expect(updates.at(-1)?.autoRetry).toBeUndefined();
+        expect(db.getAutoRetry(episodeId)).toBeNull();
+
+        const beforeNoOp = updates.length;
+        queue.stopAutoRetry(episodeId);
+        queue.stopAutoRetry(999);
+        expect(updates).toHaveLength(beforeNoOp);
+
+        queue.resumeAll();
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(1);
+    });
+
+    it('clears auto-retry when a retry succeeds, is cancelled while running or queued, or is forgotten', async () => {
+        const { db, queue, downloads, files } = autoSetup({ maxConcurrent: 2 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24', '25', '26', '27']);
+        const ep24 = episodeIdOf(db, anime.id, '24');
+        const ep25 = episodeIdOf(db, anime.id, '25');
+        const ep26 = episodeIdOf(db, anime.id, '26');
+        const ep27 = episodeIdOf(db, anime.id, '27');
+
+        queue.cancel(ep27);
+        expect(db.getAutoRetry(ep27)).toBeNull();
+
+        downloads[0]?.finish(FINAL_ERROR);
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        downloads[2]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        queue.forget([ep26]);
+        expect(db.getAutoRetry(ep26)).toBeNull();
+
+        files['/done/24.mp4'] = 1024;
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(5);
+
+        downloads[3]?.finish(doneAt('/done/24.mp4'));
+        queue.cancel(ep25);
+        downloads[4]?.finish({ status: 'cancelled' });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(db.getAutoRetry(ep24)).toBeNull();
+        expect(db.getAutoRetry(ep25)).toBeNull();
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(5);
+    });
+
+    it('cleans up stale done or cancelled episodes when a scheduled timer fires', async () => {
+        const { db, queue, downloads } = autoSetup();
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        db.markDone(episodeId, '/done/24.mp4', 100);
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+
+        expect(downloads).toHaveLength(1);
+        expect(db.getAutoRetry(episodeId)).toBeNull();
+    });
+
+    it('keeps auto-retrying jobs during clearFinished while clearing regular failed jobs', async () => {
+        const { db, queue, downloads } = autoSetup();
+        queue.enqueue({ title: 'Naruto', query: 'naruto', index: 1, episodes: ['1'] });
+        const second = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 2 });
+        queue.downloadEpisodes(second.id, ['24']);
+
+        downloads[0]?.finish(FINAL_ERROR);
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        queue.clearFinished();
+
+        expect(queue.list().map((job) => {
+            return [job.animeTitle, job.episode, job.autoRetry !== undefined];
+        })).toEqual([['Heavy Knight', '24', true]]);
+    });
+
+    it('runs manual retry immediately and preserves the remaining retry count if it fails again', async () => {
+        const { db, queue, downloads } = autoSetup({ maxAttempts: 3 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.list()[0]?.autoRetry?.attempt).toBe(1);
+
+        queue.retry(episodeId);
+        expect(downloads).toHaveLength(2);
+        expect(db.getAutoRetry(episodeId)).toEqual({ episodeId, attempts: 1, nextRetryAt: null });
+
+        downloads[1]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.list()[0]?.autoRetry?.attempt).toBe(2);
+    });
+
+    it('defers scheduled auto-retry while manually paused and runs it on resumeAll', async () => {
+        const { db, queue, downloads } = autoSetup();
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        queue.pauseAll();
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(1);
+
+        queue.resumeAll();
+        expect(downloads).toHaveLength(2);
+    });
+
+    it('reschedules peer auto-retries when a held site-closed retry fails again, and unholds heldByFailure once a retry succeeds', async () => {
+        const { db, queue, downloads, files } = autoSetup({ maxConcurrent: 1 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24', '25']);
+        const ep24 = episodeIdOf(db, anime.id, '24');
+        const ep25 = episodeIdOf(db, anime.id, '25');
+
+        downloads[0]?.finish(BLOCKED_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.isHeld()).toBe(true);
+
+        db.markFailed(ep25, 'error', BLOCKED_ERROR.error);
+        const sameTime = Date.now() + ANIME_AUTO_RETRY_INTERVAL_MS;
+        db.scheduleAutoRetry(ep25, 1, sameTime);
+        queue.restore();
+        queue.enqueue({ title: 'Naruto', query: 'naruto', index: 2, episodes: ['1'] });
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.episode).toBe('24');
+
+        downloads[1]?.finish(BLOCKED_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.list().find((job) => {
+            return job.episodeId === ep24;
+        })?.autoRetry?.attempt).toBe(2);
+        expect(queue.list().find((job) => {
+            return job.episodeId === ep25;
+        })?.status).toBe('queued');
+
+        files['/done/24.mp4'] = 1024;
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(3);
+        downloads[2]?.finish(doneAt('/done/24.mp4'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(queue.isHeld()).toBe(false);
+        expect(downloads).toHaveLength(4);
+    });
+
+    it('reschedules queued peer auto-retries in startsWhileHeld when another scheduled auto-retry hits a site-closed error', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return Date.now();
+        });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        const ep24 = db.ensureEpisode(anime.id, '24');
+        const ep25 = db.ensureEpisode(anime.id, '25');
+        const dueAt = Date.now() + ANIME_AUTO_RETRY_INTERVAL_MS;
+        [ep24, ep25].forEach((episode) => {
+            db.enableAutoRetry(episode.id);
+            db.scheduleAutoRetry(episode.id, 1, dueAt);
+            db.markFailed(episode.id, 'error', BLOCKED_ERROR.error);
+        });
+
+        const { queue, downloads } = autoSetup({ db, maxConcurrent: 1 });
+        queue.restore();
+        queue.enqueue({ title: 'Naruto', query: 'naruto', index: 2, episodes: ['1', '2'] });
+        downloads[0]?.finish(BLOCKED_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queue.isHeld()).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.episode).toBe('24');
+
+        downloads[1]?.finish(BLOCKED_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(queue.list().find((job) => {
+            return job.episodeId === ep24.id;
+        })).toMatchObject({ status: 'error', autoRetry: { attempt: 2, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS } });
+        expect(queue.list().find((job) => {
+            return job.episodeId === ep25.id;
+        })).toMatchObject({ status: 'error', autoRetry: { attempt: 2, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS } });
+    });
+
+    it('waits, updates nextAt on the job and retries once canAutoRetry allows it again', async () => {
+        let allowed = false;
+        const { db, queue, downloads, updates } = autoSetup({
+            canAutoRetry: () => {
+                return allowed;
+            }
+        });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+
+        downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS);
+        expect(downloads).toHaveLength(1);
+        const expectedDelayedAt = Date.now() + AUTO_RETRY_BUSY_WAIT_MS;
+        expect(db.getAutoRetry(episodeId)).toEqual({ episodeId, attempts: 1, nextRetryAt: expectedDelayedAt });
+        expect(updates.at(-1)?.autoRetry).toEqual({ nextAt: expectedDelayedAt, attempt: 1, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS });
+
+        allowed = true;
+        await vi.advanceTimersByTimeAsync(AUTO_RETRY_BUSY_WAIT_MS);
+        expect(downloads).toHaveLength(2);
+    });
+
+    it('restores failed and gracefully shut-down auto-retry episodes, prunes stale or exhausted rows, is idempotent, and clears armed timers on shutdown', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return Date.now();
+        });
+        const firstRun = autoSetup({ db, maxAttempts: 24 });
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        firstRun.queue.downloadEpisodes(anime.id, ['24', '25']);
+        const ep24 = episodeIdOf(db, anime.id, '24');
+        const ep25 = episodeIdOf(db, anime.id, '25');
+
+        const doneEp = db.ensureEpisode(anime.id, '26');
+        db.enableAutoRetry(doneEp.id);
+        db.markDone(doneEp.id, '/done/26.mp4', 100);
+
+        const exhaustedInterrupted = db.ensureEpisode(anime.id, '27');
+        db.enableAutoRetry(exhaustedInterrupted.id);
+        db.scheduleAutoRetry(exhaustedInterrupted.id, 24, Date.now());
+        db.clearAutoRetrySchedule(exhaustedInterrupted.id);
+        db.markFailed(exhaustedInterrupted.id, 'error', FINAL_ERROR.error);
+
+        const overLimit = db.ensureEpisode(anime.id, '28');
+        db.enableAutoRetry(overLimit.id);
+        db.scheduleAutoRetry(overLimit.id, 25, Date.now() + 1000);
+        db.markFailed(overLimit.id, 'error', FINAL_ERROR.error);
+
+        firstRun.downloads[0]?.finish(FINAL_ERROR);
+        await vi.advanceTimersByTimeAsync(0);
+        const scheduledAt = firstRun.queue.list().find((job) => {
+            return job.episodeId === ep24;
+        })?.autoRetry?.nextAt;
+        expect(scheduledAt).toBe(Date.now() + ANIME_AUTO_RETRY_INTERVAL_MS);
+
+        const closingFirst = firstRun.queue.shutdown(5000);
+        firstRun.downloads[1]?.finish({ status: 'cancelled' });
+        await closingFirst;
+        expect(db.getEpisode(ep25)?.status).toBe('downloading');
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(firstRun.downloads).toHaveLength(2);
+
+        db.failInterrupted();
+        const secondRun = autoSetup({ db, maxAttempts: 24 });
+        secondRun.queue.restore();
+        secondRun.queue.restore();
+
+        expect(db.getAutoRetry(doneEp.id)).toBeNull();
+        expect(db.getAutoRetry(exhaustedInterrupted.id)).toBeNull();
+        expect(db.getAutoRetry(overLimit.id)).toBeNull();
+        expect(secondRun.queue.list()).toEqual([
+            {
+                episodeId: ep24,
+                animeId: anime.id,
+                animeTitle: 'Heavy Knight',
+                episode: '24',
+                status: 'error',
+                percent: 0,
+                speed: '',
+                eta: '',
+                error: FINAL_ERROR.error,
+                parts: null,
+                postProcess: null,
+                postProcessSteps: [],
+                autoRetry: { nextAt: scheduledAt as number, attempt: 1, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS }
+            },
+            {
+                episodeId: ep25,
+                animeId: anime.id,
+                animeTitle: 'Heavy Knight',
+                episode: '25',
+                status: 'error',
+                percent: 0,
+                speed: '',
+                eta: '',
+                error: db.getEpisode(ep25)?.error ?? null,
+                parts: null,
+                postProcess: null,
+                postProcessSteps: [],
+                autoRetry: { nextAt: Date.now() + ANIME_AUTO_RETRY_INTERVAL_MS, attempt: 1, max: ANIME_AUTO_RETRY_MAX_ATTEMPTS }
+            }
+        ]);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(secondRun.downloads.map((item) => {
+            return item.options.episode;
+        })).toEqual(['24']);
+
+        const closingSecond = secondRun.queue.shutdown(5000);
+        secondRun.downloads[0]?.finish({ status: 'cancelled' });
+        await closingSecond;
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(secondRun.downloads).toHaveLength(1);
     });
 });

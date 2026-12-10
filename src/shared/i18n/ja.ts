@@ -565,6 +565,8 @@ export const ja: Messages = {
     'anime.job.pause': '一時停止',
     'anime.job.resume': '再開',
     'anime.job.retry': '再試行',
+    'anime.job.stopAutoRetry': '自動再試行を停止',
+    'anime.job.nextRetry': '次の自動再試行: {time} ({attempt}/{max})',
     'anime.status.queued': '待機中',
     'anime.status.downloading': 'ダウンロード中',
     'anime.status.done': 'ダウンロード済み',
