@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { PROGRAM_IDS, type ProgramId } from '../../src/shared/tools';
 import { ffmpegSpec, ffmpegVersionOf, pinnedSpec, programPlatform } from '../../src/main/services/tools/programSpecs';
@@ -56,6 +56,15 @@ function putFile(source: string, destination: string): void {
     chmodSync(destination, 0o755);
 }
 
+function windowsFfmpegLibraries(): string[] {
+    if (!WIN32 || !existsSync(SOURCE_DIR)) {
+        return [];
+    }
+    return readdirSync(SOURCE_DIR).filter((name) => {
+        return name.toLowerCase().endsWith('.dll');
+    });
+}
+
 export interface ProgramsDirectory {
     directory: string;
 }
@@ -80,6 +89,9 @@ export function installPrograms(directory: string, only: readonly ProgramId[] = 
         }
         writeFileSync(join(folder, MARKER_FILE), JSON.stringify({ id: spec.id, version: spec.version, sha256: spec.sha256 }));
         if (id === 'ffmpeg') {
+            for (const library of windowsFfmpegLibraries()) {
+                putFile(join(SOURCE_DIR, library), join(folder, 'bin', library));
+            }
             writeFileSync(join(directory, 'ffmpeg-selected.json'), JSON.stringify({ version: ffmpegVersionOf(FFMPEG_SHA256), sha256: FFMPEG_SHA256, sizeBytes: 1, asset: FFMPEG_ASSETS[system] }));
         }
     }
