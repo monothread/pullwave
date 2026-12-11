@@ -1,4 +1,4 @@
-import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSiteClosed, isSpokenLanguage, SPEECH_PART_SECONDS, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES } from '@shared/anime';
+import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSiteClosed, isSpokenLanguage, SPEECH_PART_SECONDS, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES, subtitleTrackUrl } from '@shared/anime';
 
 describe('isSiteClosed', () => {
     it('is true only when the source refuses everything, so asking for more is useless', () => {
@@ -14,6 +14,20 @@ describe('isAnimeSupported', () => {
 
     it.each(['darwin', 'freebsd', 'android', 'sunos', ''])('is false on %j', (platform) => {
         expect(isAnimeSupported(platform)).toBe(false);
+    });
+});
+
+describe('subtitleTrackUrl', () => {
+    it.each([
+        [0, 'pullwave-media://subtitle/7/generated-English'],
+        [1, 'pullwave-media://subtitle/7/generated-English?v=1'],
+        [2, 'pullwave-media://subtitle/7/generated-English?v=2']
+    ])('gives the subtitle an address of its own each time it is made again (%i)', (revision, url) => {
+        expect(subtitleTrackUrl(7, 'generated-English', revision)).toBe(url);
+    });
+
+    it('gives the subtitle ani-cli picked the address it has', () => {
+        expect(subtitleTrackUrl(7, '', 0)).toBe('pullwave-media://subtitle/7');
     });
 });
 

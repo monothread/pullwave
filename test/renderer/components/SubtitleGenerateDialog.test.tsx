@@ -33,10 +33,10 @@ beforeEach(() => {
     mock.api.estimateAnimeSubtitleGeneration.mockResolvedValue(ESTIMATE);
 });
 
-function renderDialog() {
+function renderDialog(tracks: AnimeSubtitleTrack[] = []) {
     const onGenerated = vi.fn();
     const onClose = vi.fn();
-    render(<SubtitleGenerateDialog episodeId={7} onGenerated={onGenerated} onClose={onClose} />);
+    render(<SubtitleGenerateDialog episodeId={7} tracks={tracks} onGenerated={onGenerated} onClose={onClose} />);
     return { onGenerated, onClose };
 }
 
@@ -81,6 +81,42 @@ describe('SubtitleGenerateDialog: the choices', () => {
         expect(screen.getByLabelText('Language of the subtitle')).toHaveValue('Spanish');
         expect(optionValues('Language of the audio')).toEqual(['Japanese', 'English', 'Chinese', 'Korean', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Russian', 'Arabic', 'Turkish', 'Indonesian']);
         expect(optionValues('Language of the subtitle')).toEqual(['Portuguese (Brazil)', 'Portuguese', 'Spanish', 'English', 'French', 'German', 'Italian', 'Russian', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Turkish', 'Indonesian']);
+    });
+
+    describe('when the episode has a subtitle already', () => {
+        const REPLACES = 'This episode already has a subtitle created from the audio in this language. Creating it again replaces it.';
+
+        it('says the one created in that language will be replaced, and only for that language', async () => {
+            const user = userEvent.setup();
+            renderDialog([GENERATED_TRACK]);
+            await screen.findByText(AUDIO_TEXT);
+            expect(screen.getByTestId('generate-replace-note')).toHaveTextContent(REPLACES);
+            await user.selectOptions(screen.getByLabelText('Language of the subtitle'), 'English');
+            expect(screen.queryByTestId('generate-replace-note')).not.toBeInTheDocument();
+        });
+
+        it.each(['source', 'imported', 'translated', 'default'] as const)('says nothing of one that is not replaced (%s)', async (kind) => {
+            renderDialog([{ id: `${kind}-Spanish`, label: 'Spanish', kind }]);
+            await screen.findByText(AUDIO_TEXT);
+            expect(screen.queryByTestId('generate-replace-note')).not.toBeInTheDocument();
+        });
+    });
+
+    it('keeps the keys inside the window while the subtitle is created, so Esc does not reach the player', async () => {
+        const user = userEvent.setup();
+        const outside = vi.fn();
+        window.addEventListener('keydown', outside);
+        mock.api.generateAnimeSubtitle.mockReturnValue(new Promise(() => {
+            return undefined;
+        }));
+        const { onClose } = await ready();
+        await user.click(screen.getByRole('button', { name: 'CREATE' }));
+        expect(screen.getByRole('dialog', { name: 'Create a subtitle' })).toContainElement(document.activeElement as HTMLElement);
+        outside.mockClear();
+        await user.keyboard('{Escape}');
+        expect(outside).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        window.removeEventListener('keydown', outside);
     });
 
     it('puts an arrow between the two choices, for the eyes only', async () => {
@@ -276,7 +312,7 @@ describe('SubtitleGenerateDialog: the choices', () => {
         const opener = document.createElement('button');
         document.body.append(opener);
         opener.focus();
-        const { unmount } = render(<SubtitleGenerateDialog episodeId={7} onGenerated={vi.fn()} onClose={vi.fn()} />);
+        const { unmount } = render(<SubtitleGenerateDialog episodeId={7} tracks={[]} onGenerated={vi.fn()} onClose={vi.fn()} />);
         expect(screen.getByLabelText('Language of the audio')).toHaveFocus();
         await screen.findByText(AUDIO_TEXT);
         unmount();
@@ -535,7 +571,7 @@ describe('SubtitleGenerateDialog: closing', () => {
         mock.api.estimateAnimeSubtitleGeneration.mockReturnValue(new Promise((resolve) => {
             answer = resolve;
         }));
-        const { unmount } = render(<SubtitleGenerateDialog episodeId={7} onGenerated={vi.fn()} onClose={vi.fn()} />);
+        const { unmount } = render(<SubtitleGenerateDialog episodeId={7} tracks={[]} onGenerated={vi.fn()} onClose={vi.fn()} />);
         expect(mock.api.onSubtitleGenerationUpdate).toHaveBeenCalledTimes(1);
         unmount();
         expect(mock.unsubscribers[0]).toHaveBeenCalledTimes(1);

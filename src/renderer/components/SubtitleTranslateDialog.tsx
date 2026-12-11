@@ -78,10 +78,11 @@ export function SubtitleTranslateDialog({ episodeId, tracks, onTranslated, onClo
         }
     }
 
-    const options = [AUTOMATIC, ...optionsOf(tracks, language).map((option) => {
+    const sources = optionsOf(tracks, language, t);
+    const options = [AUTOMATIC, ...sources.map((option) => {
         return option.id;
     })];
-    const labels = new Map(optionsOf(tracks, language).map((option) => {
+    const labels = new Map(sources.map((option) => {
         return [option.id, option.label];
     }));
     const estimate = counted !== null && counted.trackId === trackId ? counted.response : null;

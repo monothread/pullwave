@@ -26,6 +26,7 @@ import { generateEstimateFailureText, generateFailureText, providerName, speechP
 
 interface SubtitleGenerateDialogProps {
     episodeId: number;
+    tracks: readonly AnimeSubtitleTrack[];
     onGenerated: (tracks: AnimeSubtitleTrack[], generated: AnimeSubtitleTrack) => void;
     onClose: () => void;
 }
@@ -69,7 +70,7 @@ function SentFacts({ estimate, translating, settings, t }: FactsProps) {
     );
 }
 
-export function SubtitleGenerateDialog({ episodeId, onGenerated, onClose }: SubtitleGenerateDialogProps) {
+export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose }: SubtitleGenerateDialogProps) {
     const t = useTranslator();
     const settings = useAppStore((state) => {
         return state.settings;
@@ -83,6 +84,9 @@ export function SubtitleGenerateDialog({ episodeId, onGenerated, onClose }: Subt
     const { dialogRef, handleKeyDown } = useModalDialog(onClose, !running);
     const chosenPlan = generatePlanOf(audioLanguage, language, speechTranslatesTo(settings.transcribeProvider));
     const plan = job?.plan ?? chosenPlan;
+    const willReplace = tracks.some((track) => {
+        return track.kind === 'generated' && track.label === language;
+    });
 
     useEffect(() => {
         let current = true;
@@ -137,6 +141,11 @@ export function SubtitleGenerateDialog({ episodeId, onGenerated, onClose }: Subt
                 <p className="generate__plan" data-testid="generate-plan">
                     {t(`anime.generate.plan.${chosenPlan}`, { audio: audioLanguage, target: language })}
                 </p>
+                {willReplace && (
+                    <p className="field__hint" data-testid="generate-replace-note">
+                        {t('anime.generate.replaceNote')}
+                    </p>
+                )}
                 <SentFacts estimate={estimate} translating={plan === 'transcribe-translate'} settings={settings} t={t} />
                 {running && (
                     <>

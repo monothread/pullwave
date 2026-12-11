@@ -101,6 +101,7 @@ describe('parseMediaUrl', () => {
         expect(parseMediaUrl('pullwave-media://episode/12')).toEqual({ kind: 'episode', episodeId: 12, trackId: '' });
         expect(parseMediaUrl('pullwave-media://episode/12?v=1700000000000')).toEqual({ kind: 'episode', episodeId: 12, trackId: '' });
         expect(parseMediaUrl('pullwave-media://subtitle/7')).toEqual({ kind: 'subtitle', episodeId: 7, trackId: '' });
+        expect(parseMediaUrl('pullwave-media://subtitle/7/generated-English?v=2')).toEqual({ kind: 'subtitle', episodeId: 7, trackId: 'generated-English' });
     });
 
     it('reads the subtitle of an episode that is not the default one, decoded', () => {

@@ -8,18 +8,20 @@ import { installMockApi } from '../../helpers/mockApi';
 interface Setup {
     onClose: ReturnType<typeof vi.fn<() => void>>;
     onLoad: ReturnType<typeof vi.fn<() => void>>;
-    onCreate: ReturnType<typeof vi.fn<() => void>>;
+    onTranslate: ReturnType<typeof vi.fn<() => void>>;
+    onGenerate: ReturnType<typeof vi.fn<() => void>>;
     onCheck: ReturnType<typeof vi.fn<() => void>>;
 }
 
 function setup(overrides: Partial<SubtitleManagerSetting> = {}): Setup {
     const onClose = vi.fn<() => void>();
     const onLoad = vi.fn<() => void>();
-    const onCreate = vi.fn<() => void>();
+    const onTranslate = vi.fn<() => void>();
+    const onGenerate = vi.fn<() => void>();
     const onCheck = vi.fn<() => void>();
-    const manager: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad, onCreate, onCheck, ...overrides };
+    const manager: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad, onTranslate, onGenerate, onCheck, ...overrides };
     render(<SubtitleManagerDialog manager={manager} onClose={onClose} />);
-    return { onClose, onLoad, onCreate, onCheck };
+    return { onClose, onLoad, onTranslate, onGenerate, onCheck };
 }
 
 beforeEach(() => {
@@ -50,24 +52,28 @@ describe('SubtitleManagerDialog', () => {
     });
 
     describe('the ways to get more subtitles', () => {
-        it('has the buttons in this order, in the row of actions: load, translate, check and close', () => {
+        it('has the buttons in this order, in the row of actions: load, translate, create, check and close', () => {
             setup();
             const actions = screen.getByRole('dialog', { name: 'Manage subtitles' }).querySelector('.modal__actions') as HTMLElement;
             expect(within(actions).getAllByRole('button').map((button) => {
                 return button.textContent;
-            })).toEqual(['LOAD SUBTITLE', 'TRANSLATE SUBTITLE', 'CHECK SUBTITLES', 'CLOSE']);
+            })).toEqual(['LOAD SUBTITLE', 'TRANSLATE SUBTITLE', 'CREATE SUBTITLE', 'CHECK SUBTITLES', 'CLOSE']);
             expect(within(actions).getByRole('button', { name: 'CLOSE' })).toHaveClass('btn--ghost');
         });
 
-        it('loads a file, translates or creates, and checks, each asking its own thing once', async () => {
+        it('loads a file, translates, creates from audio, and checks, each asking its own thing once', async () => {
             const user = userEvent.setup();
-            const { onLoad, onCreate, onCheck, onClose } = setup();
+            const { onLoad, onTranslate, onGenerate, onCheck, onClose } = setup();
             await user.click(screen.getByRole('button', { name: 'LOAD SUBTITLE' }));
             expect(onLoad).toHaveBeenCalledTimes(1);
-            expect(onCreate).not.toHaveBeenCalled();
+            expect(onTranslate).not.toHaveBeenCalled();
+            expect(onGenerate).not.toHaveBeenCalled();
             expect(onCheck).not.toHaveBeenCalled();
             await user.click(screen.getByRole('button', { name: 'TRANSLATE SUBTITLE' }));
-            expect(onCreate).toHaveBeenCalledTimes(1);
+            expect(onTranslate).toHaveBeenCalledTimes(1);
+            expect(onGenerate).not.toHaveBeenCalled();
+            await user.click(screen.getByRole('button', { name: 'CREATE SUBTITLE' }));
+            expect(onGenerate).toHaveBeenCalledTimes(1);
             expect(onCheck).not.toHaveBeenCalled();
             await user.click(screen.getByRole('button', { name: 'CHECK SUBTITLES' }));
             expect(onCheck).toHaveBeenCalledTimes(1);
@@ -81,9 +87,9 @@ describe('SubtitleManagerDialog', () => {
             expect(screen.queryByRole('button', { name: 'TRANSLATE SUBTITLE' })).not.toBeInTheDocument();
         });
 
-        it('offers neither to translate nor to create until the list of the subtitles arrived, but has the other buttons', () => {
+        it('always offers CREATE SUBTITLE even before the subtitle list arrives, while hiding TRANSLATE SUBTITLE until loaded', () => {
             setup({ loaded: false, hasSubtitles: false });
-            expect(screen.queryByRole('button', { name: 'CREATE SUBTITLE' })).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'CREATE SUBTITLE' })).toBeEnabled();
             expect(screen.queryByRole('button', { name: 'TRANSLATE SUBTITLE' })).not.toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeEnabled();
             expect(screen.getByRole('button', { name: 'CHECK SUBTITLES' })).toBeEnabled();

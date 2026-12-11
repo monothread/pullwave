@@ -1016,7 +1016,7 @@ describe('AnimePlayer and the window of the subtitles', () => {
         expect(within(manager).queryByRole('group', { name: 'Subtitle size' })).not.toBeInTheDocument();
         expect(within(manager).getAllByRole('button').map((button) => {
             return button.textContent;
-        })).toEqual(['LOAD SUBTITLE', 'TRANSLATE SUBTITLE', 'CHECK SUBTITLES', 'CLOSE']);
+        })).toEqual(['LOAD SUBTITLE', 'TRANSLATE SUBTITLE', 'CREATE SUBTITLE', 'CHECK SUBTITLES', 'CLOSE']);
 
         fireEvent.click(within(manager).getByRole('button', { name: 'CLOSE' }));
         const panel = openedPlayerSettings();
@@ -1247,6 +1247,91 @@ describe('AnimePlayer translating subtitles', () => {
     });
 });
 
+describe('AnimePlayer making again a subtitle the episode has', () => {
+    const GENERATED: AnimeSubtitleTrack = { id: 'generated-English', label: 'English', kind: 'generated' };
+    const TRANSLATED: AnimeSubtitleTrack = { id: 'translated-English', label: 'English', kind: 'translated' };
+
+    beforeEach(() => {
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE, GENERATED, TRANSLATED, IMPORTED]);
+        mock.api.estimateAnimeSubtitleGeneration.mockResolvedValue({ ok: true, seconds: 60, parts: 1, approxBytes: 1000 });
+        mock.api.estimateAnimeSubtitleTranslation.mockResolvedValue({ ok: true, cues: 12, batches: 1, approxTokens: 350 });
+        mock.api.generateAnimeSubtitle.mockResolvedValue({ ok: true, tracks: [JAPANESE, GENERATED, TRANSLATED, IMPORTED], generated: GENERATED });
+        mock.api.translateAnimeSubtitle.mockResolvedValue({ ok: true, tracks: [JAPANESE, GENERATED, TRANSLATED, IMPORTED], translated: TRANSLATED });
+        mock.api.importAnimeSubtitle.mockResolvedValue({ ok: true, tracks: [JAPANESE, GENERATED, TRANSLATED, IMPORTED], imported: IMPORTED });
+    });
+
+    function trackOf(id: string): HTMLTrackElement {
+        return document.querySelector(`track[id="${id}"]`) as HTMLTrackElement;
+    }
+
+    const MAKERS: ReadonlyArray<[string, string, (user: ReturnType<typeof userEvent.setup>) => Promise<void>]> = [
+        [
+            'created',
+            'generated-English',
+            async (user) => {
+                await user.click(screen.getByRole('button', { name: 'CREATE SUBTITLE' }));
+                await user.click(await screen.findByRole('button', { name: 'CREATE' }));
+            }
+        ],
+        [
+            'translated',
+            'translated-English',
+            async (user) => {
+                await user.click(screen.getByRole('button', { name: 'TRANSLATE SUBTITLE' }));
+                await user.click(await screen.findByRole('button', { name: 'TRANSLATE' }));
+            }
+        ],
+        [
+            'loaded',
+            'import-aula',
+            async (user) => {
+                await user.click(screen.getByRole('button', { name: 'LOAD SUBTITLE' }));
+            }
+        ]
+    ];
+
+    it.each(MAKERS)('reads again the subtitle that was %s, and not the others', async (_name, id, make) => {
+        const user = userEvent.setup();
+        render(<AnimePlayer />);
+        await openManager();
+        const before = new Map(trackElements().map((track) => {
+            return [track.id, track];
+        }));
+        const src = `pullwave-media://subtitle/1/${id}`;
+        expect(trackOf(id)).toHaveAttribute('src', src);
+
+        await make(user);
+        await vi.waitFor(() => {
+            expect(trackOf(id)).toHaveAttribute('src', `${src}?v=1`);
+        });
+        expect(trackElements().filter((track) => {
+            return before.get(track.id) !== track;
+        }).map((track) => {
+            return track.id;
+        })).toEqual([id]);
+
+        await make(user);
+        await vi.waitFor(() => {
+            expect(trackOf(id)).toHaveAttribute('src', `${src}?v=2`);
+        });
+    });
+
+    it('tells apart in the menu the ones in the same language', async () => {
+        render(<AnimePlayer />);
+        await openManager();
+        expect(await subtitleOption('English (created from the audio)')).toBeInTheDocument();
+        expect(await subtitleOption('English (translated)')).toBeInTheDocument();
+    });
+
+    it('warns in the window that creates the subtitle that the one there is will be replaced', async () => {
+        const user = userEvent.setup();
+        render(<AnimePlayer />);
+        await openManager();
+        await user.click(screen.getByRole('button', { name: 'CREATE SUBTITLE' }));
+        expect(await screen.findByTestId('generate-replace-note')).toBeInTheDocument();
+    });
+});
+
 describe('AnimePlayer creating the subtitle of an episode that has none', () => {
     const JAPANESE_TRACK: AnimeSubtitleTrack = { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' };
 
@@ -1273,23 +1358,28 @@ describe('AnimePlayer creating the subtitle of an episode that has none', () => 
         expect(mock.api.estimateAnimeSubtitleGeneration).not.toHaveBeenCalled();
     });
 
-    it('offers neither of them until the list of subtitles arrives, since it is not known yet whether there is one', async () => {
+    it('always offers CREATE SUBTITLE even before the list of subtitles arrives, while waiting to show TRANSLATE SUBTITLE', async () => {
         mock.api.listAnimeSubtitles.mockReturnValue(new Promise(() => {
             return undefined;
         }));
         render(<AnimePlayer />);
         await openManager();
         expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'CREATE SUBTITLE' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'CREATE SUBTITLE' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'TRANSLATE SUBTITLE' })).not.toBeInTheDocument();
     });
 
-    it('offers TRANSLATE SUBTITLE, not CREATE SUBTITLE, when the episode has a subtitle', async () => {
+    it('offers both TRANSLATE SUBTITLE and CREATE SUBTITLE when the episode already has a subtitle, and CREATE SUBTITLE opens the audio generation dialog', async () => {
+        const user = userEvent.setup();
         mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH]);
         render(<AnimePlayer />);
         await openManager();
         expect(await screen.findByRole('button', { name: 'TRANSLATE SUBTITLE' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'CREATE SUBTITLE' })).not.toBeInTheDocument();
+        const createButton = screen.getByRole('button', { name: 'CREATE SUBTITLE' });
+        expect(createButton).toBeInTheDocument();
+        await user.click(createButton);
+        expect(screen.getByRole('dialog', { name: 'Create a subtitle' })).toBeInTheDocument();
+        expect(mock.api.estimateAnimeSubtitleGeneration).toHaveBeenCalledWith(1);
     });
 
     it('opens the dialog for the episode that is playing, and measures its audio', async () => {
@@ -1339,10 +1429,10 @@ describe('AnimePlayer creating the subtitle of an episode that has none', () => 
             expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: 'SUBTITLE CREATED IN Japanese.' });
         });
 
-        it('turns the button into TRANSLATE SUBTITLE, since the episode has a subtitle now', async () => {
+        it('shows TRANSLATE SUBTITLE alongside CREATE SUBTITLE once the episode has a subtitle', async () => {
             await created();
             expect(screen.getByRole('button', { name: 'TRANSLATE SUBTITLE' })).toBeInTheDocument();
-            expect(screen.queryByRole('button', { name: 'CREATE SUBTITLE' })).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'CREATE SUBTITLE' })).toBeInTheDocument();
         });
     });
 

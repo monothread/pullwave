@@ -1,5 +1,5 @@
-import type { AnimeStream, AnimeStreamSubtitle, AnimeSubtitleImportResponse, AnimeSubtitleTrack } from '@shared/anime';
-import type { MessageKey } from '@shared/i18n';
+import type { AnimeStream, AnimeStreamSubtitle, AnimeSubtitleImportResponse, AnimeSubtitleKind, AnimeSubtitleTrack } from '@shared/anime';
+import type { MessageKey, Translator } from '@shared/i18n';
 import type { LanguageCode } from '@shared/types';
 import { subtitleDisplayNames } from './subtitleName';
 import type { SubtitleOption } from './VideoControls';
@@ -17,6 +17,12 @@ const IMPORT_FAILURE_KEYS: Record<SubtitleImportFailure, MessageKey> = {
     missing: 'anime.player.subtitleError.missing'
 };
 
+const ORIGIN_KEYS: Partial<Record<AnimeSubtitleKind, MessageKey>> = {
+    imported: 'anime.player.subtitleOrigin.imported',
+    generated: 'anime.player.subtitleOrigin.generated',
+    translated: 'anime.player.subtitleOrigin.translated'
+};
+
 export function importFailureKey(reason: SubtitleImportFailure): MessageKey {
     return IMPORT_FAILURE_KEYS[reason];
 }
@@ -25,8 +31,8 @@ export function optionIdOf(track: AnimeSubtitleTrack): string {
     return track.id.length > 0 ? track.id : DEFAULT_OPTION_ID;
 }
 
-export function optionsOf(tracks: readonly AnimeSubtitleTrack[], language?: LanguageCode): SubtitleOption[] {
-    const labels = language === undefined ? tracks.map((track) => {
+function labelsOf(tracks: readonly AnimeSubtitleTrack[], language?: LanguageCode): string[] {
+    const names = language === undefined ? tracks.map((track) => {
         return track.label;
     }) : subtitleDisplayNames(
         tracks.map((track) => {
@@ -35,7 +41,28 @@ export function optionsOf(tracks: readonly AnimeSubtitleTrack[], language?: Lang
         language
     );
     return tracks.map((track, position) => {
-        return { id: optionIdOf(track), label: track.kind === 'imported' || track.kind === 'generated' || track.kind === 'translated' ? track.label : (labels[position] as string) };
+        return track.kind in ORIGIN_KEYS ? track.label : (names[position] as string);
+    });
+}
+
+function countOf(labels: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    labels.forEach((label) => {
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+    });
+    return counts;
+}
+
+export function optionsOf(tracks: readonly AnimeSubtitleTrack[], language?: LanguageCode, t?: Translator): SubtitleOption[] {
+    const labels = labelsOf(tracks, language);
+    const counts = countOf(tracks.map((track) => {
+        return track.label;
+    }));
+    return tracks.map((track, position) => {
+        const label = labels[position] as string;
+        const originKey = ORIGIN_KEYS[track.kind];
+        const isAmbiguous = t !== undefined && originKey !== undefined && (counts.get(track.label) ?? 0) > 1;
+        return { id: optionIdOf(track), label: isAmbiguous ? t(originKey, { label }) : label };
     });
 }
 

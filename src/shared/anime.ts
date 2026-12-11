@@ -292,6 +292,11 @@ export function episodeVideoUrl(episodeId: number, opening: number): string {
     return `${animeMediaUrl('episode', episodeId)}?v=${opening}`;
 }
 
+export function subtitleTrackUrl(episodeId: number, trackId: string, revision: number): string {
+    const url = animeMediaUrl('subtitle', episodeId, trackId);
+    return revision === 0 ? url : `${url}?v=${revision}`;
+}
+
 export type AnimeSubtitleKind = 'default' | 'source' | 'imported' | 'generated' | 'translated';
 
 export interface AnimeSubtitleTrack {

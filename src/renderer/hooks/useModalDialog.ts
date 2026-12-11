@@ -18,6 +18,12 @@ export function useModalDialog(onClose: () => void, canClose: boolean): ModalDia
         };
     }, []);
 
+    useEffect(() => {
+        if (document.activeElement === document.body) {
+            dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+        }
+    }, [canClose]);
+
     function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
         if (event.key === 'Escape') {
             event.stopPropagation();

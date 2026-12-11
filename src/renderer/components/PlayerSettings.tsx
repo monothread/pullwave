@@ -37,7 +37,8 @@ export interface SubtitleManagerSetting {
     failure: string | null;
     translatedSubtitles?: readonly SubtitleOption[];
     onLoad: () => void;
-    onCreate: () => void;
+    onTranslate: () => void;
+    onGenerate: () => void;
     onCheck: () => void;
     onDeleteTranslated?: (trackId: string) => void;
 }

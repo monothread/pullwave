@@ -1276,7 +1276,7 @@ describe('VideoControls: the window of the subtitles', () => {
         stage.appendChild(video);
         document.body.appendChild(stage);
         (ref as { current: HTMLVideoElement | null }).current = video;
-        const manager: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad: vi.fn(), onCreate: vi.fn(), onCheck: vi.fn(), ...overrides };
+        const manager: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad: vi.fn(), onTranslate: vi.fn(), onGenerate: vi.fn(), onCheck: vi.fn(), ...overrides };
         const onSelectSubtitle = vi.fn();
         const view = render(<VideoControls video={ref} subtitles={subtitles} selectedSubtitle="default" onSelectSubtitle={onSelectSubtitle} subtitleManager={manager} />);
         return { manager, onSelectSubtitle, video, view };
@@ -1316,10 +1316,11 @@ describe('VideoControls: the window of the subtitles', () => {
         expect(within(window).queryByRole('group', { name: 'Subtitle size' })).not.toBeInTheDocument();
         await user.click(within(window).getByRole('button', { name: 'LOAD SUBTITLE' }));
         await user.click(within(window).getByRole('button', { name: 'TRANSLATE SUBTITLE' }));
+        await user.click(within(window).getByRole('button', { name: 'CREATE SUBTITLE' }));
         await user.click(within(window).getByRole('button', { name: 'CHECK SUBTITLES' }));
-        expect([manager.onLoad, manager.onCreate, manager.onCheck].map((callback) => {
+        expect([manager.onLoad, manager.onTranslate, manager.onGenerate, manager.onCheck].map((callback) => {
             return vi.mocked(callback).mock.calls.length;
-        })).toEqual([1, 1, 1]);
+        })).toEqual([1, 1, 1, 1]);
     });
 
     it('keeps the menu of the subtitles and the size in the settings, next to the way into the window', async () => {

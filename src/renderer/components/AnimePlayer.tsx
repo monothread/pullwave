@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { animeMediaUrl, episodeVideoUrl, type AnimeEpisodeRecord, type AnimeSubtitleCheckResponse, type AnimeSubtitleTrack, type LibraryAnime } from '@shared/anime';
+import { episodeVideoUrl, subtitleTrackUrl, type AnimeEpisodeRecord, type AnimeSubtitleCheckResponse, type AnimeSubtitleTrack, type LibraryAnime } from '@shared/anime';
 import type { Translator } from '@shared/i18n';
 import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import type { LanguageCode } from '@shared/types';
@@ -74,6 +74,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const [failed, setFailed] = useState(false);
     const [tracks, setTracks] = useState<AnimeSubtitleTrack[]>([{ id: '', label: 'Subtitles', kind: 'default' }]);
     const [subtitle, setSubtitle] = useState<string | null>(DEFAULT_OPTION_ID);
+    const [revisions, setRevisions] = useState<Readonly<Record<string, number>>>({});
     const [importFailure, setImportFailure] = useState<SubtitleImportFailure | null>(null);
     const [checking, setChecking] = useState(false);
     const [translating, setTranslating] = useState(false);
@@ -109,12 +110,24 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         saveSubtitleChoice(episode.id, choice);
     }
 
+    function showSubtitle(updated: AnimeSubtitleTrack[], made: AnimeSubtitleTrack): void {
+        const isReplaced = tracks.some((track) => {
+            return track.id === made.id;
+        });
+        if (isReplaced) {
+            setRevisions((current) => {
+                return { ...current, [made.id]: (current[made.id] ?? 0) + 1 };
+            });
+        }
+        setTracks(updated);
+        chooseSubtitle(optionIdOf(made));
+    }
+
     async function loadSubtitle(): Promise<void> {
         const result = await window.api.importAnimeSubtitle(episode.id);
         if (result.ok) {
             setImportFailure(null);
-            setTracks(result.tracks);
-            chooseSubtitle(optionIdOf(result.imported));
+            showSubtitle(result.tracks, result.imported);
         } else if (result.reason !== 'cancelled') {
             setImportFailure(result.reason);
         }
@@ -267,17 +280,18 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                 }}
             >
                 {tracks.map((track) => {
-                return (
-                    <track
-                        key={optionIdOf(track)}
-                        id={optionIdOf(track)}
-                        kind="subtitles"
-                        src={animeMediaUrl('subtitle', episode.id, track.id)}
-                        label={track.label}
-                        default={optionIdOf(track) === subtitle}
-                    />
-                );
-            })}
+                    const revision = revisions[track.id] ?? 0;
+                    return (
+                        <track
+                            key={`${optionIdOf(track)}:${revision}`}
+                            id={optionIdOf(track)}
+                            kind="subtitles"
+                            src={subtitleTrackUrl(episode.id, track.id, revision)}
+                            label={track.label}
+                            default={optionIdOf(track) === subtitle}
+                        />
+                    );
+                })}
             </video>
             {upNext && next !== null && (
                 <AutoNextPanel
@@ -293,7 +307,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             )}
             <VideoControls
                 video={video}
-                subtitles={optionsOf(tracks, language)}
+                subtitles={optionsOf(tracks, language, t)}
                 selectedSubtitle={subtitle}
                 onSelectSubtitle={chooseSubtitle}
                 autoNext={{ enabled: autoNext, onToggle: toggleAutoNext }}
@@ -313,12 +327,11 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     onLoad: () => {
                         void loadSubtitle();
                     },
-                    onCreate: () => {
-                        if (tracks.length > 0) {
-                            setTranslating(true);
-                        } else {
-                            setGenerating(true);
-                        }
+                    onTranslate: () => {
+                        setTranslating(true);
+                    },
+                    onGenerate: () => {
+                        setGenerating(true);
                     },
                     onCheck: () => {
                         void checkSubtitles();
@@ -333,8 +346,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     episodeId={episode.id}
                     tracks={tracks}
                     onTranslated={(updated, translated) => {
-                        setTracks(updated);
-                        chooseSubtitle(optionIdOf(translated));
+                        showSubtitle(updated, translated);
                         setTranslating(false);
                         setNotice({ kind: 'info', message: t('anime.translate.done', { language: translated.label }) });
                     }}
@@ -346,9 +358,9 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             {generating && (
                 <SubtitleGenerateDialog
                     episodeId={episode.id}
+                    tracks={tracks}
                     onGenerated={(updated, generated) => {
-                        setTracks(updated);
-                        chooseSubtitle(optionIdOf(generated));
+                        showSubtitle(updated, generated);
                         setGenerating(false);
                         setNotice({ kind: 'info', message: t('anime.generate.done', { language: generated.label }) });
                     }}

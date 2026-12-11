@@ -64,11 +64,14 @@ export function SubtitleManagerDialog({ manager, onClose }: SubtitleManagerDialo
                     <button type="button" className="btn btn--small" onClick={manager.onLoad}>
                         {t('anime.player.loadSubtitle')}
                     </button>
-                    {manager.loaded && (
-                        <button type="button" className="btn btn--small" onClick={manager.onCreate}>
-                            {manager.hasSubtitles ? t('anime.player.translate') : t('anime.player.generate')}
+                    {manager.loaded && manager.hasSubtitles && (
+                        <button type="button" className="btn btn--small" onClick={manager.onTranslate}>
+                            {t('anime.player.translate')}
                         </button>
                     )}
+                    <button type="button" className="btn btn--small" onClick={manager.onGenerate}>
+                        {t('anime.player.generate')}
+                    </button>
                     <button type="button" className="btn btn--small" disabled={manager.checking} onClick={manager.onCheck}>
                         {manager.checking ? t('anime.player.checkingSubtitles') : t('anime.player.checkSubtitles')}
                     </button>

@@ -74,7 +74,7 @@ describe('hasPlayerSettings', () => {
     });
 });
 
-const MANAGER: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad: vi.fn(), onCreate: vi.fn(), onCheck: vi.fn() };
+const MANAGER: SubtitleManagerSetting = { loaded: true, hasSubtitles: true, checking: false, failure: null, onLoad: vi.fn(), onTranslate: vi.fn(), onGenerate: vi.fn(), onCheck: vi.fn() };
 
 describe('hasPlayerSettings with the window of the subtitles', () => {
     it('is true when there is the window of the subtitles, even with no subtitles and no switch of the next episode', () => {

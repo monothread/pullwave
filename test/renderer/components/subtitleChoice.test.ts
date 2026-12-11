@@ -11,6 +11,7 @@ import {
     streamOptionsOf,
     streamTracks
 } from '@renderer/components/subtitleChoice';
+import { createTranslator } from '@shared/i18n';
 
 const OPTIONS = [
     { id: 'default', label: 'English' },
@@ -73,6 +74,30 @@ describe('optionIdOf and optionsOf', () => {
             { id: 'default', label: 'Inglês' },
             { id: 'translated-Spanish', label: 'Spanish' }
         ]);
+    });
+
+    describe('subtitles that would have the same name', () => {
+        const SAME = [
+            { id: 'subtitle-English', label: 'English', kind: 'source' as const },
+            { id: 'import-English', label: 'English', kind: 'imported' as const },
+            { id: 'generated-English', label: 'English', kind: 'generated' as const },
+            { id: 'translated-English', label: 'English', kind: 'translated' as const },
+            { id: 'translated-Spanish', label: 'Spanish', kind: 'translated' as const }
+        ];
+
+        it.each([
+            ['en', ['English', 'English (loaded)', 'English (created from the audio)', 'English (translated)', 'Spanish']],
+            ['pt', ['Inglês', 'English (carregada)', 'English (criada do áudio)', 'English (traduzida)', 'Spanish']],
+            ['es', ['Inglés', 'English (cargado)', 'English (creado del audio)', 'English (traducido)', 'Spanish']],
+            ['ja', ['英語', 'English（読み込み）', 'English（音声から作成）', 'English（翻訳）', 'Spanish']],
+            ['zh', ['英语', 'English（已加载）', 'English（由音频生成）', 'English（翻译）', 'Spanish']]
+        ] as const)('says where each one came from, in %s, and leaves the others as they are', (language, labels) => {
+            expect(
+                optionsOf(SAME, language, createTranslator(language)).map((option) => {
+                    return option.label;
+                })
+            ).toEqual(labels);
+        });
     });
 
     describe('with the language of the app', () => {
