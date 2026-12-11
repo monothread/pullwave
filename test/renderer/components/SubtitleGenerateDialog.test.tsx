@@ -171,26 +171,27 @@ describe('SubtitleGenerateDialog: the choices', () => {
         });
     });
 
-    describe('when the speech service is Gemini, which can write the audio in any language at once', () => {
+    describe('when the speech service is Gemini (fixed to gemini-transcribe-1)', () => {
         beforeEach(() => {
             useAppStore.setState({
-                settings: { ...useAppStore.getState().settings, transcribeProvider: 'gemini', transcribeModel: 'a-gemini-model' }
+                settings: { ...useAppStore.getState().settings, transcribeProvider: 'gemini', transcribeModel: 'old-model-ignored' }
             });
         });
 
-        it('says the audio is written in the language of the subtitle at once, not only when it is English', async () => {
+        it('says the audio is transcribed first and translated afterwards when target differs from spoken language', async () => {
             await ready();
-            expect(screen.getByTestId('generate-plan')).toHaveTextContent('The audio, spoken in Japanese, is written in Spanish at once by the speech service.');
+            expect(screen.getByTestId('generate-plan')).toHaveTextContent('The audio is transcribed in Japanese, then the text is translated into Spanish.');
         });
 
-        it('shows no translation service, since the text is not translated afterwards, and names Gemini as the one that gets the audio', async () => {
+        it('shows Gemini with gemini-transcribe-1 and the translation service', async () => {
             await ready();
             const card = within(facts());
-            expect(card.queryByText('Translation (the text only)')).not.toBeInTheDocument();
-            expect(card.getByText('Gemini (Google) · a-gemini-model')).toBeInTheDocument();
+            expect(card.getByText('Translation (the text only)')).toBeInTheDocument();
+            expect(card.getByText('Gemini (gemini-transcribe-1) · gemini-transcribe-1')).toBeInTheDocument();
+            expect(card.getByText('Claude (Anthropic) · my-model')).toBeInTheDocument();
         });
 
-        it('shows the steps with no translation of the text, and names the sending after the language of the subtitle', async () => {
+        it('shows four steps including translation when creating a subtitle in another language', async () => {
             const user = userEvent.setup();
             mock.api.generateAnimeSubtitle.mockReturnValue(new Promise(() => {
                 return undefined;
@@ -198,21 +199,22 @@ describe('SubtitleGenerateDialog: the choices', () => {
             await ready();
             await user.click(screen.getByRole('button', { name: 'CREATE' }));
             const panel = screen.getByRole('region', { name: 'Progress' });
-            expect(within(panel).getAllByRole('listitem')).toHaveLength(3);
+            expect(within(panel).getAllByRole('listitem')).toHaveLength(4);
             act(() => {
-                mock.emitSubtitleGeneration({ episodeId: 7, language: 'Spanish', status: 'running', done: 0, total: 3, reason: null, phase: 'sending', plan: 'direct', sentBytes: 0, totalBytes: 6 * MIB });
+                mock.emitSubtitleGeneration({ episodeId: 7, language: 'Spanish', status: 'running', done: 0, total: 2, reason: null, phase: 'sending', plan: 'transcribe-translate', sentBytes: 0, totalBytes: 6 * MIB });
             });
-            expect(within(panel).getByText(/Sending the audio and receiving the subtitle in Spanish/)).toBeInTheDocument();
+            expect(within(panel).getByText(/Sending the audio and receiving the text/)).toBeInTheDocument();
         });
 
-        it('still only transcribes when the subtitle is in the language that is spoken', async () => {
+        it('only transcribes when the subtitle is in the language that is spoken', async () => {
             const user = userEvent.setup();
             await ready();
             await user.selectOptions(screen.getByLabelText('Language of the subtitle'), 'Japanese');
             expect(screen.getByTestId('generate-plan')).toHaveTextContent('The audio is transcribed in Japanese.');
+            expect(within(facts()).queryByText('Translation (the text only)')).not.toBeInTheDocument();
         });
 
-        it('asks for the request with the languages chosen, whatever the plan is', async () => {
+        it('asks for the request with the languages chosen', async () => {
             const user = userEvent.setup();
             mock.api.generateAnimeSubtitle.mockResolvedValue(GENERATED);
             await ready();
@@ -257,6 +259,23 @@ describe('SubtitleGenerateDialog: the choices', () => {
             await ready();
             await user.selectOptions(screen.getByLabelText('Language of the subtitle'), 'English');
             expect(within(facts()).getByText('Translation (the text only)')).toBeInTheDocument();
+            expect(within(facts()).getByText('Claude (Anthropic) · my-model')).toBeInTheDocument();
+        });
+
+        it('shows the translation service when using Gemini for a different target language', async () => {
+            useAppStore.setState({
+                settings: {
+                    ...DEFAULT_SETTINGS,
+                    transcribeProvider: 'gemini',
+                    transcribeModel: '',
+                    translateProvider: 'anthropic',
+                    translateModel: 'my-model',
+                    animeSubtitles: 'Portuguese'
+                }
+            });
+            await ready();
+            expect(within(facts()).getByText('Translation (the text only)')).toBeInTheDocument();
+            expect(within(facts()).getByText('Gemini (gemini-transcribe-1) · gemini-transcribe-1')).toBeInTheDocument();
             expect(within(facts()).getByText('Claude (Anthropic) · my-model')).toBeInTheDocument();
         });
 

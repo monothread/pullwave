@@ -1,7 +1,6 @@
 import { SPEECH_PROVIDERS, type LlmCompletionResult, type LlmError, type SpeechProviderId } from '@shared/llm';
 import { errorOf, failureOf, type LlmFetch } from './llmProviders';
 
-const REQUEST_TIMEOUT_MS = 300_000;
 const AUDIO_TYPE = 'audio/mpeg';
 const NO_SUBTITLE_FORMAT = /response_format/i;
 const NO_TRANSLATIONS = /invalid url/i;
@@ -17,8 +16,8 @@ export interface SpeechRequest {
     language: string;
     audio: Uint8Array;
     fileName: string;
+    prompt?: string;
     signal?: AbortSignal;
-    timeoutMs?: number;
 }
 
 function joinUrl(base: string, path: string): string {
@@ -47,14 +46,12 @@ async function sendAudio(request: SpeechRequest, form: AudioForm, fetchImpl: Llm
     for (const [name, value] of form.fields) {
         body.append(name, value);
     }
-    const timeout = AbortSignal.timeout(request.timeoutMs ?? REQUEST_TIMEOUT_MS);
-    const signal = request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
     try {
         const response = await fetchImpl(joinUrl(base, form.path), {
             method: 'POST',
             headers: { Authorization: `Bearer ${request.token}` },
             body,
-            signal
+            signal: request.signal
         });
         const text = await response.text();
         if (!response.ok) {
@@ -64,9 +61,6 @@ async function sendAudio(request: SpeechRequest, form: AudioForm, fetchImpl: Llm
     } catch (error) {
         if (request.signal?.aborted === true) {
             return { ok: false, error: { code: 'CANCELLED', raw: 'The subtitle was cancelled.' } };
-        }
-        if (timeout.aborted) {
-            return { ok: false, error: { code: 'TIMEOUT', raw: 'The service did not answer in time.' } };
         }
         return { ok: false, error: errorOf('NETWORK', error instanceof Error ? error.message : String(error), request.token) };
     }
@@ -79,6 +73,9 @@ export async function transcribeWithSpeechService(request: SpeechRequest, fetchI
         fields.push(['language', request.language]);
     }
     fields.push(['response_format', 'vtt']);
+    if (request.prompt !== undefined && request.prompt.length > 0) {
+        fields.push(['prompt', request.prompt]);
+    }
     const result = await sendAudio(request, { path: translating ? '/audio/translations' : '/audio/transcriptions', fields }, fetchImpl);
     if (result.ok && !result.text.trim().startsWith('WEBVTT')) {
         return { ok: false, error: errorOf('BAD_RESPONSE', `The answer is not a WebVTT subtitle: ${result.text}`, request.token) };

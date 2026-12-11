@@ -4,6 +4,7 @@ import { comparableTitle } from './animeSourceMatch';
 
 export const CONTEXT_TIMEOUT_MS = 5000;
 export const MAX_CHARACTERS = 15;
+export const MAX_ALIASES_PER_CHARACTER = 2;
 export const MAX_SYNOPSIS_LENGTH = 360;
 const SEARCH_CANDIDATES = 5;
 const MIN_SENTENCE_CUT = 120;
@@ -11,6 +12,8 @@ const MIN_SENTENCE_CUT = 120;
 export interface AnimeCharacter {
     full: string;
     native: string | null;
+    gender?: string | null;
+    aliases?: string[];
 }
 
 export interface AnimeSubtitleContext {
@@ -37,7 +40,8 @@ export const CONTEXT_BY_ID_QUERY = `query ($id: Int!) {
     description(asHtml: false)
     characters(sort: [ROLE, RELEVANCE], perPage: ${MAX_CHARACTERS}) {
       nodes {
-        name { full native }
+        name { full native alternative }
+        gender
       }
     }
   }
@@ -51,7 +55,8 @@ export const CONTEXT_BY_SEARCH_QUERY = `query ($search: String!) {
       description(asHtml: false)
       characters(sort: [ROLE, RELEVANCE], perPage: ${MAX_CHARACTERS}) {
         nodes {
-          name { full native }
+          name { full native alternative }
+          gender
         }
       }
     }
@@ -122,6 +127,33 @@ export function cleanSynopsis(raw: unknown): string | null {
     return `${(wordEnd > 0 ? slice.slice(0, wordEnd) : slice).trimEnd()}...`;
 }
 
+function parseAliases(raw: unknown, full: string, native: string | null): string[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const excluded = new Set<string>([full.toLowerCase()]);
+    if (native !== null) {
+        excluded.add(native.toLowerCase());
+    }
+    const aliases: string[] = [];
+    for (const item of raw) {
+        const text = asText(item);
+        if (text === null) {
+            continue;
+        }
+        const key = text.toLowerCase();
+        if (excluded.has(key)) {
+            continue;
+        }
+        excluded.add(key);
+        aliases.push(text);
+        if (aliases.length >= MAX_ALIASES_PER_CHARACTER) {
+            break;
+        }
+    }
+    return aliases;
+}
+
 function parseCharacters(raw: unknown): AnimeCharacter[] {
     const nodes = asRecord(raw)?.nodes;
     if (!Array.isArray(nodes)) {
@@ -130,7 +162,8 @@ function parseCharacters(raw: unknown): AnimeCharacter[] {
     const seen = new Set<string>();
     const characters: AnimeCharacter[] = [];
     for (const node of nodes) {
-        const name = asRecord(asRecord(node)?.name);
+        const record = asRecord(node);
+        const name = asRecord(record?.name);
         const full = asText(name?.full);
         if (full === null) {
             continue;
@@ -140,7 +173,14 @@ function parseCharacters(raw: unknown): AnimeCharacter[] {
             continue;
         }
         seen.add(key);
-        characters.push({ full, native: asText(name?.native) });
+        const native = asText(name?.native);
+        const aliases = parseAliases(name?.alternative, full, native);
+        characters.push({
+            full,
+            native,
+            gender: asText(record?.gender),
+            ...(aliases.length > 0 ? { aliases } : {})
+        });
         if (characters.length >= MAX_CHARACTERS) {
             break;
         }
@@ -154,6 +194,47 @@ function mediaNamesOf(media: Json): string[] {
     return [title?.romaji, title?.english, title?.native, ...synonyms].filter((name): name is string => {
         return typeof name === 'string' && name.trim().length > 0;
     });
+}
+
+const MIN_PREFIX_MATCH_LENGTH = 10;
+const NOTES_IN_BRACKETS = /\([^)]*\)|\[[^\]]*\]/g;
+
+function normalizedWords(title: string): string {
+    return title
+        .replace(NOTES_IN_BRACKETS, ' ')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’`]/g, '')
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+
+function matchSearchMedia(items: readonly unknown[], rawTitle: string): Json | undefined {
+    const wanted = comparableTitle(rawTitle);
+    const records = items.filter((item): item is Json => {
+        return asRecord(item) !== null;
+    });
+    const exact = records.find((record) => {
+        return mediaNamesOf(record).some((name) => {
+            return comparableTitle(name) === wanted;
+        });
+    });
+    const wantedWords = normalizedWords(rawTitle);
+    if (exact !== undefined || wantedWords.length < MIN_PREFIX_MATCH_LENGTH || !wantedWords.includes(' ')) {
+        return exact;
+    }
+    const prefix = `${wantedWords} `;
+    let best: { record: Json; length: number } | undefined;
+    for (const record of records) {
+        for (const name of mediaNamesOf(record)) {
+            const candidate = normalizedWords(name);
+            if (candidate.startsWith(prefix) && (best === undefined || candidate.length < best.length)) {
+                best = { record, length: candidate.length };
+            }
+        }
+    }
+    return best?.record;
 }
 
 export function parseMediaContext(raw: unknown): AnimeSubtitleContext | null {
@@ -175,6 +256,32 @@ export function parseMediaContext(raw: unknown): AnimeSubtitleContext | null {
     };
 }
 
+function formatCharacter(character: AnimeCharacter): string {
+    const details: string[] = [];
+    const aliases = (character.aliases ?? []).map((alias) => {
+        return alias.trim();
+    }).filter((alias) => {
+        return alias.length > 0;
+    });
+    if (aliases.length > 0) {
+        details.push(`aka ${aliases.join(', ')}`);
+    }
+    if (character.native !== null && character.native !== character.full) {
+        details.push(character.native);
+    }
+    const gender = character.gender?.trim() ?? '';
+    if (gender.length > 0) {
+        details.push(gender);
+    }
+    return details.length > 0 ? `${character.full} (${details.join(', ')})` : character.full;
+}
+
+export function characterNamesOf(context: AnimeSubtitleContext): string[] {
+    return context.characters.map((character) => {
+        return character.full;
+    });
+}
+
 export function formatSeriesContext(context: AnimeSubtitleContext): string {
     const titleLine = context.nativeTitle === null ? `Series: ${context.title}` : `Series: ${context.title} (${context.nativeTitle})`;
     const lines = [titleLine];
@@ -182,10 +289,7 @@ export function formatSeriesContext(context: AnimeSubtitleContext): string {
         lines.push(`Premise: ${context.synopsis}`);
     }
     if (context.characters.length > 0) {
-        const names = context.characters.map((character) => {
-            return character.native !== null && character.native !== character.full ? `${character.full} (${character.native})` : character.full;
-        });
-        lines.push(`Characters: ${names.join(', ')}`);
+        lines.push(`Characters: ${context.characters.map(formatCharacter).join(', ')}`);
     }
     return lines.join('\n');
 }
@@ -311,16 +415,7 @@ export class AnimeSubtitleContextService {
         if (!Array.isArray(items)) {
             return { ok: true, context: null };
         }
-        const wanted = comparableTitle(lookup.title);
-        const matched = items.find((item) => {
-            const record = asRecord(item);
-            if (record === null) {
-                return false;
-            }
-            return mediaNamesOf(record).some((name) => {
-                return comparableTitle(name) === wanted;
-            });
-        });
+        const matched = matchSearchMedia(items, lookup.title);
         return { ok: true, context: matched === undefined ? null : parseMediaContext(matched) };
     }
 

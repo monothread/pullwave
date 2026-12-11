@@ -12,7 +12,7 @@ import {
     VIDEO_CONTAINERS
 } from '@shared/constants';
 import { ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
-import { LLM_PROVIDER_IDS, SPEECH_PROVIDER_IDS } from '@shared/llm';
+import { LLM_PROVIDER_IDS, SPEECH_PROVIDER_IDS, THINKING_LEVELS } from '@shared/llm';
 import { MANGA_OUTPUT_FORMATS } from '@shared/manga';
 import { sanitizeThemeChoice } from '@shared/themeChoice';
 import { DEVICE_TIME_ZONE, isValidTimeZone } from '@shared/timezone';
@@ -123,6 +123,7 @@ export function sanitizeSettings(input: unknown): Settings {
         mangaSiteBrowser: pickEnum(raw.mangaSiteBrowser, SITE_BROWSERS, defaults.mangaSiteBrowser),
         translateProvider: pickEnum(raw.translateProvider, LLM_PROVIDER_IDS, defaults.translateProvider),
         translateModel: pickString(raw.translateModel, defaults.translateModel),
+        translateThinkingLevel: pickEnum(raw.translateThinkingLevel, THINKING_LEVELS, defaults.translateThinkingLevel),
         translateBaseUrl: pickString(raw.translateBaseUrl, defaults.translateBaseUrl),
         transcribeProvider: pickEnum(raw.transcribeProvider, SPEECH_PROVIDER_IDS, defaults.transcribeProvider),
         transcribeModel: pickString(raw.transcribeModel, defaults.transcribeModel),

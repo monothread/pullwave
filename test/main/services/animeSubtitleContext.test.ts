@@ -1,5 +1,6 @@
 import {
     AnimeSubtitleContextService,
+    characterNamesOf,
     cleanSynopsis,
     CONTEXT_BY_ID_QUERY,
     CONTEXT_BY_SEARCH_QUERY,
@@ -16,11 +17,11 @@ const DEATH_PARADE_MEDIA = {
     description: 'After death, there is no heaven or hell, only a bar called <i>Quindecim</i>~!hidden spoiler!~ where bartender Decim judges souls. (Source: MAL Rewrite)',
     characters: {
         nodes: [
-            { name: { full: 'Decim', native: 'デキム' } },
-            { name: { full: 'Chiyuki', native: '知幸' } },
-            { name: { full: 'Nona', native: 'ノーナ' } },
-            { name: { full: 'Decim', native: 'デキム' } },
-            { name: { full: '  ', native: '空白' } }
+            { name: { full: 'Decim', native: 'デキム', alternative: ['Bartender', 'Decim', 'デキム', 'Arbiter', 'Extra Alias'] }, gender: 'Male' },
+            { name: { full: 'Chiyuki', native: '知幸', alternative: ['Black-Haired Woman'] }, gender: 'Female' },
+            { name: { full: 'Nona', native: 'ノーナ', alternative: [] }, gender: null },
+            { name: { full: 'Decim', native: 'デキム' }, gender: 'Male' },
+            { name: { full: '  ', native: '空白' }, gender: 'Male' }
         ]
     }
 };
@@ -61,15 +62,19 @@ describe('cleanSynopsis', () => {
 });
 
 describe('parseMediaContext', () => {
-    it('extracts title, native title, cleaned synopsis, and deduplicated characters', () => {
+    it('extracts title, native title, cleaned synopsis, and deduplicated characters with gender and aliases', () => {
+        expect(CONTEXT_BY_ID_QUERY).toContain('gender');
+        expect(CONTEXT_BY_ID_QUERY).toContain('alternative');
+        expect(CONTEXT_BY_SEARCH_QUERY).toContain('gender');
+        expect(CONTEXT_BY_SEARCH_QUERY).toContain('alternative');
         expect(parseMediaContext(DEATH_PARADE_MEDIA)).toEqual({
             title: 'Death Parade',
             nativeTitle: 'デス・パレード',
             synopsis: 'After death, there is no heaven or hell, only a bar called Quindecim where bartender Decim judges souls.',
             characters: [
-                { full: 'Decim', native: 'デキム' },
-                { full: 'Chiyuki', native: '知幸' },
-                { full: 'Nona', native: 'ノーナ' }
+                { full: 'Decim', native: 'デキム', gender: 'Male', aliases: ['Bartender', 'Arbiter'] },
+                { full: 'Chiyuki', native: '知幸', gender: 'Female', aliases: ['Black-Haired Woman'] },
+                { full: 'Nona', native: 'ノーナ', gender: null }
             ]
         });
     });
@@ -98,18 +103,19 @@ describe('parseMediaContext', () => {
 });
 
 describe('formatSeriesContext', () => {
-    it('formats series title with native title, premise, and characters with native readings', () => {
+    it('formats series title with native title, premise, and characters with aliases, native readings, and gender', () => {
         const context: AnimeSubtitleContext = {
             title: 'Death Parade',
             nativeTitle: 'デス・パレード',
             synopsis: 'Souls are judged at Quindecim.',
             characters: [
-                { full: 'Decim', native: 'デキム' },
-                { full: 'Chiyuki', native: null },
-                { full: 'Ginti', native: 'Ginti' }
+                { full: 'Decim', native: 'デキム', gender: 'Male', aliases: ['Bartender'] },
+                { full: 'Chiyuki', native: null, gender: 'Female' },
+                { full: 'Ginti', native: 'Ginti', gender: null }
             ]
         };
-        expect(formatSeriesContext(context)).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム), Chiyuki, Ginti');
+        expect(formatSeriesContext(context)).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (aka Bartender, デキム, Male), Chiyuki (Female), Ginti');
+        expect(characterNamesOf(context)).toEqual(['Decim', 'Chiyuki', 'Ginti']);
     });
 
     it('omits premise and characters when absent', () => {
@@ -344,5 +350,64 @@ describe('AnimeSubtitleContextService', () => {
         const service = new AnimeSubtitleContextService({ url: 'http://anilist.test/graphql', fetchFn });
         const expected = queryTitle === 'Death Billiards' ? parseMediaContext(DEATH_PARADE_MEDIA) : parseMediaContext(frieren);
         expect(await service.resolve({ title: queryTitle, anilistId: null })).toEqual(expected);
+    });
+
+    const RASCAL = { title: { romaji: 'Rascal Does Not Dream of Bunny Girl Senpai', english: null, native: null }, synonyms: [], description: 'x', characters: { nodes: [] } };
+
+    function serviceFinding(...media: unknown[]): AnimeSubtitleContextService {
+        return new AnimeSubtitleContextService({
+            url: 'http://anilist.test/graphql',
+            fetchFn: vi.fn<typeof fetch>(async () => {
+                return jsonResponse({ data: { Page: { media } } });
+            })
+        });
+    }
+
+    it.each(['Rascal Does Not Dream', 'Rascal Does Not Dream (Dub)', 'Rascal Does Not Dream [Dub]'])('finds a longer title by the start of it: %s', async (title) => {
+        expect(await serviceFinding(RASCAL).resolve({ title, anilistId: null })).toEqual(parseMediaContext(RASCAL));
+    });
+
+    it.each([
+        ['is too short to tell', 'Rascal Do', { ...RASCAL, title: { romaji: 'Rascal Do Something' } }],
+        ['is a single word', 'Rascallions', { ...RASCAL, title: { romaji: 'Rascallions of the North' } }],
+        ['ends in the middle of a word', 'Rascal Does Not Dre', RASCAL],
+        ['is in the middle of the other one', 'Not Dream of Bunny', RASCAL]
+    ])('finds nothing by the start of a title that %s', async (_name, title, media) => {
+        expect(await serviceFinding(media).resolve({ title, anilistId: null })).toBeNull();
+    });
+
+    it('does not mind the apostrophes of a title', async () => {
+        const media = { ...RASCAL, title: { romaji: 'Heros Party of the Countryside' } };
+        expect(await serviceFinding(media).resolve({ title: 'Hero\u2019s Party of the', anilistId: null })).toEqual(parseMediaContext(media));
+    });
+
+    it('gives each alias of a character once, and not the names it has already', () => {
+        const media = { ...RASCAL, characters: { nodes: [{ name: { full: 'Red', native: 'レッド', alternative: ['RED', 'Gideon', 'gideon', 'レッド', 'Guide'] }, gender: 'Male' }] } };
+        expect(parseMediaContext(media)?.characters).toEqual([{ full: 'Red', native: 'レッド', gender: 'Male', aliases: ['Gideon', 'Guide'] }]);
+    });
+
+    it('matches shortened multi-word library titles by word-boundary prefix, preferring the shortest title', async () => {
+        const season1 = {
+            title: { romaji: 'Shin no Nakama', english: "Banished from the Hero's Party, I Decided to Live a Quiet Life in the Countryside", native: '真の仲間' },
+            synonyms: ["Banished from the Heroes' Party, I Decided to Live a Quiet Life in the Countryside"],
+            description: 'Red opens an apothecary with Rit.',
+            characters: {
+                nodes: [
+                    { name: { full: 'Red', native: 'レッド' }, gender: 'Male' },
+                    { name: { full: 'Rit', native: 'リット' }, gender: 'Female' }
+                ]
+            }
+        };
+        const season2 = {
+            title: { romaji: 'Shin no Nakama 2nd', english: "Banished from the Heroes' Party, I Decided to Live a Quiet Life in the Countryside Season 2", native: '真の仲間 2' },
+            synonyms: [],
+            description: 'Season 2.',
+            characters: { nodes: [] }
+        };
+        const fetchFn = vi.fn<typeof fetch>(async () => {
+            return jsonResponse({ data: { Page: { media: [season2, season1] } } });
+        });
+        const service = new AnimeSubtitleContextService({ url: 'http://anilist.test/graphql', fetchFn });
+        expect(await service.resolve({ title: "Banished From the Heroes' Party", anilistId: null })).toEqual(parseMediaContext(season1));
     });
 });

@@ -56,7 +56,7 @@ import type { MangaApi, MangaOutputFormat } from './manga';
 import type { MergeApi } from './merge';
 import type { ProgramResetResult, ProgramsStatus, ProgramUpdateResult, ProgramVersions } from './programs';
 import type { ProgramId, ToolState } from './tools';
-import type { LlmProviderId, LlmStatus, LlmTokenSlot, SpeechProviderId } from './llm';
+import type { LlmProviderId, LlmStatus, LlmTokenSlot, SpeechProviderId, ThinkingLevel } from './llm';
 
 export type VideoContainer = 'mp4' | 'mkv' | 'webm';
 export type AudioFormat = 'mp3' | 'm4a' | 'opus';
@@ -217,6 +217,7 @@ export interface Settings {
     mangaSiteBrowser: SiteBrowser;
     translateProvider: LlmProviderId;
     translateModel: string;
+    translateThinkingLevel: ThinkingLevel;
     translateBaseUrl: string;
     transcribeProvider: SpeechProviderId;
     transcribeModel: string;

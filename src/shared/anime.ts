@@ -476,7 +476,7 @@ export function generatePlanOf(audioLanguage: TranscriptionLanguage, language: T
     if (translatesTo === 'none') {
         return 'transcribe-translate';
     }
-    return translatesTo === 'any' || language === 'English' ? 'direct' : 'transcribe-translate';
+    return language === 'English' ? 'direct' : 'transcribe-translate';
 }
 
 export type SubtitleGenerateFailure =

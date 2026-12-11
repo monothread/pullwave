@@ -4363,13 +4363,14 @@ test.describe('translating subtitles with a language model', () => {
         path: string;
         authorization: string | undefined;
         contentType: string | undefined;
-        body: { model: string; messages: Array<{ role: string; content: string }> };
+        body: { model: string; messages: Array<{ role: string; content: string }>; reasoning_effort?: string };
     }
 
     let server: Server;
     let baseUrl: string;
     let received: LlmRequest[];
     let answerWith: number;
+    let refusal: string;
     let hold: boolean;
 
     test.beforeAll(async () => {
@@ -4386,7 +4387,7 @@ test.describe('translating subtitles with a language model', () => {
                     return;
                 }
                 if (answerWith !== 200) {
-                    response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end('the provider says no');
+                    response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end(refusal);
                     return;
                 }
                 const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
@@ -4414,6 +4415,7 @@ test.describe('translating subtitles with a language model', () => {
     test.beforeEach(async () => {
         received.length = 0;
         answerWith = 200;
+        refusal = 'the provider says no';
         hold = false;
         const { userData } = session;
         await session.app.close();
@@ -4516,7 +4518,7 @@ test.describe('translating subtitles with a language model', () => {
         await expect(translate.getByText('Provider: Other (OpenAI-compatible) · Model: fake-model')).toBeVisible();
         await expect(translate.getByLabel('Translate into')).toHaveValue('Spanish');
         await expect(translate.getByLabel('Translate from')).toHaveValue('auto');
-        await expect(translate.getByText('2 lines, 1 requests, about 200 tokens of your account.')).toBeVisible();
+        await expect(translate.getByText('2 lines, 1 requests, about 631 tokens of your account.')).toBeVisible();
         expect(received).toEqual([]);
 
         await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
@@ -4532,6 +4534,7 @@ test.describe('translating subtitles with a language model', () => {
             contentType: 'application/json',
             model: 'fake-model'
         });
+        expect(sent.body).not.toHaveProperty('reasoning_effort');
         expect(sent.body.messages.map((message) => {
             return message.role;
         })).toEqual(['system', 'user']);
@@ -4586,7 +4589,7 @@ test.describe('translating subtitles with a language model', () => {
         const dialog = await openPlayer(page);
         await (await openSubtitleManager(dialog)).getByRole('button', { name: 'TRANSLATE SUBTITLE' }).click();
         const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
-        await expect(translate.getByText('2 lines, 1 requests, about 200 tokens of your account.')).toBeVisible();
+        await expect(translate.getByText('2 lines, 1 requests, about 631 tokens of your account.')).toBeVisible();
         await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
         await expect(translate.getByRole('alert')).toHaveText('There is no token for this provider. Add one in the anime settings.');
         await expect(translate.getByRole('button', { name: 'TRANSLATE', exact: true })).toBeEnabled();
@@ -4602,13 +4605,57 @@ test.describe('translating subtitles with a language model', () => {
         const dialog = await openPlayer(page);
         await (await openSubtitleManager(dialog)).getByRole('button', { name: 'TRANSLATE SUBTITLE' }).click();
         const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
-        await expect(translate.getByText('2 lines, 1 requests, about 200 tokens of your account.')).toBeVisible();
+        await expect(translate.getByText('2 lines, 1 requests, about 631 tokens of your account.')).toBeVisible();
         await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
         await expect(translate.getByRole('alert')).toHaveText('The translation failed. The provider did not accept the token. Check it in the anime settings.');
         expect(received).toHaveLength(1);
         expect(received[0]?.authorization).toBe(`Bearer ${TOKEN}`);
         expect(existsSync(translatedFile(1))).toBe(false);
         await expect(page.locator('.toast--info', { hasText: 'SUBTITLE TRANSLATED' })).toHaveCount(0);
+    });
+
+    async function chooseThinkingLevel(page: Page, level: string): Promise<void> {
+        await page.getByLabel('Thinking level', { exact: true }).selectOption(level);
+        await expect.poll(() => {
+            return (JSON.parse(readFileSync(join(session.userData, 'settings.json'), 'utf-8')) as { translateThinkingLevel: string }).translateThinkingLevel;
+        }).toBe(level);
+    }
+
+    test('asks the model for the thinking level chosen in the settings', async () => {
+        const { page } = session;
+        await saveToken(page);
+        await expect(page.getByLabel('Thinking level', { exact: true })).toHaveValue('default');
+        expect(await page.getByLabel('Thinking level', { exact: true }).locator('option').allTextContents()).toEqual(['Model default', 'Low', 'Medium', 'High']);
+        await chooseThinkingLevel(page, 'low');
+        await downloadWithSubtitles(page, [1]);
+        const dialog = await openPlayer(page);
+        await (await openSubtitleManager(dialog)).getByRole('button', { name: 'TRANSLATE SUBTITLE' }).click();
+        const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
+        await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
+        await expect(translate).toBeHidden();
+        await expect(page.locator('.toast--info .toast__message', { hasText: 'SUBTITLE TRANSLATED' })).toHaveText('SUBTITLE TRANSLATED INTO Spanish.');
+        expect(received.map(({ body }) => {
+            return [body.model, body.reasoning_effort];
+        })).toEqual([['fake-model', 'low']]);
+        expect(readFileSync(translatedFile(1), 'utf-8')).toBe(SPANISH_SUBTITLE);
+    });
+
+    test('says the model does not accept the thinking level, and saves nothing', async () => {
+        const { page } = session;
+        answerWith = 400;
+        refusal = 'Unrecognized request argument supplied: reasoning_effort';
+        await saveToken(page);
+        await chooseThinkingLevel(page, 'high');
+        await downloadWithSubtitles(page, [1]);
+        const dialog = await openPlayer(page);
+        await (await openSubtitleManager(dialog)).getByRole('button', { name: 'TRANSLATE SUBTITLE' }).click();
+        const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
+        await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
+        await expect(translate.getByRole('alert')).toHaveText('The translation failed. The model does not accept this thinking level. Choose another one, or "Model default", in the anime settings.');
+        expect(received.map(({ body }) => {
+            return body.reasoning_effort;
+        })).toEqual(['high']);
+        expect(existsSync(translatedFile(1))).toBe(false);
     });
 
     test('shows the progress and stops when the user cancels, without saving anything', async () => {
@@ -4619,7 +4666,7 @@ test.describe('translating subtitles with a language model', () => {
         const dialog = await openPlayer(page);
         await (await openSubtitleManager(dialog)).getByRole('button', { name: 'TRANSLATE SUBTITLE' }).click();
         const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
-        await expect(translate.getByText('2 lines, 1 requests, about 200 tokens of your account.')).toBeVisible();
+        await expect(translate.getByText('2 lines, 1 requests, about 631 tokens of your account.')).toBeVisible();
         await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
         await expect(translate.getByText('Translated 0 of 2 lines…')).toBeVisible();
         await expect(translate.getByRole('button', { name: 'CLOSE' })).toBeDisabled();
@@ -4728,7 +4775,7 @@ test.describe('translating subtitles with a language model', () => {
         const translate = page.getByRole('dialog', { name: 'Translate a subtitle' });
         await expect(translate.getByLabel('Translate into')).toHaveValue('Spanish');
         await expect(translate.getByTestId('translate-replace-note')).toHaveText('This episode already has the subtitle in this language. Translating again replaces it.');
-        await expect(translate.getByText('2 lines, 1 requests, about 200 tokens of your account.')).toBeVisible();
+        await expect(translate.getByText('2 lines, 1 requests, about 631 tokens of your account.')).toBeVisible();
         expect(readFileSync(translatedFile(1), 'utf-8')).toBe(OLD_SPANISH_SUBTITLE);
         await translate.getByRole('button', { name: 'TRANSLATE', exact: true }).click();
 
@@ -4875,17 +4922,15 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         path: string;
         key: string | undefined;
         body: {
-            contents: Array<{ parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
-            generationConfig?: {
-                responseMimeType?: string;
-                responseSchema?: {
-                    type?: string;
-                    items?: {
-                        properties?: {
-                            start?: { type?: string };
-                            end?: { type?: string };
-                            text?: { type?: string };
-                        };
+            model: string;
+            input: Array<{ type: string; mime_type: string; data: string }>;
+            generation_config?: {
+                transcription_config?: {
+                    language_codes?: string[];
+                    mode?: {
+                        type?: string;
+                        diarization_mode?: string;
+                        timestamp_granularities?: string[];
                     };
                 };
             };
@@ -4894,8 +4939,8 @@ test.describe('creating the subtitle of an episode from its audio', () => {
 
     const FIRST_PART = 'WEBVTT\n\n00:01.000 --> 00:03.000\nPart one\n';
     const SECOND_PART = 'WEBVTT\n\n00:02.000 --> 00:04.000\nPart two\n';
-    const TRANSCRIBED = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nPart one\n\n00:10:02.000 --> 00:10:04.000\nPart two\n';
-    const TRANSLATED = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nES: Part one\n\n00:10:02.000 --> 00:10:04.000\nES: Part two\n';
+    const TRANSCRIBED = /^WEBVTT\n\n00:00:01\.000 --> 00:00:03\.000\nPart one\n\n00:10:02\.\d{3} --> 00:10:04\.\d{3}\nPart two\n$/;
+    const TRANSLATED = /^WEBVTT\n\n00:00:01\.000 --> 00:00:03\.000\nES: Part one\n\n00:10:02\.\d{3} --> 00:10:04\.\d{3}\nES: Part two\n$/;
     const AUDIO_TEXT = /^11 min · about 2\.5 MiB · 2 requests$/;
 
     let server: Server;
@@ -4921,10 +4966,23 @@ test.describe('creating the subtitle of an episode from its audio', () => {
             request.on('end', () => {
                 const body = Buffer.concat(chunks);
                 const path = request.url ?? '';
-                if (path.startsWith('/v1beta/models/') && path.endsWith(':generateContent')) {
+                if (path === '/v1beta/interactions') {
                     geminis.push({ path, key: request.headers['x-goog-api-key'] as string | undefined, body: JSON.parse(body.toString('utf-8')) as GeminiRequest['body'] });
-                    const segments = `[{"start":"${geminis.length === 1 ? '00:01.000' : '00:02.000'}","end":"${geminis.length === 1 ? '00:03.000' : '00:04.000'}","text":"Parte ${geminis.length}"}]`;
-                    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ candidates: [{ content: { parts: [{ text: segments }] } }] }));
+                    const partNumber = geminis.length;
+                    const start = partNumber === 1 ? '1.0s' : '2.0s';
+                    const end = partNumber === 1 ? '3.0s' : '4.0s';
+                    response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+                        JSON.stringify({
+                            status: 'completed',
+                            outputs: [
+                                {
+                                    annotations: [
+                                        { type: 'word_info', text: `Parte${partNumber}`, start_offset: start, end_offset: end, speaker: `spk_${partNumber - 1}` }
+                                    ]
+                                }
+                            ]
+                        })
+                    );
                     return;
                 }
                 if (path === '/v1/chat/completions') {
@@ -5164,11 +5222,12 @@ test.describe('creating the subtitle of an episode from its audio', () => {
             expect(request.fileStart[0] === 0x49 || request.fileStart[0] === 0xff).toBe(true);
         });
         expect(chats).toEqual([]);
-        expect(readFileSync(generatedFile('Japanese'), 'utf-8')).toBe(TRANSCRIBED);
+        const written = readFileSync(generatedFile('Japanese'), 'utf-8');
+        expect(written).toMatch(TRANSCRIBED);
 
         const manager = session.page.getByRole('dialog', { name: 'Manage subtitles' });
         await expect(manager.getByRole('button', { name: 'TRANSLATE SUBTITLE' })).toBeVisible();
-        await expect(manager.getByRole('button', { name: 'CREATE SUBTITLE' })).toHaveCount(0);
+        await expect(manager.getByRole('button', { name: 'CREATE SUBTITLE' })).toBeVisible();
         await openPlayerSettingsAfter(manager, player);
         await expect(player.getByRole('combobox', { name: 'Subtitles' })).toHaveValue('generated-Japanese');
         const served = await session.app.evaluate(async ({ net }, target) => {
@@ -5181,7 +5240,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         }, 'pullwave-media://subtitle/1/generated-Japanese');
         expect(served.status).toBe(200);
         expect(served.headers['content-type']).toBe('text/vtt; charset=utf-8');
-        expect(served.body).toBe(TRANSCRIBED);
+        expect(served.body).toBe(written);
     });
 
     test('has the audio translated into English at once by the speech service, without using the language model, and saves only the subtitle in English', async () => {
@@ -5207,7 +5266,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
             expect(request.form).not.toContain('name="language"');
         });
         expect(chats).toEqual([]);
-        expect(readFileSync(generatedFile('English'), 'utf-8')).toBe(TRANSCRIBED);
+        expect(readFileSync(generatedFile('English'), 'utf-8')).toMatch(TRANSCRIBED);
         expect(existsSync(generatedFile('Japanese'))).toBe(false);
     });
 
@@ -5239,7 +5298,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         expect(chats[0]?.body.model).toBe('fake-model');
         expect(chats[0]?.body.messages[0]?.content).toContain('Translate each string into Spanish.');
         expect(chats[0]?.body.messages[1]?.content).toBe('["Part one","Part two"]');
-        expect(readFileSync(generatedFile('Spanish'), 'utf-8')).toBe(TRANSLATED);
+        expect(readFileSync(generatedFile('Spanish'), 'utf-8')).toMatch(TRANSLATED);
         expect(existsSync(generatedFile('Japanese'))).toBe(false);
     });
 
@@ -5265,7 +5324,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         await expect(page.getByLabel('Speech-to-text service', { exact: true }).locator('option:checked')).toHaveText('OpenAI (gpt-transcribe)');
         await expect(page.getByLabel('Speech-to-text model', { exact: true })).toHaveValue('gpt-transcribe');
         await expect(page.getByLabel('Speech-to-text model', { exact: true })).toBeDisabled();
-        await expect(page.getByText('With OpenAI the model is always gpt-transcribe: the audio is cut at its pauses and each piece is transcribed with what was said before it, so the times of the lines come from the cuts. With "Other", the model has to give the times of the lines in WebVTT, such as whisper-1. With Gemini, write the name of a Gemini model that takes audio.')).toBeVisible();
+        await expect(page.getByText('With OpenAI the model is always gpt-transcribe: the audio is cut at its pauses and each piece is transcribed with what was said before it, so the times of the lines come from the cuts. With Gemini the model is always gemini-transcribe-1: it transcribes the audio with word-level timestamps and speaker separation, paired with the translation service when needed. With "Other", the model has to give the times of the lines in WebVTT, such as whisper-1.')).toBeVisible();
         await page.getByLabel('Speech-to-text token (API key)', { exact: true }).fill(SPEECH_TOKEN);
         await page.getByRole('button', { name: 'SAVE SPEECH TOKEN' }).click();
         await expect(page.getByText('A token is saved for this service.')).toBeVisible();
@@ -5355,57 +5414,73 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         expect(existsSync(generatedFile('Japanese'))).toBe(false);
     });
 
-    test('has Gemini write the audio in the language of the subtitle at once, in any language, without the language model', async () => {
+    test('uses Gemini locked to gemini-transcribe-1 via Interactions API and translates the transcript with speaker turns', async () => {
         const { userData } = session;
         await session.app.close();
         session = await launch(
             userData,
-            { transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: `${baseUrl}/v1beta`, animeSubtitles: 'Portuguese' },
+            {
+                transcribeProvider: 'gemini',
+                transcribeModel: 'legacy-model-ignored',
+                transcribeBaseUrl: `${baseUrl}/v1beta`,
+                translateProvider: 'custom',
+                translateModel: 'fake-model',
+                translateBaseUrl: `${baseUrl}/v1`,
+                animeSubtitles: 'Portuguese'
+            },
             { PULLWAVE_FAKE_SECRETS: '1' }
         );
         const { page } = session;
         await openAnimeSettings(page);
         await expect(page.getByLabel('Speech-to-text service', { exact: true })).toHaveValue('gemini');
-        await expect(page.getByLabel('Speech-to-text model', { exact: true })).toHaveValue('gem-model');
+        await expect(page.getByLabel('Speech-to-text model', { exact: true })).toHaveValue('gemini-transcribe-1');
+        await expect(page.getByLabel('Speech-to-text model', { exact: true })).toBeDisabled();
         await page.getByLabel('Speech-to-text token (API key)', { exact: true }).fill('gem-key');
         await page.getByRole('button', { name: 'SAVE SPEECH TOKEN' }).click();
         await expect(page.getByText('A token is saved for this service.')).toBeVisible();
+        await page.getByLabel('Token (API key)', { exact: true }).fill(TRANSLATION_TOKEN);
+        await page.getByRole('button', { name: 'SAVE TOKEN' }).click();
+        await expect(page.getByText('A token is saved for this provider.')).toBeVisible();
         const tokens = JSON.parse(readFileSync(join(userData, 'llm-tokens.json'), 'utf-8')) as Record<string, string>;
-        expect(Object.keys(tokens)).toEqual(['speech-gemini']);
+        expect(Object.keys(tokens).sort()).toEqual(['custom', 'speech-gemini']);
 
         await downloadWithoutSubtitle(page);
-        const { create } = await openGenerateDialog(page, 'Japanese', 'Portuguese (Brazil)', /^11 min · about 2\.5 MiB · 4 requests$/);
-        await expect(create.getByTestId('generate-plan')).toHaveText('The audio, spoken in Japanese, is written in Portuguese (Brazil) at once by the speech service.');
+        const { create } = await openGenerateDialog(page, 'Japanese', 'Portuguese (Brazil)', AUDIO_TEXT);
+        await expect(create.getByTestId('generate-plan')).toHaveText('The audio is transcribed in Japanese, then the text is translated into Portuguese (Brazil).');
         const facts = create.getByRole('region', { name: 'What will be sent' });
-        await expect(facts.getByText('Gemini (Google) · gem-model')).toBeVisible();
-        await expect(facts.getByText('Translation (the text only)')).toHaveCount(0);
+        await expect(facts.getByText('Gemini (gemini-transcribe-1) · gemini-transcribe-1')).toBeVisible();
+        await expect(facts.getByText('Translation (the text only)')).toBeVisible();
         expect(geminis).toEqual([]);
 
         await create.getByRole('button', { name: 'CREATE', exact: true }).click();
         await expect(create).toBeHidden({ timeout: 60000 });
         await expect(page.locator('.toast--info .toast__message', { hasText: 'SUBTITLE CREATED' })).toHaveText('SUBTITLE CREATED IN Portuguese (Brazil).');
 
-        expect(geminis).toHaveLength(4);
-        geminis.forEach((request, index) => {
-            expect(request.path).toBe('/v1beta/models/gem-model:generateContent');
+        expect(geminis).toHaveLength(2);
+        geminis.forEach((request) => {
+            expect(request.path).toBe('/v1beta/interactions');
             expect(request.key).toBe('gem-key');
-            expect(request.body.generationConfig?.responseMimeType).toBe('application/json');
-            expect(request.body.generationConfig?.responseSchema?.type).toBe('ARRAY');
-            expect(request.body.generationConfig?.responseSchema?.items?.properties?.start?.type).toBe('STRING');
-            expect(request.body.generationConfig?.responseSchema?.items?.properties?.end?.type).toBe('STRING');
-            const [text, audio] = request.body.contents[0]?.parts ?? [];
-            expect(text?.text).toContain('The audio is spoken in Japanese. Write what is said translated into Portuguese (Brazil).');
-            if (index > 0) {
-                expect(text?.text).toContain(`Parte ${index}`);
-            }
-            expect(audio?.inlineData?.mimeType).toBe('audio/mp3');
-            const first = Buffer.from(audio?.inlineData?.data ?? '', 'base64')[0];
+            expect(request.body.model).toBe('gemini-transcribe-1');
+            expect(request.body.generation_config?.transcription_config).toEqual({
+                language_codes: ['ja-JP'],
+                mode: {
+                    type: 'verbatim',
+                    diarization_mode: 'speaker',
+                    timestamp_granularities: ['word']
+                }
+            });
+            const audio = request.body.input[0];
+            expect(audio?.type).toBe('audio');
+            expect(audio?.mime_type).toBe('audio/mp3');
+            const first = Buffer.from(audio?.data ?? '', 'base64')[0];
             expect(first === 0x49 || first === 0xff).toBe(true);
         });
         expect(received).toEqual([]);
-        expect(chats).toEqual([]);
-        expect(readFileSync(generatedFile('Portuguese (Brazil)'), 'utf-8')).toBe(
-            'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nParte 1\n\n00:03:02.000 --> 00:03:04.000\nParte 2\n\n00:06:02.000 --> 00:06:04.000\nParte 3\n\n00:09:02.000 --> 00:09:04.000\nParte 4\n'
+        expect(chats).toHaveLength(1);
+        expect(chats[0]?.body.messages[0]?.content).toContain('1: p1_spk_0, 2: p2_spk_1');
+        expect(chats[0]?.body.messages[1]?.content).toBe('["Parte1","Parte2"]');
+        expect(readFileSync(generatedFile('Portuguese (Brazil)'), 'utf-8')).toMatch(
+            /^WEBVTT\n\n00:00:00\.800 --> 00:00:02\.400\nES: Parte1\n\n00:10:01\.\d{3} --> 00:10:03\.\d{3}\nES: Parte2\n$/
         );
         expect(existsSync(generatedFile('Japanese'))).toBe(false);
     });

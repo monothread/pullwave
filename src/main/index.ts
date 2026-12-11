@@ -35,6 +35,7 @@ import { processLogs } from './services/logHub';
 import { VideoThumbnails } from './services/videoThumbnails';
 import { JsonStore } from './services/jsonStore';
 import { LlmTokenStore, type SecretCipher } from './services/llmTokenStore';
+import { fetchWithoutTimeLimit } from './services/unlimitedFetch';
 import { createDiagnosticLog, type DiagnosticLog } from './services/diagnosticLog';
 import { attachWindowDiagnostics } from './services/windowDiagnostics';
 import { paintWindowBackground, windowBackground } from './services/windowBackground';
@@ -404,6 +405,8 @@ function bootstrap(): BootstrapResult {
         getLlmToken: (provider) => {
             return llmTokens.get(provider);
         },
+        llmFetch: fetchWithoutTimeLimit,
+        speechFetch: fetchWithoutTimeLimit,
         customScriptPath: () => {
             return process.env.PULLWAVE_ANI_CLI ?? '';
         },

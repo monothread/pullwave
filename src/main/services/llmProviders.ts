@@ -1,21 +1,21 @@
-import { LLM_PROVIDERS, type LlmCompletionResult, type LlmError, type LlmProtocol, type LlmProviderId } from '@shared/llm';
+import { LLM_PROVIDERS, type LlmCompletionResult, type LlmError, type LlmProtocol, type LlmProviderId, type ThinkingLevel } from '@shared/llm';
 
-const REQUEST_TIMEOUT_MS = 120_000;
 const MAX_RAW_LENGTH = 500;
 const ANTHROPIC_VERSION = '2023-06-01';
 const ANTHROPIC_MAX_TOKENS = 8192;
 const QUOTA_HINT = /quota|billing|credit|balance|insufficient/i;
+const THINKING_HINT = /reasoning[_. ]effort|thinking[_ ]?(?:level|config|budget)|effort parameter|output_config/i;
 const INVALID_KEY_HINT = /api key not valid|invalid api key|invalid x-api-key|unauthorized/i;
 
 export interface LlmRequest {
     provider: LlmProviderId;
     baseUrl: string;
     model: string;
+    thinkingLevel: ThinkingLevel;
     token: string;
     system: string;
     user: string;
     signal?: AbortSignal;
-    timeoutMs?: number;
 }
 
 export type LlmFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -30,6 +30,12 @@ function joinUrl(base: string, path: string): string {
     return `${base.replace(/\/+$/, '')}${path}`;
 }
 
+type ChosenThinkingLevel = Exclude<ThinkingLevel, 'default'>;
+
+function chosenThinkingLevel({ thinkingLevel }: LlmRequest): ChosenThinkingLevel | undefined {
+    return thinkingLevel === 'default' ? undefined : thinkingLevel;
+}
+
 function openAiRequest(request: LlmRequest, base: string): PreparedRequest {
     return {
         url: joinUrl(base, '/chat/completions'),
@@ -39,12 +45,14 @@ function openAiRequest(request: LlmRequest, base: string): PreparedRequest {
             messages: [
                 { role: 'system', content: request.system },
                 { role: 'user', content: request.user }
-            ]
+            ],
+            reasoning_effort: chosenThinkingLevel(request)
         }
     };
 }
 
 function anthropicRequest(request: LlmRequest, base: string): PreparedRequest {
+    const effort = chosenThinkingLevel(request);
     return {
         url: joinUrl(base, '/messages'),
         headers: { 'x-api-key': request.token, 'anthropic-version': ANTHROPIC_VERSION },
@@ -52,19 +60,24 @@ function anthropicRequest(request: LlmRequest, base: string): PreparedRequest {
             model: request.model,
             max_tokens: ANTHROPIC_MAX_TOKENS,
             system: request.system,
-            messages: [{ role: 'user', content: request.user }]
+            messages: [{ role: 'user', content: request.user }],
+            output_config: effort === undefined ? undefined : { effort }
         }
     };
 }
 
 function geminiRequest(request: LlmRequest, base: string): PreparedRequest {
+    const thinkingLevel = chosenThinkingLevel(request);
     return {
         url: joinUrl(base, `/models/${encodeURIComponent(request.model)}:generateContent`),
         headers: { 'x-goog-api-key': request.token },
         body: {
             systemInstruction: { parts: [{ text: request.system }] },
             contents: [{ role: 'user', parts: [{ text: request.user }] }],
-            generationConfig: { responseMimeType: 'application/json' }
+            generationConfig: {
+                responseMimeType: 'application/json',
+                thinkingConfig: thinkingLevel === undefined ? undefined : { thinkingLevel }
+            }
         }
     };
 }
@@ -109,7 +122,14 @@ function geminiText(body: unknown): string | null {
     if (!isRecord(body) || !Array.isArray(body.candidates) || !isRecord(body.candidates[0]) || !isRecord(body.candidates[0].content)) {
         return null;
     }
-    return textsOf(body.candidates[0].content.parts, 'text');
+    const parts = body.candidates[0].content.parts;
+    if (!Array.isArray(parts)) {
+        return null;
+    }
+    const visible = parts.filter((part) => {
+        return isRecord(part) && part.thought !== true;
+    });
+    return textsOf(visible, 'text');
 }
 
 const READERS: Record<LlmProtocol, (body: unknown) => string | null> = {
@@ -118,7 +138,7 @@ const READERS: Record<LlmProtocol, (body: unknown) => string | null> = {
     gemini: geminiText
 };
 
-export function retryAfterOf(response: Response): number | undefined {
+function retryAfterOf(response: Response): number | undefined {
     const seconds = Number(response.headers.get('retry-after'));
     return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
@@ -139,10 +159,24 @@ export function failureOf(response: Response, text: string, token: string): LlmE
     if (status === 429) {
         return errorOf('RATE_LIMITED', text, token, retryAfterOf(response));
     }
+    if (status === 503) {
+        return errorOf('RATE_LIMITED', `HTTP 503: ${text}`, token, retryAfterOf(response));
+    }
     if (status === 404) {
         return errorOf('MODEL_NOT_FOUND', text, token);
     }
     return errorOf('BAD_RESPONSE', `HTTP ${status}: ${text}`, token);
+}
+
+function rejectsThinkingLevel(request: LlmRequest, status: number, text: string): boolean {
+    return chosenThinkingLevel(request) !== undefined && (status === 400 || status === 422) && THINKING_HINT.test(text) && !INVALID_KEY_HINT.test(text);
+}
+
+function completionFailureOf(request: LlmRequest, response: Response, text: string): LlmError {
+    if (rejectsThinkingLevel(request, response.status, text)) {
+        return errorOf('THINKING_LEVEL', `HTTP ${response.status}: ${text}`, request.token);
+    }
+    return failureOf(response, text, request.token);
 }
 
 function parseJson(text: string): unknown {
@@ -157,18 +191,16 @@ export async function completeWithLlm(request: LlmRequest, fetchImpl: LlmFetch =
     const info = LLM_PROVIDERS[request.provider];
     const base = request.baseUrl.length > 0 ? request.baseUrl : info.defaultBaseUrl;
     const prepared = BUILDERS[info.protocol](request, base);
-    const timeout = AbortSignal.timeout(request.timeoutMs ?? REQUEST_TIMEOUT_MS);
-    const signal = request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
     try {
         const response = await fetchImpl(prepared.url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...prepared.headers },
             body: JSON.stringify(prepared.body),
-            signal
+            signal: request.signal
         });
         const text = await response.text();
         if (!response.ok) {
-            return { ok: false, error: failureOf(response, text, request.token) };
+            return { ok: false, error: completionFailureOf(request, response, text) };
         }
         const answer = READERS[info.protocol](parseJson(text));
         if (answer === null) {
@@ -178,9 +210,6 @@ export async function completeWithLlm(request: LlmRequest, fetchImpl: LlmFetch =
     } catch (error) {
         if (request.signal?.aborted === true) {
             return { ok: false, error: { code: 'CANCELLED', raw: 'The translation was cancelled.' } };
-        }
-        if (timeout.aborted) {
-            return { ok: false, error: { code: 'TIMEOUT', raw: 'The provider did not answer in time.' } };
         }
         return { ok: false, error: errorOf('NETWORK', error instanceof Error ? error.message : String(error), request.token) };
     }

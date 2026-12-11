@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { LLM_PROVIDER_IDS, LLM_PROVIDERS, SPEECH_PROVIDER_IDS, SPEECH_PROVIDERS, speechModelOf, speechTokenSlot, type LlmStatus, type LlmTokenSlot, type SpeechProviderId } from '@shared/llm';
+import { isFixedSpeechModel, LLM_PROVIDER_IDS, LLM_PROVIDERS, SPEECH_PROVIDER_IDS, SPEECH_PROVIDERS, speechModelOf, speechTokenSlot, THINKING_LEVELS, type LlmStatus, type LlmTokenSlot, type SpeechProviderId } from '@shared/llm';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { Settings } from '@shared/types';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAppStore } from '../store/appStore';
 import { ConfirmButton } from './ConfirmButton';
 import { SelectField, TextField } from './fields';
-import { providerName, speechProviderName } from './translateText';
+import { providerName, speechProviderName, thinkingLevelName } from './translateText';
 
 interface TranslationSettingsProps {
     draft: Settings;
@@ -14,6 +14,8 @@ interface TranslationSettingsProps {
     edit: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
     changeMany: (patch: Partial<Settings>) => void;
 }
+
+const GEMINI_MODEL = /^gemini-/;
 
 interface TokenTexts {
     label: string;
@@ -116,9 +118,7 @@ export function TranslationSettings({ draft, change, edit, changeMany }: Transla
 
     function chooseSpeech(next: SpeechProviderId): void {
         const patch: Partial<Settings> = { transcribeProvider: next };
-        if (next === 'gemini' && draft.transcribeModel === DEFAULT_SETTINGS.transcribeModel) {
-            patch.transcribeModel = '';
-        } else if (next !== 'gemini' && draft.transcribeModel.length === 0) {
+        if (!isFixedSpeechModel(next) && (draft.transcribeModel.length === 0 || GEMINI_MODEL.test(draft.transcribeModel))) {
             patch.transcribeModel = DEFAULT_SETTINGS.transcribeModel;
         }
         changeMany(patch);
@@ -159,6 +159,18 @@ export function TranslationSettings({ draft, change, edit, changeMany }: Transla
                     hint={t('settings.translate.model.hint')}
                     onChange={(value) => {
                         edit('translateModel', value);
+                    }}
+                />
+                <SelectField
+                    label={t('settings.translate.thinking')}
+                    value={draft.translateThinkingLevel}
+                    options={THINKING_LEVELS}
+                    hint={t('settings.translate.thinking.hint')}
+                    formatOption={(option) => {
+                        return thinkingLevelName(option, t);
+                    }}
+                    onChange={(value) => {
+                        change('translateThinkingLevel', value);
                     }}
                 />
                 <TextField
@@ -202,7 +214,7 @@ export function TranslationSettings({ draft, change, edit, changeMany }: Transla
                     label={t('settings.speech.model')}
                     value={speechModelOf(speech, draft.transcribeModel)}
                     hint={t('settings.speech.model.hint')}
-                    disabled={speech === 'openai'}
+                    disabled={isFixedSpeechModel(speech)}
                     onChange={(value) => {
                         edit('transcribeModel', value);
                     }}

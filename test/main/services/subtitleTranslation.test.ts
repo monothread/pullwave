@@ -68,6 +68,21 @@ function access(ask: Extract<LlmAccess, { ok: true }>['ask'] = bracketing()): Ll
     return { ok: true, ask };
 }
 
+describe('translateEpisodeSubtitle: the name of the series', () => {
+    it.each([
+        ['the name of the series, when nothing else is known of it', 'Naruto', null, { seriesTitle: 'Naruto' }],
+        ['what is known of the series in place of its name', 'Naruto', { title: 'Naruto', nativeTitle: null, synopsis: 'Ninjas.', characters: [] }, { seriesTitle: 'Naruto' }],
+        ['nothing of the series when it has no name', null, null, undefined]
+    ])('tells the model %s', async (_name, title, seriesContext, options) => {
+        const ask = bracketing();
+        const files = memory({ [VIDEO]: 'v', [DEFAULT_FILE]: VTT });
+        await translateEpisodeSubtitle(VIDEO, { trackId: null, language: 'Spanish', title, seriesContext }, { llm: () => { return access(ask); }, files }, vi.fn());
+        expect(ask.mock.calls.map(([system]) => {
+            return system;
+        })).toEqual([systemPromptFor('Spanish', undefined, seriesContext, options)]);
+    });
+});
+
 describe('estimateSubtitleTranslation', () => {
     it('counts the cues, the requests and about the tokens of the subtitle that ani-cli picked', () => {
         const files = memory({ [VIDEO]: 'v', [DEFAULT_FILE]: VTT });

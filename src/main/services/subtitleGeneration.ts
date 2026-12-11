@@ -11,8 +11,9 @@ import {
     type TranslationLanguage
 } from '@shared/anime';
 import type { LlmCompletionResult, SpeechTranslatesTo } from '@shared/llm';
-import { formatSeriesContext, type AnimeSubtitleContext } from './animeSubtitleContext';
-import { AUDIO_BYTES_PER_SECOND, decodeSpeechAudio, defaultAudioFiles, extractAudioParts, extractAudioPieces, probeAudio, type AudioFiles, type FfmpegRunner } from './audioExtractor';
+import { characterNamesOf, type AnimeSubtitleContext } from './animeSubtitleContext';
+import { AUDIO_BYTES_PER_SECOND, decodeSpeechAudio, defaultAudioFiles, extractAudioParts, extractAudioPieces, probeAudio, type AudioFiles, type ExtractedAudioPart, type FfmpegRunner } from './audioExtractor';
+import type { SpeechCompletionResult } from './geminiTranscribe';
 import type { SpeechTask } from './speechProviders';
 import { cutTimesOf, findSpeech, loudnessOf, pcmSeconds, piecesOf, type SpeechPiece } from './speechSegmenter';
 import { defaultSubtitleFileSystem, generatedSubtitlePath, listSubtitleFiles, type SubtitleFileSystem } from './subtitleFiles';
@@ -22,22 +23,21 @@ import { formatVttTime, parseVtt, serializeVtt, shiftCues, type VttCue } from '.
 
 export const PIECE_STREAMS = 6;
 export const CONTEXT_PIECES = 2;
-export const PART_CONTEXT_LINES = 3;
-export const MAX_BAD_RESPONSE_RETRIES = 1;
+const MAX_WHISPER_PROMPT_CHARS = 240;
+const MAX_BAD_RESPONSE_RETRIES = 1;
 
 export interface SpeechInput {
     task: SpeechTask;
     audio: Uint8Array;
     fileName: string;
     languageCode: string;
-    audioLanguage: TranscriptionLanguage;
-    language: TranslationLanguage;
+    durationSeconds?: number;
     prompt?: string;
     signal?: AbortSignal;
 }
 
 export type SpeechAccess =
-    | { ok: true; translatesTo: SpeechTranslatesTo; cutsAtPauses: boolean; partSeconds?: number; ask: (input: SpeechInput) => Promise<LlmCompletionResult> }
+    | { ok: true; translatesTo: SpeechTranslatesTo; cutsAtPauses: boolean; partSeconds?: number; ask: (input: SpeechInput) => Promise<SpeechCompletionResult> }
     | { ok: false; reason: 'no-token' | 'no-model' | 'no-address' };
 
 export interface SubtitleGenerationDependencies {
@@ -115,8 +115,9 @@ export async function estimateSubtitleGeneration(
     }
 }
 
-async function askPart(input: Omit<SpeechInput, 'signal'>, access: Extract<SpeechAccess, { ok: true }>, dependencies: SubtitleGenerationDependencies, signal?: AbortSignal): Promise<LlmCompletionResult> {
+async function askPart(input: Omit<SpeechInput, 'signal'>, access: Extract<SpeechAccess, { ok: true }>, dependencies: SubtitleGenerationDependencies, signal?: AbortSignal): Promise<SpeechCompletionResult> {
     const sleep = dependencies.sleep ?? defaultSleep;
+    const onlyTranscribesParts = access.translatesTo === 'none' && !access.cutsAtPauses;
     let waits = 0;
     let badResponses = 0;
     for (;;) {
@@ -132,7 +133,7 @@ async function askPart(input: Omit<SpeechInput, 'signal'>, access: Extract<Speec
             await sleep(waitSecondsOf(result.error) * 1000, signal);
             continue;
         }
-        if (access.translatesTo === 'any' && result.error.code === 'BAD_RESPONSE' && badResponses < MAX_BAD_RESPONSE_RETRIES) {
+        if (onlyTranscribesParts && result.error.code === 'BAD_RESPONSE' && badResponses < MAX_BAD_RESPONSE_RETRIES) {
             badResponses += 1;
             continue;
         }
@@ -141,14 +142,14 @@ async function askPart(input: Omit<SpeechInput, 'signal'>, access: Extract<Speec
 }
 
 type PartsResult =
-    | { ok: true; cues: VttCue[] }
+    | { ok: true; cues: VttCue[]; speakers?: (string | null)[] }
     | { ok: false; response: SubtitleGenerateResponse; refused: boolean };
 
 interface SendContext {
     task: SpeechTask;
     audioLanguage: TranscriptionLanguage;
-    language: TranslationLanguage;
-    partSeconds?: number;
+    title: string | null;
+    seriesContext: () => AnimeSubtitleContext | null;
     access: Extract<SpeechAccess, { ok: true }>;
     dependencies: SubtitleGenerationDependencies;
     audio: AudioFiles;
@@ -165,60 +166,75 @@ function inputOf(context: SendContext, audio: Uint8Array, fileName: string): Omi
         task: context.task,
         audio,
         fileName,
-        languageCode: TRANSCRIPTION_LANGUAGE_CODES[context.audioLanguage],
-        audioLanguage: context.audioLanguage,
-        language: context.language
+        languageCode: TRANSCRIPTION_LANGUAGE_CODES[context.audioLanguage]
     };
 }
 
-export function partPromptOf(title: string | null, previous: readonly string[], seriesContext?: AnimeSubtitleContext | null): string {
-    const header = seriesContext !== undefined && seriesContext !== null ? formatSeriesContext(seriesContext) : (title ?? '').trim();
-    return [
-        header,
-        ...previous.map((line) => {
-            return line.trim();
-        })
-    ]
-        .filter(isNotEmpty)
-        .join('\n');
+export function whisperPromptOf(title: string | null, seriesContext?: AnimeSubtitleContext | null): string {
+    const names = seriesContext !== undefined && seriesContext !== null ? characterNamesOf(seriesContext) : [];
+    const parts = [seriesContext?.title ?? title ?? '', names.join(', ')].map((part) => {
+        return part.trim();
+    }).filter(isNotEmpty);
+    const joined = parts.join(': ');
+    return joined.length > MAX_WHISPER_PROMPT_CHARS ? joined.slice(0, MAX_WHISPER_PROMPT_CHARS).trimEnd() : joined;
 }
 
-async function sendParts(paths: readonly string[], context: SendContext & { title: string | null; seriesContext: AnimeSubtitleContext | null }): Promise<PartsResult> {
+function scopedSpeakersOf(rawSpeakers: readonly (string | null)[] | undefined, cueCount: number, partIndex: number, totalParts: number): (string | null)[] {
+    if (rawSpeakers === undefined || rawSpeakers.length !== cueCount) {
+        return Array.from({ length: cueCount }, () => {
+            return null;
+        });
+    }
+    return rawSpeakers.map((speaker) => {
+        if (speaker === null || speaker.length === 0) {
+            return null;
+        }
+        return totalParts > 1 ? `p${partIndex + 1}_${speaker}` : speaker;
+    });
+}
+
+async function sendParts(parts: readonly ExtractedAudioPart[], context: SendContext): Promise<PartsResult> {
     const cues: VttCue[] = [];
-    const partSeconds = context.partSeconds ?? SPEECH_PART_SECONDS;
-    let previous: string[] = [];
+    const speakers: (string | null)[] = [];
+    let hasSpeakers = false;
     let sentBytes = 0;
-    context.report(0, paths.length, 0);
-    for (const [index, path] of paths.entries()) {
-        const baseInput = inputOf(context, context.audio.read(path), `part-${index}.mp3`);
-        const prompt = context.access.translatesTo === 'any' ? partPromptOf(context.title, previous, context.seriesContext) : '';
+    context.report(0, parts.length, 0);
+    for (const [index, part] of parts.entries()) {
+        const baseInput: Omit<SpeechInput, 'signal'> = {
+            ...inputOf(context, context.audio.read(part.path), `part-${index}.mp3`),
+            durationSeconds: part.durationSeconds
+        };
+        const prompt = context.access.translatesTo === 'english' ? whisperPromptOf(context.title, context.seriesContext()) : '';
         const input = prompt.length > 0 ? { ...baseInput, prompt } : baseInput;
         const result = await askPart(input, context.access, context.dependencies, context.signal);
         if (!result.ok) {
             return { ok: false, response: responseOf(result), refused: index === 0 && result.error.code === 'BAD_RESPONSE' };
         }
         const partCues = parseVtt(result.text).cues;
-        cues.push(...shiftCues(partCues, index * partSeconds));
-        if (partCues.length > 0) {
-            previous = [
-                ...previous,
-                ...partCues.slice(-PART_CONTEXT_LINES).map((cue) => {
-                    return cue.text;
-                })
-            ].slice(-PART_CONTEXT_LINES);
+        cues.push(...shiftCues(partCues, part.startSeconds));
+        const partSpeakers = scopedSpeakersOf(result.speakers, partCues.length, index, parts.length);
+        if (
+            partSpeakers.some((speaker) => {
+                return speaker !== null;
+            })
+        ) {
+            hasSpeakers = true;
         }
-        sentBytes += context.audio.size(path);
-        context.report(index + 1, paths.length, sentBytes);
+        speakers.push(...partSpeakers);
+        sentBytes += context.audio.size(part.path);
+        context.report(index + 1, parts.length, sentBytes);
     }
-    return { ok: true, cues };
+    return hasSpeakers ? { ok: true, cues, speakers } : { ok: true, cues };
 }
 
 function isNotEmpty(text: string): boolean {
     return text.length > 0;
 }
 
-export function piecePromptOf(title: string | null, previous: readonly string[]): string {
-    return [title ?? '', previous.filter(isNotEmpty).join(' ')].filter(isNotEmpty).join('\n');
+export function piecePromptOf(title: string | null, previous: readonly string[], seriesContext?: AnimeSubtitleContext | null): string {
+    const names = seriesContext !== undefined && seriesContext !== null ? characterNamesOf(seriesContext) : [];
+    const header = [title ?? '', names.length > 0 ? names.join(', ') : ''].filter(isNotEmpty).join(': ');
+    return [header, previous.filter(isNotEmpty).join(' ')].filter(isNotEmpty).join('\n');
 }
 
 function cuesOfPieces(pieces: readonly SpeechPiece[], texts: readonly string[]): VttCue[] {
@@ -228,7 +244,7 @@ function cuesOfPieces(pieces: readonly SpeechPiece[], texts: readonly string[]):
     });
 }
 
-async function sendPieces(pieces: readonly SpeechPiece[], paths: readonly string[], context: SendContext & { title: string | null }): Promise<PartsResult> {
+async function sendPieces(pieces: readonly SpeechPiece[], paths: readonly string[], context: SendContext): Promise<PartsResult> {
     const texts = paths.map(() => {
         return '';
     });
@@ -243,7 +259,7 @@ async function sendPieces(pieces: readonly SpeechPiece[], paths: readonly string
         for (let index = first; index < Math.min(paths.length, first + stretch) && failure === null; index += 1) {
             const path = paths[index] as string;
             const previous = texts.slice(Math.max(first, index - CONTEXT_PIECES), index);
-            const input = { ...inputOf(context, context.audio.read(path), `piece-${index}.mp3`), prompt: piecePromptOf(context.title, previous) };
+            const input = { ...inputOf(context, context.audio.read(path), `piece-${index}.mp3`), prompt: piecePromptOf(context.title, previous, context.seriesContext()) };
             const result = await askPart(input, context.access, context.dependencies, signal);
             if (!result.ok) {
                 failure ??= result;
@@ -270,6 +286,7 @@ type Translated = { ok: true; cues: VttCue[] } | { ok: false; response: Subtitle
 
 async function translateCues(
     cues: readonly VttCue[],
+    speakers: readonly (string | null)[] | undefined,
     request: GenerationRequest,
     seriesContext: AnimeSubtitleContext | null,
     translation: Extract<LlmAccess, { ok: true }>,
@@ -292,7 +309,8 @@ async function translateCues(
             batches: dependencies.batches
         },
         { title: request.title },
-        seriesContext
+        seriesContext,
+        speakers !== undefined ? { speakers } : undefined
     );
     if (!result.ok) {
         return { ok: false, response: result.error.code === 'CANCELLED' ? { ok: false, reason: 'cancelled' } : { ok: false, reason: 'failed', error: result.error } };
@@ -321,7 +339,7 @@ function accessFor(request: GenerationRequest, dependencies: SubtitleGenerationD
 }
 
 type Transcribed =
-    | { ok: true; cues: VttCue[]; plan: SubtitleGeneratePlan; translation: LlmAccess | null }
+    | { ok: true; cues: VttCue[]; speakers?: (string | null)[]; plan: SubtitleGeneratePlan; translation: LlmAccess | null }
     | { ok: false; response: SubtitleGenerateResponse };
 
 interface TranscribeContext {
@@ -329,6 +347,7 @@ interface TranscribeContext {
     directory: string;
     request: GenerationRequest;
     seriesContext: Promise<AnimeSubtitleContext | null>;
+    resolvedSeriesContext: () => AnimeSubtitleContext | null;
     access: Extract<Access, { ok: true }>;
     plan: SubtitleGeneratePlan;
     dependencies: SubtitleGenerationDependencies;
@@ -343,12 +362,12 @@ function totalBytesOf(paths: readonly string[], audio: AudioFiles): number {
     }, 0);
 }
 
-function sendContextOf(context: TranscribeContext, task: SpeechTask, plan: () => SubtitleGeneratePlan, totalBytes: number, partSeconds?: number): SendContext {
+function sendContextOf(context: TranscribeContext, task: SpeechTask, plan: () => SubtitleGeneratePlan, totalBytes: number): SendContext {
     return {
         task,
         audioLanguage: context.request.audioLanguage,
-        language: context.request.language,
-        partSeconds,
+        title: context.request.title,
+        seriesContext: context.resolvedSeriesContext,
         access: context.access.speech,
         dependencies: context.dependencies,
         audio: context.audio,
@@ -369,34 +388,29 @@ async function transcribeInParts(context: TranscribeContext): Promise<Transcribe
     if (!parts.ok) {
         return { ok: false, response: { ok: false, reason: parts.reason } };
     }
-    const seriesContext = context.access.speech.translatesTo === 'any' ? await context.seriesContext : null;
-    if (isAborted(signal)) {
-        return { ok: false, response: { ok: false, reason: 'cancelled' } };
-    }
     let plan = context.plan;
-    const totalBytes = totalBytesOf(parts.paths, audio);
+    const totalBytes = totalBytesOf(
+        parts.parts.map((part) => {
+            return part.path;
+        }),
+        audio
+    );
     const send = (task: SpeechTask): Promise<PartsResult> => {
         return sendParts(
-            parts.paths,
-            {
-                ...sendContextOf(
-                    context,
-                    task,
-                    () => {
-                        return plan;
-                    },
-                    totalBytes,
-                    partSeconds
-                ),
-                title: context.request.title,
-                seriesContext
-            }
+            parts.parts,
+            sendContextOf(
+                context,
+                task,
+                () => {
+                    return plan;
+                },
+                totalBytes
+            )
         );
     };
     let translation = context.access.translation;
-    const canFallback = plan === 'direct' && context.access.speech.translatesTo === 'english';
     let sent = await send(plan === 'direct' ? 'translate' : 'transcribe');
-    if (!sent.ok && canFallback && sent.refused) {
+    if (!sent.ok && plan === 'direct' && sent.refused) {
         const fallback = context.dependencies.translation();
         if (!fallback.ok) {
             return { ok: false, response: { ok: false, reason: TRANSLATION_FAILURES[fallback.reason] } };
@@ -405,7 +419,7 @@ async function transcribeInParts(context: TranscribeContext): Promise<Transcribe
         plan = 'transcribe-translate';
         sent = await send('transcribe');
     }
-    return sent.ok ? { ok: true, cues: sent.cues, plan, translation } : { ok: false, response: sent.response };
+    return sent.ok ? { ok: true, cues: sent.cues, ...(sent.speakers !== undefined ? { speakers: sent.speakers } : {}), plan, translation } : { ok: false, response: sent.response };
 }
 
 async function transcribeAtPauses(context: TranscribeContext): Promise<Transcribed> {
@@ -436,7 +450,7 @@ async function transcribeAtPauses(context: TranscribeContext): Promise<Transcrib
         },
         totalBytesOf(extracted.paths, audio)
     );
-    const sent = await sendPieces(found.pieces, extracted.paths, { ...sendContext, title: context.request.title });
+    const sent = await sendPieces(found.pieces, extracted.paths, sendContext);
     return sent.ok ? { ok: true, cues: sent.cues, plan, translation: context.access.translation } : { ok: false, response: sent.response };
 }
 
@@ -481,17 +495,38 @@ export async function generateEpisodeSubtitle(
     }
     const directory = audio.makeDirectory();
     try {
-        const needsSeriesContext = access.speech.translatesTo === 'any' || access.plan !== 'transcribe';
+        const needsSeriesContext = access.plan !== 'transcribe';
+        let settledSeriesContext: AnimeSubtitleContext | null = request.seriesContext ?? null;
         const seriesContext =
             request.seriesContext !== undefined
                 ? Promise.resolve(request.seriesContext)
                 : !needsSeriesContext || dependencies.resolveSeriesContext === undefined
                     ? Promise.resolve(null)
-                    : dependencies.resolveSeriesContext(signal).catch(() => {
-                          return null;
-                      });
+                    : dependencies
+                          .resolveSeriesContext(signal)
+                          .then((resolved) => {
+                              settledSeriesContext = resolved;
+                              return resolved;
+                          })
+                          .catch(() => {
+                              return null;
+                          });
         onProgress(0, 1, { phase: 'extracting', plan: access.plan });
-        const context: TranscribeContext = { videoPath, directory, request, seriesContext, access, plan: access.plan, dependencies, audio, onProgress, signal };
+        const context: TranscribeContext = {
+            videoPath,
+            directory,
+            request,
+            seriesContext,
+            resolvedSeriesContext: () => {
+                return settledSeriesContext;
+            },
+            access,
+            plan: access.plan,
+            dependencies,
+            audio,
+            onProgress,
+            signal
+        };
         const transcribed = access.speech.cutsAtPauses ? await transcribeAtPauses(context) : await transcribeInParts(context);
         if (!transcribed.ok) {
             return transcribed.response;
@@ -509,6 +544,7 @@ export async function generateEpisodeSubtitle(
             onProgress(0, cues.length, { phase: 'translating', plan });
             const translated = await translateCues(
                 cues,
+                transcribed.speakers,
                 request,
                 resolvedContext,
                 translation,

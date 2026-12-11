@@ -64,6 +64,7 @@ describe('sanitizeSettings', () => {
             mangaSiteBrowser: 'firefox',
             translateProvider: 'anthropic',
             translateModel: 'my-model',
+            translateThinkingLevel: 'high',
             translateBaseUrl: 'https://llm.example/v1',
             transcribeProvider: 'custom',
             transcribeModel: 'whisper-large',
@@ -295,7 +296,7 @@ describe('sanitizeSettings', () => {
     });
 
     it('has the translation of subtitles default to ChatGPT, with no model or address, and no language of its own', () => {
-        const defaults = { translateProvider: 'openai', translateModel: '', translateBaseUrl: '' };
+        const defaults = { translateProvider: 'openai', translateModel: '', translateThinkingLevel: 'default', translateBaseUrl: '' };
         expect(Object.keys(DEFAULT_SETTINGS)).not.toContain('translateLanguage');
         expect(DEFAULT_SETTINGS).toMatchObject(defaults);
         expect(sanitizeSettings({})).toMatchObject(defaults);
@@ -307,6 +308,14 @@ describe('sanitizeSettings', () => {
 
     it.each(['OpenAI', 'mistral', '', 4, null])('falls back to "openai" for the invalid translation provider %j', (translateProvider) => {
         expect(sanitizeSettings({ translateProvider }).translateProvider).toBe('openai');
+    });
+
+    it.each(['default', 'low', 'medium', 'high'])('keeps the thinking level "%s" of the translation', (translateThinkingLevel) => {
+        expect(sanitizeSettings({ translateThinkingLevel }).translateThinkingLevel).toBe(translateThinkingLevel);
+    });
+
+    it.each(['High', 'xhigh', '', 2, null, {}])('falls back to the level of the model for the invalid thinking level %j', (translateThinkingLevel) => {
+        expect(sanitizeSettings({ translateThinkingLevel }).translateThinkingLevel).toBe('default');
     });
 
     it('drops the language of translation older settings files have: the translation follows the anime subtitles now (D-197)', () => {

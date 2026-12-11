@@ -1,15 +1,14 @@
 import { join } from 'node:path';
-import type { LlmCompletionResult } from '@shared/llm';
+import type { LlmCompletionResult, SpeechTranslatesTo } from '@shared/llm';
 import type { AudioFiles, FfmpegRunner } from '@main/services/audioExtractor';
 import type { SubtitleFileSystem } from '@main/services/subtitleFiles';
 import {
     CONTEXT_PIECES,
     estimateSubtitleGeneration,
     generateEpisodeSubtitle,
-    PART_CONTEXT_LINES,
-    partPromptOf,
     piecePromptOf,
     PIECE_STREAMS,
+    whisperPromptOf,
     type GenerationProgressExtra,
     type SpeechAccess,
     type SpeechInput,
@@ -101,7 +100,6 @@ function ffmpegOk(): ReturnType<typeof vi.fn<FfmpegRunner>> {
 }
 
 type Ask = Extract<SpeechAccess, { ok: true }>['ask'];
-type Translates = 'english' | 'any';
 type Translate = Extract<LlmAccess, { ok: true }>['ask'];
 
 function speaking(...answers: Array<string | LlmCompletionResult>): ReturnType<typeof vi.fn<Ask>> {
@@ -120,7 +118,7 @@ function translating(): ReturnType<typeof vi.fn<Translate>> {
     });
 }
 
-function setup(ask: ReturnType<typeof vi.fn<Ask>>, translate: ReturnType<typeof vi.fn<Translate>> = translating(), extra: Partial<SubtitleGenerationDependencies> = {}, translatesTo: Translates = 'english') {
+function setup(ask: ReturnType<typeof vi.fn<Ask>>, translate: ReturnType<typeof vi.fn<Translate>> = translating(), extra: Partial<SubtitleGenerationDependencies> = {}, translatesTo: SpeechTranslatesTo = 'english') {
     const files = memory({ [VIDEO]: 'v' });
     const audio = audioFiles();
     const ffmpeg = ffmpegOk();
@@ -205,14 +203,34 @@ describe('generateEpisodeSubtitle: transcribing, when the subtitle is in the lan
         expect(translation).not.toHaveBeenCalled();
     });
 
-    it('asks each part to be transcribed, with its audio, a name for the file, the two letters of the language and the signal, one after the other', async () => {
+    it('asks each part to be transcribed, with its audio, duration, file name, language code, prompt, and signal, one after the other', async () => {
         const ask = speaking(FIRST_PART, SECOND_PART);
         const { dependencies } = setup(ask);
         const controller = new AbortController();
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'English', language: 'English', title: TITLE }, dependencies, vi.fn(), controller.signal);
         expect(ask.mock.calls).toEqual([
-            [{ task: 'transcribe', audio: new TextEncoder().encode(join(WORK, 'part-000.mp3')), fileName: 'part-0.mp3', languageCode: 'en', audioLanguage: 'English', language: 'English', signal: controller.signal }],
-            [{ task: 'transcribe', audio: new TextEncoder().encode(join(WORK, 'part-001.mp3')), fileName: 'part-1.mp3', languageCode: 'en', audioLanguage: 'English', language: 'English', signal: controller.signal }]
+            [
+                {
+                    task: 'transcribe',
+                    audio: new TextEncoder().encode(join(WORK, 'part-000.mp3')),
+                    fileName: 'part-0.mp3',
+                    languageCode: 'en',
+                    durationSeconds: 600,
+                    prompt: TITLE,
+                    signal: controller.signal
+                }
+            ],
+            [
+                {
+                    task: 'transcribe',
+                    audio: new TextEncoder().encode(join(WORK, 'part-001.mp3')),
+                    fileName: 'part-1.mp3',
+                    languageCode: 'en',
+                    durationSeconds: 600,
+                    prompt: TITLE,
+                    signal: controller.signal
+                }
+            ]
         ]);
     });
 
@@ -363,143 +381,23 @@ describe('generateEpisodeSubtitle: having the audio translated into English at o
     });
 });
 
-describe('generateEpisodeSubtitle: having the audio written in any language at once, for a service that can', () => {
-    const REFUSED: LlmCompletionResult = { ok: false, error: { code: 'BAD_RESPONSE', raw: 'The answer is not a list of subtitle lines with times' } };
-
-    it('asks each part to be written in the language of the subtitle, whichever it is, and never translates the text afterwards', async () => {
-        const ask = speaking(FIRST_PART, SECOND_PART);
-        const { files, translation, dependencies } = setup(ask, translating(), {}, 'any');
-        const onProgress = vi.fn<(done: number, total: number, extra: GenerationProgressExtra) => void>();
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Portuguese (Brazil)', title: TITLE }, dependencies, onProgress);
-        expect(result).toMatchObject({ ok: true, generated: { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' } });
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].task, call[0].fileName, call[0].audioLanguage, call[0].language, call[0].languageCode];
-            })
-        ).toEqual([
-            ['translate', 'part-0.mp3', 'Japanese', 'Portuguese (Brazil)', 'ja'],
-            ['translate', 'part-1.mp3', 'Japanese', 'Portuguese (Brazil)', 'ja']
-        ]);
-        expect(files.written).toEqual({ [generatedFile('Portuguese (Brazil)')]: TRANSCRIBED });
-        expect(translation).not.toHaveBeenCalled();
-        expect(
-            onProgress.mock.calls.map((call) => {
-                return [call[2].phase, call[2].plan];
-            })
-        ).toEqual([['extracting', 'direct'], ['sending', 'direct'], ['sending', 'direct'], ['sending', 'direct'], ['saving', 'direct']]);
-    });
-
-    it('does the same for English, which the other services also do at once', async () => {
-        const ask = speaking(FIRST_PART, SECOND_PART);
-        const { dependencies } = setup(ask, translating(), {}, 'any');
-        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: TITLE }, dependencies, vi.fn());
-        expect(
-            ask.mock.calls.map((call) => {
-                return call[0].task;
-            })
-        ).toEqual(['translate', 'translate']);
-    });
-
-    it.each([
-        ['Japanese', 'Japanese'],
-        ['Portuguese', 'Portuguese (Brazil)']
-    ] as const)('only transcribes audio in %s for a subtitle in %s', async (audioLanguage, language) => {
-        const ask = speaking(FIRST_PART, SECOND_PART);
-        const { translation, dependencies } = setup(ask, translating(), {}, 'any');
-        await generateEpisodeSubtitle(VIDEO, { audioLanguage, language, title: TITLE }, dependencies, vi.fn());
-        expect(
-            ask.mock.calls.map((call) => {
-                return call[0].task;
-            })
-        ).toEqual(['transcribe', 'transcribe']);
-        expect(translation).not.toHaveBeenCalled();
-    });
-
-    it('does not look for the translation before sending, since the plan does not need it', async () => {
-        const translation = vi.fn((): LlmAccess => {
-            return { ok: false, reason: 'no-token' };
-        });
-        const { dependencies } = setup(speaking(FIRST_PART, SECOND_PART), translating(), { translation }, 'any');
-        expect(await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: TITLE }, dependencies, vi.fn())).toMatchObject({ ok: true });
-        expect(translation).not.toHaveBeenCalled();
-    });
-
-    it('retries a part once on BAD_RESPONSE for a service that translates directly to any language, without falling back to the language model', async () => {
-        const ask = speaking(REFUSED, FIRST_PART, SECOND_PART);
-        const { files, translate, translation, dependencies } = setup(ask, translating(), {}, 'any');
-        const onProgress = vi.fn<(done: number, total: number, extra: GenerationProgressExtra) => void>();
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: TITLE }, dependencies, onProgress);
-        expect(result).toMatchObject({ ok: true, generated: { id: 'generated-Spanish' } });
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].task, call[0].fileName];
-            })
-        ).toEqual([['translate', 'part-0.mp3'], ['translate', 'part-0.mp3'], ['translate', 'part-1.mp3']]);
-        expect(translation).not.toHaveBeenCalled();
-        expect(translate).not.toHaveBeenCalled();
-        expect(files.written[generatedFile('Spanish')]).toBe(TRANSCRIBED);
-        expect(onProgress.mock.calls.at(-1)?.[2]).toEqual({ phase: 'saving', plan: 'direct' });
-    });
-
-    it('retries a later part once on BAD_RESPONSE for a service that translates directly to any language', async () => {
-        const ask = speaking(FIRST_PART, REFUSED, SECOND_PART);
-        const { files, translation, dependencies } = setup(ask, translating(), {}, 'any');
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: TITLE }, dependencies, vi.fn());
-        expect(result).toMatchObject({ ok: true, generated: { id: 'generated-Spanish' } });
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].task, call[0].fileName];
-            })
-        ).toEqual([['translate', 'part-0.mp3'], ['translate', 'part-1.mp3'], ['translate', 'part-1.mp3']]);
-        expect(translation).not.toHaveBeenCalled();
-        expect(files.written[generatedFile('Spanish')]).toBe(TRANSCRIBED);
-    });
-
-    it('returns the BAD_RESPONSE error after retrying once, without falling back to the language model or masking it as missing translation setup', async () => {
-        const ask = speaking(REFUSED, REFUSED, FIRST_PART);
-        const translation = vi.fn((): LlmAccess => {
-            return { ok: false, reason: 'no-model' };
-        });
-        const { files, audio, dependencies } = setup(ask, translating(), { translation }, 'any');
-        expect(await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: TITLE }, dependencies, vi.fn())).toEqual({
-            ok: false,
-            reason: 'failed',
-            error: REFUSED.ok ? { code: 'BAD_RESPONSE', raw: '' } : REFUSED.error
-        });
-        expect(ask).toHaveBeenCalledTimes(2);
-        expect(translation).not.toHaveBeenCalled();
-        expect(files.written).toEqual({});
-        expect(audio.removed).toEqual([WORK]);
-    });
-
-    it('retries a part once on BAD_RESPONSE when transcribing in the spoken language for a service that translates directly to any language', async () => {
-        const ask = speaking(REFUSED, FIRST_PART, SECOND_PART);
-        const { files, translation, dependencies } = setup(ask, translating(), {}, 'any');
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn());
-        expect(result).toMatchObject({ ok: true, generated: { id: 'generated-Japanese' } });
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].task, call[0].fileName];
-            })
-        ).toEqual([['transcribe', 'part-0.mp3'], ['transcribe', 'part-0.mp3'], ['transcribe', 'part-1.mp3']]);
-        expect(translation).not.toHaveBeenCalled();
-        expect(files.written[generatedFile('Japanese')]).toBe(TRANSCRIBED);
-    });
-
+describe('generateEpisodeSubtitle: part segmentation, Whisper prompts, and speaker diarization', () => {
     it('uses partSeconds for ffmpeg segmentation and cue shifting when provided', async () => {
         const ask = speaking(FIRST_PART, SECOND_PART);
         const { files, ffmpeg, dependencies } = setup(ask, translating(), {
             speech: () => {
-                return { ok: true, translatesTo: 'any', cutsAtPauses: false, partSeconds: 180, ask };
+                return { ok: true, translatesTo: 'none', cutsAtPauses: false, partSeconds: 180, ask };
             }
         });
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Portuguese (Brazil)', title: TITLE }, dependencies, vi.fn());
-        expect(result).toMatchObject({ ok: true, generated: { id: 'generated-Portuguese (Brazil)' } });
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn());
+        expect(result).toEqual({
+            ok: true,
+            tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
+            generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
+        });
         const ffmpegArgs = ffmpeg.mock.calls[0]?.[0] ?? [];
-        const segmentTimeIndex = ffmpegArgs.indexOf('-segment_time');
-        expect(segmentTimeIndex).toBeGreaterThan(-1);
-        expect(ffmpegArgs[segmentTimeIndex + 1]).toBe('180');
-        expect(files.written[generatedFile('Portuguese (Brazil)')]).toBe(
+        expect(ffmpegArgs.slice(ffmpegArgs.indexOf('-segment_time')).slice(0, 2)).toEqual(['-segment_time', '180']);
+        expect(files.written[generatedFile('Japanese')]).toBe(
             [
                 'WEBVTT',
                 '',
@@ -516,43 +414,71 @@ describe('generateEpisodeSubtitle: having the audio written in any language at o
         );
     });
 
-    it('passes the title and a rolling window of recent lines as prompt context across parts for services that translate directly to any language', async () => {
-        const partZero = 'WEBVTT\n\n00:01.000 --> 00:02.000\nLine 1\n\n00:03.000 --> 00:04.000\nLine 2\n\n00:05.000 --> 00:06.000\nLine 3\n\n00:07.000 --> 00:08.000\nLine 4\n';
-        const partOne = 'WEBVTT\n';
-        const partTwo = 'WEBVTT\n\n00:01.000 --> 00:02.000\nLine 5\n';
-        const partThree = 'WEBVTT\n\n00:01.000 --> 00:02.000\nLine 6\n';
-        const ask = speaking(partZero, partOne, partTwo, partThree);
-        const audio = audioFiles(['part-000.mp3', 'part-001.mp3', 'part-002.mp3', 'part-003.mp3']);
-        const { dependencies } = setup(ask, translating(), { audio }, 'any');
-        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: TITLE }, dependencies, vi.fn());
-        expect(PART_CONTEXT_LINES).toBe(3);
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].fileName, call[0].prompt];
-            })
-        ).toEqual([
-            ['part-0.mp3', TITLE],
-            ['part-1.mp3', `${TITLE}\nLine 2\nLine 3\nLine 4`],
-            ['part-2.mp3', `${TITLE}\nLine 2\nLine 3\nLine 4`],
-            ['part-3.mp3', `${TITLE}\nLine 3\nLine 4\nLine 5`]
-        ]);
+    describe('when a part comes back with an answer that cannot be used', () => {
+        const BAD: LlmCompletionResult = { ok: false, error: { code: 'BAD_RESPONSE', raw: 'HTTP 500: boom' } };
+        const REQUEST = { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE } as const;
+
+        function transcribingOnly(ask: ReturnType<typeof vi.fn<Ask>>) {
+            return setup(ask, translating(), {
+                speech: () => {
+                    return { ok: true, translatesTo: 'none', cutsAtPauses: false, ask };
+                }
+            });
+        }
+
+        it('asks for that part once more, and does not lose the ones before', async () => {
+            const ask = speaking(FIRST_PART, BAD, SECOND_PART);
+            const { files, dependencies } = transcribingOnly(ask);
+            expect(await generateEpisodeSubtitle(VIDEO, REQUEST, dependencies, vi.fn())).toEqual({
+                ok: true,
+                tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
+                generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
+            });
+            expect(ask.mock.calls.map(([input]) => {
+                return input.fileName;
+            })).toEqual(['part-0.mp3', 'part-1.mp3', 'part-1.mp3']);
+            expect(files.written).toEqual({ [generatedFile('Japanese')]: TRANSCRIBED });
+        });
+
+        it('gives up when it comes back that way twice', async () => {
+            const ask = speaking(BAD, BAD, FIRST_PART);
+            const { files, dependencies } = transcribingOnly(ask);
+            expect(await generateEpisodeSubtitle(VIDEO, REQUEST, dependencies, vi.fn())).toEqual({ ok: false, reason: 'failed', error: { code: 'BAD_RESPONSE', raw: 'HTTP 500: boom' } });
+            expect(ask).toHaveBeenCalledTimes(2);
+            expect(files.written).toEqual({});
+        });
+
+        it.each(['INVALID_TOKEN', 'QUOTA_EXCEEDED', 'MODEL_NOT_FOUND', 'NETWORK'] as const)('does not ask again for a failure that is not that one (%s)', async (code) => {
+            const ask = speaking({ ok: false, error: { code, raw: 'x' } }, FIRST_PART);
+            expect(await generateEpisodeSubtitle(VIDEO, REQUEST, transcribingOnly(ask).dependencies, vi.fn())).toEqual({ ok: false, reason: 'failed', error: { code, raw: 'x' } });
+            expect(ask).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not ask again a service that can translate by itself, whose refusal means something else', async () => {
+            const ask = speaking(BAD, FIRST_PART);
+            expect(await generateEpisodeSubtitle(VIDEO, REQUEST, setup(ask).dependencies, vi.fn())).toEqual({ ok: false, reason: 'failed', error: { code: 'BAD_RESPONSE', raw: 'HTTP 500: boom' } });
+            expect(ask).toHaveBeenCalledTimes(1);
+        });
     });
 
-    it('omits the prompt on the first part when the title is null and no previous lines exist, and starts sending context once lines exist', async () => {
-        const ask = speaking(FIRST_PART, SECOND_PART);
-        const { dependencies } = setup(ask, translating(), {}, 'any');
-        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: null }, dependencies, vi.fn());
-        expect(
-            ask.mock.calls.map((call) => {
-                return [call[0].fileName, call[0].prompt];
-            })
-        ).toEqual([
-            ['part-0.mp3', undefined],
-            ['part-1.mp3', 'こんにちは\nまたね']
-        ]);
+    it('leaves out the speakers of a part that do not match its lines', async () => {
+        const ask = vi.fn<Ask>(async () => {
+            return { ok: true as const, text: FIRST_PART, speakers: ['spk_0'] };
+        });
+        const translate = translating();
+        const { dependencies } = setup(ask, translate, {
+            audio: audioFiles(['part-000.mp3']),
+            speech: () => {
+                return { ok: true, translatesTo: 'none', cutsAtPauses: false, ask };
+            }
+        });
+        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: TITLE }, dependencies, vi.fn());
+        expect(translate.mock.calls.map(([system]) => {
+            return system;
+        })).toEqual([systemPromptFor('Spanish', { title: TITLE }, null)]);
     });
 
-    it('does not attach a prompt when sending parts to services that only translate to English', async () => {
+    it('attaches a concise title/character prompt when sending parts to Whisper-compatible services', async () => {
         const ask = speaking(FIRST_PART, SECOND_PART);
         const { dependencies } = setup(ask, translating(), {}, 'english');
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: TITLE }, dependencies, vi.fn());
@@ -560,55 +486,140 @@ describe('generateEpisodeSubtitle: having the audio written in any language at o
             ask.mock.calls.map((call) => {
                 return call[0].prompt;
             })
+        ).toEqual([TITLE, TITLE]);
+    });
+
+    it('omits prompt for transcription-only part services such as Gemini transcribe', async () => {
+        const ask = speaking(FIRST_PART, SECOND_PART);
+        const { dependencies } = setup(ask, translating(), {
+            speech: () => {
+                return { ok: true, translatesTo: 'none', cutsAtPauses: false, partSeconds: 600, ask };
+            }
+        });
+        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn());
+        expect(
+            ask.mock.calls.map((call) => {
+                return call[0].prompt;
+            })
         ).toEqual([undefined, undefined]);
+    });
+
+    it('uses exact startSeconds and durationSeconds from parts.csv and forwards scoped speaker labels to translation without writing speakers to VTT', async () => {
+        const csv = 'part-000.mp3,0.000000,90.500000\npart-001.mp3,90.500000,140.000000\n';
+        const audio: AudioFiles = {
+            makeDirectory: vi.fn(() => {
+                return WORK;
+            }),
+            list: vi.fn(() => {
+                return ['part-000.mp3', 'part-001.mp3', 'parts.csv'];
+            }),
+            read: vi.fn((path: string) => {
+                return path.endsWith('parts.csv') ? new Uint8Array(Buffer.from(csv, 'utf-8')) : new TextEncoder().encode(path);
+            }),
+            size: vi.fn(() => {
+                return 800;
+            }),
+            remove: vi.fn()
+        };
+        let callIndex = 0;
+        const ask = vi.fn<Ask>(async () => {
+            callIndex += 1;
+            return callIndex === 1
+                ? { ok: true as const, text: FIRST_PART, speakers: ['spk_0', 'spk_1'] }
+                : { ok: true as const, text: SECOND_PART, speakers: ['spk_0'] };
+        });
+        const translate = translating();
+        const { files, dependencies } = setup(ask, translate, {
+            audio,
+            speech: () => {
+                return { ok: true, translatesTo: 'none', cutsAtPauses: false, partSeconds: 600, ask };
+            }
+        });
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Portuguese (Brazil)', title: TITLE }, dependencies, vi.fn());
+        expect(result).toEqual({
+            ok: true,
+            tracks: [{ id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }],
+            generated: { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }
+        });
+        expect(
+            ask.mock.calls.map((call) => {
+                return call[0].durationSeconds;
+            })
+        ).toEqual([90.5, 49.5]);
+        expect(translate.mock.calls[0]?.[0]).toContain('1: p1_spk_0, 2: p1_spk_1, 3: p2_spk_0');
+        expect(files.written[generatedFile('Portuguese (Brazil)')]).toBe(
+            'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n[こんにちは]\n\n00:00:04.000 --> 00:00:06.000 align:start\n[またね]\n\n00:01:32.500 --> 00:01:35.000\n[ただいま]\n'
+        );
     });
 });
 
-describe('partPromptOf', () => {
-    it.each([
-        ['only the title when no previous lines exist', 'Death Parade', [], 'Death Parade'],
-        ['the title followed by trimmed non-empty lines', 'Death Parade', ['  Welcome. ', '', '  I am Decim.'], 'Death Parade\nWelcome.\nI am Decim.'],
-        ['only the lines when the title is null', null, ['Welcome.', 'I am Decim.'], 'Welcome.\nI am Decim.'],
-        ['only the lines when the title is whitespace and seriesContext is null', '   ', ['Welcome.'], 'Welcome.'],
-        ['empty when title is null and no lines exist', null, ['', '   '], '']
-    ] as const)('formats %s', (_name, title, previous, expected) => {
-        expect(partPromptOf(title, previous, null)).toBe(expected);
+describe('whisperPromptOf and seriesContext', () => {
+    it('formats the series title and character names and clamps to 240 characters', () => {
+        const seriesContext = {
+            title: 'Death Parade',
+            nativeTitle: 'デス・パレード',
+            synopsis: 'Souls are judged at Quindecim.',
+            characters: [{ full: 'Decim', native: 'デキム' }, { full: 'Chiyuki', native: '知幸' }]
+        };
+        expect(whisperPromptOf('Death Parade', seriesContext)).toBe('Death Parade: Decim, Chiyuki');
+        expect(whisperPromptOf('Death Parade', null)).toBe('Death Parade');
+        expect(whisperPromptOf(null, null)).toBe('');
+        const longNames = Array.from({ length: 40 }, (_unused, index) => {
+            return { full: `CharacterName${index}`, native: null };
+        });
+        expect(whisperPromptOf('Long Anime', { title: 'Long Anime', nativeTitle: null, synopsis: null, characters: longNames }).length).toBeLessThanOrEqual(240);
     });
 
-    it('uses formatted series context in place of the bare title when available', () => {
+    it('prefers the name of the series that was found to the one of the folder', () => {
+        expect(whisperPromptOf('death.parade', { title: 'Death Parade', nativeTitle: null, synopsis: null, characters: [] })).toBe('Death Parade');
+    });
+
+    it('gives a service that translates by itself the names of the characters', async () => {
+        const ask = speaking(FIRST_PART, SECOND_PART);
+        const { dependencies } = setup(ask, translating(), {
+            resolveSeriesContext: async () => {
+                return { title: 'Death Parade', nativeTitle: null, synopsis: null, characters: [{ full: 'Decim', native: null }] };
+            }
+        });
+        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, dependencies, vi.fn());
+        expect(ask.mock.calls.map(([input]) => {
+            return [input.task, input.prompt];
+        })).toEqual([
+            ['translate', 'Death Parade: Decim'],
+            ['translate', 'Death Parade: Decim']
+        ]);
+    });
+
+    it('gives the names of the characters to the parts sent after they were found', async () => {
+        let found: (context: { title: string; nativeTitle: null; synopsis: null; characters: Array<{ full: string; native: null }> }) => void = () => {
+            return undefined;
+        };
+        const answers = [FIRST_PART, SECOND_PART];
+        const ask = vi.fn<Ask>(async () => {
+            found({ title: 'Death Parade', nativeTitle: null, synopsis: null, characters: [{ full: 'Decim', native: null }] });
+            await Promise.resolve();
+            return { ok: true as const, text: answers.shift() as string };
+        });
+        const { dependencies } = setup(ask, translating(), {
+            resolveSeriesContext: () => {
+                return new Promise((resolve) => {
+                    found = resolve;
+                });
+            }
+        });
+        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, dependencies, vi.fn());
+        expect(ask.mock.calls.map(([input]) => {
+            return input.prompt;
+        })).toEqual(['Death Parade', 'Death Parade: Decim']);
+    });
+
+    it('enriches piece transcription and translation when resolveSeriesContext returns AniList context', async () => {
         const seriesContext = {
             title: 'Death Parade',
             nativeTitle: 'デス・パレード',
             synopsis: 'Souls are judged at Quindecim.',
             characters: [{ full: 'Decim', native: 'デキム' }]
         };
-        expect(partPromptOf('Death Parade', ['Welcome.'], seriesContext)).toBe(
-            'Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム)\nWelcome.'
-        );
-    });
-
-    it('enriches both Gemini parts and GPT transcription/translation when resolveSeriesContext returns AniList context', async () => {
-        const seriesContext = {
-            title: 'Death Parade',
-            nativeTitle: 'デス・パレード',
-            synopsis: 'Souls are judged at Quindecim.',
-            characters: [{ full: 'Decim', native: 'デキム' }]
-        };
-        const askGemini = speaking(FIRST_PART, SECOND_PART);
-        const { dependencies: geminiDeps } = setup(
-            askGemini,
-            translating(),
-            {
-                resolveSeriesContext: async () => {
-                    return seriesContext;
-                }
-            },
-            'any'
-        );
-        await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, geminiDeps, vi.fn());
-        expect(askGemini.mock.calls[0]?.[0].prompt).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム)');
-        expect(askGemini.mock.calls[1]?.[0].prompt).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム)\nこんにちは\nまたね');
-
         const askPiece = speaking('こんにちは');
         const translate = translating();
         const pcm = pcmOf([tone(1)]);
@@ -637,11 +648,11 @@ describe('partPromptOf', () => {
             }
         });
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, gptDeps, vi.fn());
-        expect(askPiece.mock.calls[0]?.[0].prompt).toBe('Death Parade');
+        expect(askPiece.mock.calls[0]?.[0].prompt).toBe('Death Parade: Decim');
         expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('English', { title: 'Death Parade' }, seriesContext));
     });
 
-    it('skips resolveSeriesContext when transcribing without translation on non-Gemini speech providers', async () => {
+    it('skips resolveSeriesContext when transcribing without translation', async () => {
         const resolveSeriesContext = vi.fn(async () => {
             return { title: 'Death Parade', nativeTitle: null, synopsis: null, characters: [] };
         });
@@ -656,7 +667,7 @@ describe('partPromptOf', () => {
         expect(resolveSeriesContext).not.toHaveBeenCalled();
     });
 
-    it('does not block non-Gemini part transcription on resolveSeriesContext, and uses the resolved context for translation', async () => {
+    it('does not block part transcription on resolveSeriesContext, and uses the resolved context for translation', async () => {
         const seriesContext = {
             title: 'Death Parade',
             nativeTitle: 'デス・パレード',
@@ -694,24 +705,25 @@ describe('partPromptOf', () => {
     });
 
     it('falls back to the bare title when resolveSeriesContext rejects', async () => {
-        const askGemini = speaking(FIRST_PART, SECOND_PART);
+        const ask = speaking(FIRST_PART, SECOND_PART);
+        const translate = translating();
         const { dependencies } = setup(
-            askGemini,
-            translating(),
+            ask,
+            translate,
             {
                 resolveSeriesContext: async () => {
                     throw new Error('anilist down');
                 }
             },
-            'any'
+            'english'
         );
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, dependencies, vi.fn());
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: 'Death Parade' }, dependencies, vi.fn());
         expect(result).toEqual({
             ok: true,
-            tracks: [{ id: 'generated-English', label: 'English', kind: 'generated' }],
-            generated: { id: 'generated-English', label: 'English', kind: 'generated' }
+            tracks: [{ id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }],
+            generated: { id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }
         });
-        expect(askGemini.mock.calls[0]?.[0].prompt).toBe('Death Parade');
+        expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('Spanish', { title: 'Death Parade' }, null));
     });
 
     it('returns cancelled without calling translate when aborted while awaiting seriesContext before translation', async () => {
@@ -764,16 +776,18 @@ describe('partPromptOf', () => {
         const resolveSeriesContext = vi.fn(async () => {
             return null;
         });
-        const askGemini = speaking(FIRST_PART, SECOND_PART);
-        const { dependencies } = setup(askGemini, translating(), { resolveSeriesContext }, 'any');
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade', seriesContext }, dependencies, vi.fn());
+        const ask = speaking(FIRST_PART, SECOND_PART);
+        const translate = translating();
+        const { dependencies } = setup(ask, translate, { resolveSeriesContext }, 'english');
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Spanish', title: 'Death Parade', seriesContext }, dependencies, vi.fn());
         expect(result).toEqual({
             ok: true,
-            tracks: [{ id: 'generated-English', label: 'English', kind: 'generated' }],
-            generated: { id: 'generated-English', label: 'English', kind: 'generated' }
+            tracks: [{ id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }],
+            generated: { id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }
         });
         expect(resolveSeriesContext).not.toHaveBeenCalled();
-        expect(askGemini.mock.calls[0]?.[0].prompt).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム)');
+        expect(ask.mock.calls[0]?.[0].prompt).toBe('Death Parade: Decim');
+        expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('Spanish', { title: 'Death Parade' }, seriesContext));
     });
 });
 
@@ -1105,7 +1119,7 @@ function linesPcm(count: number): Uint8Array {
 
 const TWO_LINES = pcmOf([silence(1), tone(2), silence(1), tone(2), silence(1)]);
 const TWO_LINES_VTT = 'WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nこんにちは\n\n00:00:03.750 --> 00:00:06.000\nまたね\n';
-const DECODE_ARGS = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')];
+const DECODE_ARGS = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0,highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')];
 const PIECE_BYTES = 100;
 
 function pieceNames(count: number): string[] {
@@ -1166,7 +1180,7 @@ function cuttingSetup(ask: ReturnType<typeof vi.fn<Ask>>, { pcm = TWO_LINES as U
 }
 
 function piecesArgs(cutTimes: string): string[] {
-    return ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_times', cutTimes, '-reset_timestamps', '1', join(WORK, 'piece-%04d.mp3')];
+    return ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_times', cutTimes, '-reset_timestamps', '1', join(WORK, 'piece-%04d.mp3')];
 }
 
 function askedInputs(ask: ReturnType<typeof vi.fn<Ask>>): SpeechInput[] {
@@ -1248,8 +1262,6 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
                 audio: new TextEncoder().encode(join(WORK, pieceNames(2)[index] as string)),
                 fileName: `piece-${index}.mp3`,
                 languageCode: 'ja',
-                audioLanguage: 'Japanese',
-                language: 'Japanese',
                 prompt: TITLE,
                 signal: expect.any(AbortSignal)
             };
@@ -1269,7 +1281,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
         const ask = hearing(['こんにちは']);
         const { files, ffmpeg, dependencies } = cuttingSetup(ask, { pcm: pcmOf([silence(1), tone(2), silence(1)]), pieces: 1 });
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn());
-        expect(ffmpeg.mock.calls[1]?.[0]).toEqual(['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', join(WORK, 'piece-0000.mp3')]);
+        expect(ffmpeg.mock.calls[1]?.[0]).toEqual(['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', join(WORK, 'piece-0000.mp3')]);
         expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nこんにちは\n');
     });
 

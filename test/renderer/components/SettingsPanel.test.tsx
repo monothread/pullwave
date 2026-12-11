@@ -1030,6 +1030,14 @@ describe('SettingsPanel anime section', () => {
                 expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, translateProvider: 'gemini' });
             });
 
+            it('saves the thinking level right away', async () => {
+                render(<SettingsPanel scope="anime" />);
+                await flushPromises();
+                fireEvent.change(screen.getByLabelText('Thinking level'), { target: { value: 'low' } });
+                await advance(AUTOSAVE_DELAY_MS);
+                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, translateThinkingLevel: 'low' });
+            });
+
             it('saves the model and the address after the user stops typing', async () => {
                 render(<SettingsPanel scope="anime" />);
                 await flushPromises();
@@ -1068,32 +1076,24 @@ describe('SettingsPanel anime section', () => {
                 expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'custom' });
             });
 
-            it('takes the model of OpenAI away when Gemini is chosen, since its models have other names, and saves both together', async () => {
+            it('locks the model to gemini-transcribe-1 when Gemini is chosen and suggests Gemini default address', async () => {
                 render(<SettingsPanel scope="anime" />);
                 await flushPromises();
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
                 await advance(AUTOSAVE_DELAY_MS);
-                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: '' });
-                expect(screen.getByLabelText('Speech-to-text model')).toHaveValue('');
+                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'gemini' });
+                expect(screen.getByLabelText('Speech-to-text model')).toHaveValue('gemini-transcribe-1');
+                expect(screen.getByLabelText('Speech-to-text model')).toBeDisabled();
                 expect(screen.getByLabelText('Speech-to-text address (optional)')).toHaveAttribute('placeholder', 'https://generativelanguage.googleapis.com/v1beta');
             });
 
-            it('keeps the model the user wrote when Gemini is chosen', async () => {
-                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, transcribeModel: 'my-gemini-model' } });
-                render(<SettingsPanel scope="anime" />);
-                await flushPromises();
-                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
-                await advance(AUTOSAVE_DELAY_MS);
-                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: 'my-gemini-model' });
-            });
-
-            it('puts the model of OpenAI back when a service of the protocol of OpenAI is chosen again with the model empty', async () => {
+            it('restores whisper-1 when custom is chosen with an empty stored model', async () => {
                 useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: '' } });
                 render(<SettingsPanel scope="anime" />);
                 await flushPromises();
-                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'openai' } });
+                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
                 await advance(AUTOSAVE_DELAY_MS);
-                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'openai', transcribeModel: 'whisper-1' });
+                expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
             });
 
             it('saves the model and the address of the speech to text after the user stops typing', async () => {

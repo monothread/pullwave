@@ -108,7 +108,7 @@ describe('offReasonOf', () => {
         expect(offReasonOf(failed(code))).toBe(reason);
     });
 
-    it.each(['RATE_LIMITED', 'TIMEOUT', 'NETWORK', 'BAD_RESPONSE', 'CANCELLED', 'NO_TIMESTAMPS'] as const)('does not turn it off for the failure %s, which may not come again', (code) => {
+    it.each(['RATE_LIMITED', 'NETWORK', 'BAD_RESPONSE', 'CANCELLED', 'NO_TIMESTAMPS', 'THINKING_LEVEL'] as const)('does not turn it off for the failure %s', (code) => {
         expect(offReasonOf(failed(code))).toBeNull();
     });
 
@@ -255,7 +255,7 @@ describe('AutoSubtitleTranslator', () => {
         expect(deps.turnOff).toHaveBeenCalledWith('setup');
     });
 
-    it.each([failed('RATE_LIMITED'), failed('NETWORK'), failed('TIMEOUT'), { ok: false, reason: 'busy' }, { ok: false, reason: 'exists' }, { ok: false, reason: 'no-source' }] as SubtitleTranslateResponse[])(
+    it.each([failed('RATE_LIMITED'), failed('NETWORK'), { ok: false, reason: 'busy' }, { ok: false, reason: 'exists' }, { ok: false, reason: 'no-source' }] as SubtitleTranslateResponse[])(
         'keeps the setting on after a failure of one episode (%j)',
         async (response) => {
             const { translator, deps, pending } = setup();

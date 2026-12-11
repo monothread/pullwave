@@ -65,6 +65,14 @@ describe('transcribeWithSpeechService: the request', () => {
         expect(new Uint8Array(await file.arrayBuffer())).toEqual(AUDIO);
     });
 
+    it('includes the optional prompt field in the form when provided', async () => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, VTT));
+        await transcribeWithSpeechService({ ...BASE, prompt: 'Death Parade: Decim, Chiyuki' }, fetchImpl);
+        const form = calls[0]?.init.body as FormData;
+        expect([...form.keys()]).toEqual(['file', 'model', 'language', 'response_format', 'prompt']);
+        expect(form.get('prompt')).toBe('Death Parade: Decim, Chiyuki');
+    });
+
     it('uses the address the user chose, without doubling the slash', async () => {
         const { fetchImpl, calls } = fakeFetch(respond(200, VTT));
         await transcribeWithSpeechService({ ...BASE, provider: 'custom', baseUrl: 'http://localhost:9000/v1/' }, fetchImpl);
@@ -81,10 +89,7 @@ describe('transcribeWithSpeechService: the request', () => {
         const controller = new AbortController();
         const { fetchImpl, calls } = fakeFetch(respond(200, VTT));
         await transcribeWithSpeechService({ ...BASE, signal: controller.signal }, fetchImpl);
-        const signal = calls[0]?.init.signal as AbortSignal;
-        expect(signal.aborted).toBe(false);
-        controller.abort();
-        expect(signal.aborted).toBe(true);
+        expect(calls[0]?.init.signal).toBe(controller.signal);
     });
 });
 
@@ -200,7 +205,17 @@ Hi
         expect(await errorOf(new Error('aborted'), { ...BASE, signal: controller.signal })).toEqual({ code: 'CANCELLED', raw: 'The subtitle was cancelled.' });
     });
 
-    it('says it timed out when the service did not answer in time', async () => {
+    it('sets no limit of time of its own', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        const { fetchImpl, calls } = fakeFetch(respond(200, VTT));
+        await transcribeWithSpeechService(BASE, fetchImpl);
+        expect(calls[0]?.init.signal).toBeUndefined();
+        expect(timeout).not.toHaveBeenCalled();
+        timeout.mockRestore();
+    });
+
+    it('waits for the service until the user cancels', async () => {
+        const controller = new AbortController();
         const never: LlmFetch = (_url, init) => {
             return new Promise<Response>((_resolve, reject) => {
                 (init.signal as AbortSignal).addEventListener('abort', () => {
@@ -208,10 +223,9 @@ Hi
                 });
             });
         };
-        expect(await transcribeWithSpeechService({ ...BASE, timeoutMs: 20 }, never)).toEqual({
-            ok: false,
-            error: { code: 'TIMEOUT', raw: 'The service did not answer in time.' }
-        });
+        const pending = transcribeWithSpeechService({ ...BASE, signal: controller.signal }, never);
+        controller.abort();
+        expect(await pending).toEqual({ ok: false, error: { code: 'CANCELLED', raw: 'The subtitle was cancelled.' } });
     });
 });
 
@@ -268,10 +282,7 @@ describe('transcribeTextWithSpeechService: a piece cut at the pauses', () => {
         const controller = new AbortController();
         const { fetchImpl, calls } = fakeFetch(respond(200, ANSWER));
         await transcribeTextWithSpeechService({ ...PIECE, signal: controller.signal }, fetchImpl);
-        const signal = calls[0]?.init.signal as AbortSignal;
-        expect(signal.aborted).toBe(false);
-        controller.abort();
-        expect(signal.aborted).toBe(true);
+        expect(calls[0]?.init.signal).toBe(controller.signal);
     });
 
     it('gives an empty text when nothing was said in the piece', async () => {
@@ -303,7 +314,17 @@ describe('transcribeTextWithSpeechService: a piece cut at the pauses', () => {
         expect(await pieceErrorOf(new Error('aborted'), { ...PIECE, signal: controller.signal })).toEqual({ code: 'CANCELLED', raw: 'The subtitle was cancelled.' });
     });
 
-    it('says it timed out when the service did not answer in time', async () => {
+    it('sets no limit of time of its own', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        const { fetchImpl, calls } = fakeFetch(respond(200, JSON.stringify({ text: 'ok' })));
+        await transcribeTextWithSpeechService(PIECE, fetchImpl);
+        expect(calls[0]?.init.signal).toBeUndefined();
+        expect(timeout).not.toHaveBeenCalled();
+        timeout.mockRestore();
+    });
+
+    it('waits for the service until the user cancels', async () => {
+        const controller = new AbortController();
         const never: LlmFetch = (_url, init) => {
             return new Promise<Response>((_resolve, reject) => {
                 (init.signal as AbortSignal).addEventListener('abort', () => {
@@ -311,6 +332,8 @@ describe('transcribeTextWithSpeechService: a piece cut at the pauses', () => {
                 });
             });
         };
-        expect(await transcribeTextWithSpeechService({ ...PIECE, timeoutMs: 20 }, never)).toEqual({ ok: false, error: { code: 'TIMEOUT', raw: 'The service did not answer in time.' } });
+        const pending = transcribeTextWithSpeechService({ ...PIECE, signal: controller.signal }, never);
+        controller.abort();
+        expect(await pending).toEqual({ ok: false, error: { code: 'CANCELLED', raw: 'The subtitle was cancelled.' } });
     });
 });

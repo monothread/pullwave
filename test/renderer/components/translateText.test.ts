@@ -1,7 +1,7 @@
 import type { SubtitleGenerateFailure, SubtitleTranslateFailure } from '@shared/anime';
 import { createTranslator } from '@shared/i18n';
-import { LLM_PROVIDER_IDS, type LlmErrorCode } from '@shared/llm';
-import { estimateFailureText, generateEstimateFailureText, generateFailureText, providerName, speechProviderName, translateFailureText } from '@renderer/components/translateText';
+import { LLM_PROVIDER_IDS, THINKING_LEVELS, type LlmErrorCode, type ThinkingLevel } from '@shared/llm';
+import { estimateFailureText, generateEstimateFailureText, generateFailureText, providerName, speechProviderName, thinkingLevelName, translateFailureText } from '@renderer/components/translateText';
 
 const t = createTranslator('en');
 
@@ -34,7 +34,7 @@ const LLM_TEXTS: Record<LlmErrorCode, string> = {
     RATE_LIMITED: 'The provider is limiting the requests. Try again in a few minutes.',
     QUOTA_EXCEEDED: 'The account has no credit or quota left.',
     MODEL_NOT_FOUND: 'The provider does not know this model. Check its name in the anime settings.',
-    TIMEOUT: 'The provider took too long to answer.',
+    THINKING_LEVEL: 'The model does not accept this thinking level. Choose another one, or "Model default", in the anime settings.',
     NETWORK: 'The provider could not be reached. Check your connection and the address.',
     BAD_RESPONSE: 'The provider answered in a way the app could not use.',
     CANCELLED: 'The translation was cancelled.',
@@ -44,6 +44,23 @@ const LLM_TEXTS: Record<LlmErrorCode, string> = {
 describe('providerName', () => {
     it.each(LLM_PROVIDER_IDS)('names %s as the people know it', (provider) => {
         expect(providerName(provider, t)).toBe(PROVIDER_NAMES[provider]);
+    });
+});
+
+describe('thinkingLevelName', () => {
+    const NAMES: Record<string, Record<ThinkingLevel, string>> = {
+        en: { default: 'Model default', low: 'Low', medium: 'Medium', high: 'High' },
+        pt: { default: 'Padrão do modelo', low: 'Baixo', medium: 'Médio', high: 'Alto' },
+        es: { default: 'Predeterminado del modelo', low: 'Bajo', medium: 'Medio', high: 'Alto' },
+        ja: { default: 'モデルの既定', low: '低', medium: '中', high: '高' },
+        zh: { default: '模型默认', low: '低', medium: '中', high: '高' }
+    };
+
+    it.each(['en', 'pt', 'es', 'ja', 'zh'] as const)('names every level in %s', (language) => {
+        const names = THINKING_LEVELS.map((level) => {
+            return [level, thinkingLevelName(level, createTranslator(language))];
+        });
+        expect(Object.fromEntries(names)).toEqual(NAMES[language]);
     });
 });
 
@@ -64,8 +81,9 @@ describe('estimateFailureText', () => {
 });
 
 describe('speechProviderName', () => {
-    it('names OpenAI by its model of speech to text and the service of one\'s own like the language models do', () => {
+    it('names OpenAI and Gemini by their fixed speech models and custom like the language models do', () => {
         expect(speechProviderName('openai', t)).toBe('OpenAI (gpt-transcribe)');
+        expect(speechProviderName('gemini', t)).toBe('Gemini (gemini-transcribe-1)');
         expect(speechProviderName('custom', t)).toBe('Other (OpenAI-compatible)');
     });
 });

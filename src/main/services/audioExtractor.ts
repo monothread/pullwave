@@ -17,8 +17,10 @@ export type FfmpegRunner = (args: string[], signal?: AbortSignal) => Promise<Ffm
 const MAX_STDERR = 200_000;
 const PART_NAME = /^part-\d+\.mp3$/;
 const PIECE_NAME = /^piece-\d+\.mp3$/;
+const PARTS_LIST = 'parts.csv';
 const SPEECH_PCM = 'speech.pcm';
-const MONO_MP3 = ['-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k'];
+const FROM_START = 'aresample=first_pts=0';
+const MONO_MP3 = ['-vn', '-af', FROM_START, '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k'];
 const VOICE_BAND = 'highpass=f=250,lowpass=f=3500';
 const DURATION = /Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
 const AUDIO_STREAM = /Stream #\d+:\d+.*: Audio:/;
@@ -110,7 +112,57 @@ export async function probeAudio(videoPath: string, run: FfmpegRunner): Promise<
     return { ok: true, seconds: Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) };
 }
 
-export type AudioParts = { ok: true; paths: string[] } | { ok: false; reason: 'no-audio' | 'extract-failed' };
+export interface ExtractedAudioPart {
+    path: string;
+    startSeconds: number;
+    durationSeconds: number;
+}
+
+export type AudioParts = { ok: true; parts: ExtractedAudioPart[] } | { ok: false; reason: 'no-audio' | 'extract-failed' };
+
+export type AudioPieces = { ok: true; paths: string[] } | { ok: false; reason: 'extract-failed' };
+
+export function parseSegmentList(csv: string): Map<string, { startSeconds: number; durationSeconds: number }> {
+    const entries = new Map<string, { startSeconds: number; durationSeconds: number }>();
+    for (const rawLine of csv.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (line.length === 0) {
+            continue;
+        }
+        const columns = line.split(',');
+        if (columns.length < 3) {
+            continue;
+        }
+        const name = (columns[0] as string).trim();
+        const start = Number(columns[1]);
+        const end = Number(columns[2]);
+        if (name.length > 0 && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+            entries.set(name, { startSeconds: start, durationSeconds: end - start });
+        }
+    }
+    return entries;
+}
+
+function partsOf(directory: string, names: readonly string[], audio: AudioFiles, partSeconds: number): ExtractedAudioPart[] {
+    const listed = audio.list(directory).includes(PARTS_LIST) ? parseSegmentList(Buffer.from(audio.read(join(directory, PARTS_LIST))).toString('utf-8')) : null;
+    return names.map((name, index) => {
+        const found = listed?.get(name);
+        return {
+            path: join(directory, name),
+            startSeconds: found?.startSeconds ?? index * partSeconds,
+            durationSeconds: found?.durationSeconds ?? partSeconds
+        };
+    });
+}
+
+function namesLike(directory: string, pattern: RegExp, audio: AudioFiles): string[] {
+    return audio
+        .list(directory)
+        .filter((name) => {
+            return pattern.test(name);
+        })
+        .sort();
+}
 
 export async function extractAudioParts(
     videoPath: string,
@@ -134,6 +186,10 @@ export async function extractAudioParts(
             'segment',
             '-segment_time',
             String(partSeconds),
+            '-segment_list',
+            join(directory, PARTS_LIST),
+            '-segment_list_type',
+            'csv',
             '-reset_timestamps',
             '1',
             join(directory, 'part-%03d.mp3')
@@ -143,20 +199,8 @@ export async function extractAudioParts(
     if (result.code !== 0) {
         return { ok: false, reason: 'extract-failed' };
     }
-    const paths = filesNamed(directory, PART_NAME, audio);
-    return paths.length === 0 ? { ok: false, reason: 'no-audio' } : { ok: true, paths };
-}
-
-function filesNamed(directory: string, pattern: RegExp, audio: AudioFiles): string[] {
-    return audio
-        .list(directory)
-        .filter((name) => {
-            return pattern.test(name);
-        })
-        .sort()
-        .map((name) => {
-            return join(directory, name);
-        });
+    const names = namesLike(directory, PART_NAME, audio);
+    return names.length === 0 ? { ok: false, reason: 'no-audio' } : { ok: true, parts: partsOf(directory, names, audio, partSeconds) };
 }
 
 export type SpeechAudio = { ok: true; pcm: Uint8Array } | { ok: false; reason: 'no-audio' | 'extract-failed' };
@@ -164,7 +208,7 @@ export type SpeechAudio = { ok: true; pcm: Uint8Array } | { ok: false; reason: '
 export async function decodeSpeechAudio(videoPath: string, directory: string, run: FfmpegRunner, audio: AudioFiles, signal?: AbortSignal): Promise<SpeechAudio> {
     const target = join(directory, SPEECH_PCM);
     const result = await run(
-        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', videoPath, '-vn', '-af', VOICE_BAND, '-ac', '1', '-ar', '16000', '-f', 's16le', target],
+        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', videoPath, '-vn', '-af', `${FROM_START},${VOICE_BAND}`, '-ac', '1', '-ar', '16000', '-f', 's16le', target],
         signal
     );
     if (result.code !== 0) {
@@ -187,11 +231,13 @@ function piecesOutput(directory: string, cutTimes: readonly number[]): string[] 
     return ['-f', 'segment', '-segment_times', times.join(','), '-reset_timestamps', '1', join(directory, 'piece-%04d.mp3')];
 }
 
-export async function extractAudioPieces(videoPath: string, directory: string, cutTimes: readonly number[], run: FfmpegRunner, audio: AudioFiles, signal?: AbortSignal): Promise<AudioParts> {
+export async function extractAudioPieces(videoPath: string, directory: string, cutTimes: readonly number[], run: FfmpegRunner, audio: AudioFiles, signal?: AbortSignal): Promise<AudioPieces> {
     const result = await run(['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', videoPath, ...MONO_MP3, ...piecesOutput(directory, cutTimes)], signal);
     if (result.code !== 0) {
         return { ok: false, reason: 'extract-failed' };
     }
-    const paths = filesNamed(directory, PIECE_NAME, audio);
+    const paths = namesLike(directory, PIECE_NAME, audio).map((name) => {
+        return join(directory, name);
+    });
     return paths.length === cutTimes.length + 1 ? { ok: true, paths } : { ok: false, reason: 'extract-failed' };
 }

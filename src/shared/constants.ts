@@ -409,6 +409,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mangaSiteBrowser: 'default',
     translateProvider: 'openai',
     translateModel: '',
+    translateThinkingLevel: 'default',
     translateBaseUrl: '',
     transcribeProvider: 'openai',
     transcribeModel: 'whisper-1',

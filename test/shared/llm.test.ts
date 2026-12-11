@@ -1,4 +1,21 @@
-import { GEMINI_SPEECH_PART_SECONDS, isLlmProviderId, isLlmTokenSlot, LLM_PROVIDER_IDS, LLM_PROVIDERS, LLM_TOKEN_SLOTS, OPENAI_SPEECH_MODEL, SPEECH_PART_SECONDS, SPEECH_PROVIDER_IDS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechPartSeconds, speechTokenSlot, speechTranslatesTo, translationSetupGap } from '@shared/llm';
+import {
+    GEMINI_SPEECH_MODEL,
+    isFixedSpeechModel,
+    isLlmProviderId,
+    isLlmTokenSlot,
+    LLM_PROVIDER_IDS,
+    LLM_PROVIDERS,
+    LLM_TOKEN_SLOTS,
+    OPENAI_SPEECH_MODEL,
+    SPEECH_PART_SECONDS,
+    SPEECH_PROVIDER_IDS,
+    SPEECH_PROVIDERS,
+    speechCutsAtPauses,
+    speechModelOf,
+    speechTokenSlot,
+    speechTranslatesTo,
+    translationSetupGap
+} from '@shared/llm';
 
 describe('LLM_PROVIDER_IDS', () => {
     it('lists the providers the app knows, in the order the settings show them', () => {
@@ -46,22 +63,27 @@ describe('the services of speech to text', () => {
 
     it.each([
         ['openai', 'none'],
-        ['custom', 'english'],
-        ['gemini', 'any']
+        ['gemini', 'none'],
+        ['custom', 'english']
     ] as const)('write the audio at once in %s only when it can: %s', (provider, translatesTo) => {
         expect(speechTranslatesTo(provider)).toBe(translatesTo);
     });
 
-    it('use only gpt-transcribe with OpenAI', () => {
+    it('use fixed models for OpenAI and Gemini', () => {
         expect(OPENAI_SPEECH_MODEL).toBe('gpt-transcribe');
+        expect(GEMINI_SPEECH_MODEL).toBe('gemini-transcribe-1');
+        expect(isFixedSpeechModel('openai')).toBe(true);
+        expect(isFixedSpeechModel('gemini')).toBe(true);
+        expect(isFixedSpeechModel('custom')).toBe(false);
     });
 
     it.each([
         ['openai', 'whisper-1', 'gpt-transcribe'],
         ['openai', '', 'gpt-transcribe'],
+        ['gemini', 'gemini-2.5-flash', 'gemini-transcribe-1'],
+        ['gemini', '', 'gemini-transcribe-1'],
         ['custom', 'whisper-1', 'whisper-1'],
-        ['custom', '', ''],
-        ['gemini', 'gemini-pro', 'gemini-pro']
+        ['custom', '', '']
     ] as const)('ask %s with the model %j as %j', (provider, model, used) => {
         expect(speechModelOf(provider, model)).toBe(used);
     });
@@ -74,14 +96,8 @@ describe('the services of speech to text', () => {
         expect(speechCutsAtPauses(provider)).toBe(cuts);
     });
 
-    it.each([
-        ['openai', SPEECH_PART_SECONDS],
-        ['custom', SPEECH_PART_SECONDS],
-        ['gemini', GEMINI_SPEECH_PART_SECONDS]
-    ] as const)('split audio for %s into %is parts', (provider, seconds) => {
+    it('splits part-based speech audio into 10-minute parts', () => {
         expect(SPEECH_PART_SECONDS).toBe(600);
-        expect(GEMINI_SPEECH_PART_SECONDS).toBe(180);
-        expect(speechPartSeconds(provider)).toBe(seconds);
     });
 
     it.each(SPEECH_PROVIDER_IDS)('keep the token of %s in a slot of their own', (provider) => {

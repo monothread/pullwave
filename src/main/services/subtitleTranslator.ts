@@ -2,8 +2,9 @@ import type { LlmCompletionResult, LlmError } from '@shared/llm';
 import { formatSeriesContext, type AnimeSubtitleContext } from './animeSubtitleContext';
 
 export const HALVES_FROM_CUES = 60;
-export const MAX_BATCH_CUES = 250;
+export const MAX_BATCH_CUES = 120;
 export const MAX_BATCH_CHARACTERS = 9000;
+export const PREVIOUS_BATCH_CONTEXT_LINES = 8;
 export const MAX_ATTEMPTS = 2;
 export const MAX_KEPT_BATCHES = 100;
 export const MAX_RATE_LIMIT_WAITS = 4;
@@ -52,30 +53,100 @@ export interface RecognizedSpeech {
     title: string | null;
 }
 
-function recognizedSpeechPrompt(recognized: RecognizedSpeech): string[] {
-    return [
-        recognized.title === null ? 'The lines were written from the audio of a video.' : `The lines were written from the audio of the series "${recognized.title}".`,
-        'They come from automatic speech recognition and can have mistakes: words heard wrongly (often homophones or near homophones), wrong kanji for names, or a sentence cut between two lines.',
-        'Use the context of the nearby lines and of the series to understand what was really said, and translate that.'
+export interface PreviousTranslatedLine {
+    source: string;
+    translated: string;
+    speaker?: string | null;
+}
+
+export interface TranslationPromptOptions {
+    seriesTitle?: string | null;
+    previousLines?: readonly PreviousTranslatedLine[];
+    speakers?: readonly (string | null)[];
+}
+
+export interface TranslateTextsOptions {
+    seriesTitle?: string | null;
+    speakers?: readonly (string | null)[];
+}
+
+function recognizedSpeechPrompt(recognized: RecognizedSpeech): string {
+    const intro = recognized.title === null ? 'The lines were transcribed from the audio of an episode.' : `The lines were transcribed from the audio of the series "${recognized.title}".`;
+    return `${intro} They come from automatic speech recognition and may contain mistakes such as homophones, misheard names, wrong kanji, or a sentence split across adjacent lines. Use surrounding lines and the series reference to recover what was actually said before translating.`;
+}
+
+function seriesReferencePrompt(seriesContext: AnimeSubtitleContext | null | undefined, recognized: RecognizedSpeech | undefined, seriesTitle: string | null | undefined): string | null {
+    if (seriesContext !== undefined && seriesContext !== null) {
+        return `Series reference (use these official spellings, character genders, and terminology):\n${formatSeriesContext(seriesContext)}`;
+    }
+    if (recognized === undefined && seriesTitle !== undefined && seriesTitle !== null && seriesTitle.trim().length > 0) {
+        return `Series: ${seriesTitle.trim()}`;
+    }
+    return null;
+}
+
+function previousLinesPrompt(previousLines: readonly PreviousTranslatedLine[] | undefined): string | null {
+    if (previousLines === undefined || previousLines.length === 0) {
+        return null;
+    }
+    const formatted = previousLines.map((entry, index) => {
+        const tag = entry.speaker !== undefined && entry.speaker !== null && entry.speaker.length > 0 ? `[${entry.speaker}] ` : '';
+        return `${index + 1}. ${tag}${JSON.stringify(entry.source)} -> ${JSON.stringify(entry.translated)}`;
+    });
+    return `Previous translated lines for continuity only (maintain the same character gender, formality, and terminology; do NOT include these lines in your output):\n${formatted.join('\n')}`;
+}
+
+function speakerTurnsPrompt(speakers: readonly (string | null)[] | undefined): string | null {
+    if (speakers === undefined || speakers.length === 0) {
+        return null;
+    }
+    const hasAny = speakers.some((speaker) => {
+        return speaker !== null && speaker.length > 0;
+    });
+    if (!hasAny) {
+        return null;
+    }
+    const turns = speakers.map((speaker, index) => {
+        return `${index + 1}: ${speaker !== null && speaker.length > 0 ? speaker : '?'}`;
+    });
+    return `Speaker labels for the entries in this batch (1-based index matching the input array; use them to keep each speaker's grammatical gender and voice consistent, and NEVER write speaker labels in the output):\n${turns.join(', ')}`;
+}
+
+export function systemPromptFor(
+    language: string,
+    recognized?: RecognizedSpeech,
+    seriesContext?: AnimeSubtitleContext | null,
+    options?: TranslationPromptOptions
+): string {
+    const sections: string[] = [
+        `You are a professional translator of anime subtitles.\nThe user sends a JSON array of strings representing subtitle lines in chronological order. Translate each string into ${language}.`
     ];
-}
-
-function seriesContextPrompt(seriesContext: AnimeSubtitleContext): string {
-    return `Series reference (use these official spellings for names and terminology):\n${formatSeriesContext(seriesContext)}`;
-}
-
-export function systemPromptFor(language: string, recognized?: RecognizedSpeech, seriesContext?: AnimeSubtitleContext | null): string {
-    return [
-        'You are a professional translator of anime subtitles.',
-        `The user sends a JSON array of strings, the lines of a subtitle in order. Translate each string into ${language}.`,
-        ...(recognized === undefined ? [] : recognizedSpeechPrompt(recognized)),
-        ...(seriesContext === undefined || seriesContext === null ? [] : [seriesContextPrompt(seriesContext)]),
-        'Keep the meaning, the tone and the register of spoken dialogue.',
-        'Keep the names of people, places, groups and techniques as they are, written the same way in every line, and keep Japanese honorifics such as -san, -kun, -chan, -sama, -senpai and -sensei attached to the names; do not translate or drop them.',
-        'Keep the line breaks (\\n) and any markup tags such as <i>...</i> where they are.',
-        'Do not merge, split, add or drop strings, and do not explain anything.',
-        'Answer with only a JSON array of strings with exactly as many entries as you received, in the same order, with no code fences.'
-    ].join(' ');
+    if (recognized !== undefined) {
+        sections.push(recognizedSpeechPrompt(recognized));
+    }
+    const reference = seriesReferencePrompt(seriesContext, recognized, options?.seriesTitle);
+    if (reference !== null) {
+        sections.push(reference);
+    }
+    sections.push(
+        [
+            'Rules:',
+            '- Grammatical gender, speaker, and perspective consistency: Pay extreme attention to the grammatical gender of the speaker, the addressee, and anyone referred to (adjectives, participles, pronouns, articles, and greetings). Track who is speaking ("I") and who is being addressed ("you") turn by turn across every line of a scene using the character genders and aliases in the series reference, speaker labels when provided, vocatives, source pronouns, speech styles, and surrounding dialogue. Keep each character\'s grammatical gender and formality consistent across consecutive lines (never flip a speaker\'s gender mid-monologue or mid-scene), and strictly preserve grammatical person and possessive pronouns (never swap first-person vs. second-person possessives such as "my" vs. "your"). Only when gender is genuinely impossible to determine from context, prefer a natural gender-neutral phrasing instead of guessing.',
+            '- Dialogue and split sentences: Keep the meaning, tone, and register of spoken dialogue. When a cue has two speakers (such as lines starting with "- "), keep the dashes and keep each speaker\'s gender and voice distinct. When one sentence spans consecutive cues, translate them as one coherent sentence so gender, tense, and syntax agree across the split while keeping the exact same number of entries.',
+            '- Subtitle readability: Keep translations natural and concise so they can be read comfortably at spoken pace without adding filler or inflating short lines.',
+            '- Names, titles, and honorifics: Keep names of people, places, groups, and techniques consistent in every line. Translate recurring titles, ranks, and forms of address (such as Lady, Sir, Lord, Master, Captain, Hero, Guide) consistently across the entire episode — never mixing a translated form in one line and an untranslated form in another. Keep Japanese honorifics such as -san, -kun, -chan, -sama, -senpai, and -sensei attached to names when present in the source; do not translate or drop them.',
+            '- Formatting and output: Keep line breaks (\\n) and any markup tags such as <i>...</i> where they are. Do not merge, split, add, or drop entries, and do not explain anything. Answer with only a JSON array of strings with exactly as many entries as you received, in the same order, with no code fences.'
+        ].join('\n')
+    );
+    const previous = previousLinesPrompt(options?.previousLines);
+    if (previous !== null) {
+        sections.push(previous);
+    }
+    const speakers = speakerTurnsPrompt(options?.speakers);
+    if (speakers !== null) {
+        sections.push(speakers);
+    }
+    return sections.join('\n\n');
 }
 
 function charactersOf(texts: readonly string[]): number {
@@ -131,9 +202,12 @@ export function parseAnswer(answer: string): string[] | null {
     const unfenced = answer.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     try {
         const parsed: unknown = JSON.parse(unfenced);
-        if (Array.isArray(parsed) && parsed.every((item) => {
-            return typeof item === 'string';
-        })) {
+        if (
+            Array.isArray(parsed) &&
+            parsed.every((item) => {
+                return typeof item === 'string';
+            })
+        ) {
             return parsed as string[];
         }
     } catch {
@@ -142,13 +216,26 @@ export function parseAnswer(answer: string): string[] | null {
     return null;
 }
 
+function withoutEmptyLines(text: string): string {
+    return text
+        .split('\n')
+        .filter((line) => {
+            return line.trim().length > 0;
+        })
+        .join('\n');
+}
+
 export function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
         const timer = setTimeout(resolve, milliseconds);
-        signal?.addEventListener('abort', () => {
-            clearTimeout(timer);
-            resolve();
-        }, { once: true });
+        signal?.addEventListener(
+            'abort',
+            () => {
+                clearTimeout(timer);
+                resolve();
+            },
+            { once: true }
+        );
     });
 }
 
@@ -157,24 +244,58 @@ export function waitSecondsOf(error: LlmError): number {
 }
 
 interface Context {
-    system: string;
+    language: string;
+    recognized?: RecognizedSpeech;
+    seriesContext?: AnimeSubtitleContext | null;
+    seriesTitle?: string | null;
     dependencies: TranslatorDependencies;
     batches: TranslatedBatches;
     keys: string[];
+}
+
+interface BatchSlice {
+    texts: string[];
+    speakers?: (string | null)[];
+    previousLines?: readonly PreviousTranslatedLine[];
 }
 
 function batchKey(system: string, texts: readonly string[]): string {
     return `${system}\n${JSON.stringify(texts)}`;
 }
 
-async function translateBatch(texts: string[], context: Context): Promise<TranslateTextsResult> {
-    const key = batchKey(context.system, texts);
+function tailContextOf(sources: readonly string[], translated: readonly string[], speakers?: readonly (string | null)[]): PreviousTranslatedLine[] {
+    const count = Math.min(PREVIOUS_BATCH_CONTEXT_LINES, sources.length, translated.length);
+    const start = sources.length - count;
+    const entries: PreviousTranslatedLine[] = [];
+    for (let offset = 0; offset < count; offset += 1) {
+        const index = start + offset;
+        const speaker = speakers?.[index];
+        entries.push({
+            source: sources[index] as string,
+            translated: translated[index] as string,
+            ...(speaker !== undefined ? { speaker } : {})
+        });
+    }
+    return entries;
+}
+
+function systemForSlice(slice: BatchSlice, context: Context): string {
+    return systemPromptFor(context.language, context.recognized, context.seriesContext, {
+        seriesTitle: context.seriesTitle,
+        previousLines: slice.previousLines,
+        speakers: slice.speakers
+    });
+}
+
+async function translateBatch(slice: BatchSlice, context: Context): Promise<TranslateTextsResult> {
+    const system = systemForSlice(slice, context);
+    const key = batchKey(system, slice.texts);
     const kept = context.batches.get(key);
     if (kept !== undefined) {
         context.keys.push(key);
         return { ok: true, texts: kept };
     }
-    const result = await askForBatch(texts, context);
+    const result = await askForBatch(slice, system, context);
     if (result.ok) {
         context.batches.set(key, result.texts);
         context.keys.push(key);
@@ -182,7 +303,7 @@ async function translateBatch(texts: string[], context: Context): Promise<Transl
     return result;
 }
 
-async function askForBatch(texts: string[], context: Context): Promise<TranslateTextsResult> {
+async function askForBatch(slice: BatchSlice, system: string, context: Context): Promise<TranslateTextsResult> {
     const { dependencies } = context;
     const sleep = dependencies.sleep ?? defaultSleep;
     let rateLimitWaits = 0;
@@ -191,7 +312,7 @@ async function askForBatch(texts: string[], context: Context): Promise<Translate
         if (dependencies.signal?.aborted === true) {
             return { ok: false, error: CANCELLED };
         }
-        const result = await dependencies.complete(context.system, JSON.stringify(texts));
+        const result = await dependencies.complete(system, JSON.stringify(slice.texts));
         if (!result.ok) {
             if (result.error.code === 'RATE_LIMITED' && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
                 rateLimitWaits += 1;
@@ -201,20 +322,29 @@ async function askForBatch(texts: string[], context: Context): Promise<Translate
             return { ok: false, error: result.error };
         }
         const answer = parseAnswer(result.text);
-        if (answer !== null && answer.length === texts.length) {
-            return { ok: true, texts: answer };
+        if (answer !== null && answer.length === slice.texts.length) {
+            return { ok: true, texts: answer.map(withoutEmptyLines) };
         }
         attempt += 1;
     }
-    if (texts.length === 1) {
+    if (slice.texts.length === 1) {
         return { ok: false, error: { code: 'BAD_RESPONSE', raw: 'The model did not answer with a translation of the line.' } };
     }
-    const middle = Math.ceil(texts.length / 2);
-    const first = await translateBatch(texts.slice(0, middle), context);
+    const middle = Math.ceil(slice.texts.length / 2);
+    const firstTexts = slice.texts.slice(0, middle);
+    const firstSpeakers = slice.speakers?.slice(0, middle);
+    const first = await translateBatch({ texts: firstTexts, speakers: firstSpeakers, previousLines: slice.previousLines }, context);
     if (!first.ok) {
         return first;
     }
-    const second = await translateBatch(texts.slice(middle), context);
+    const second = await translateBatch(
+        {
+            texts: slice.texts.slice(middle),
+            speakers: slice.speakers?.slice(middle),
+            previousLines: tailContextOf(firstTexts, first.texts, firstSpeakers)
+        },
+        context
+    );
     return second.ok ? { ok: true, texts: [...first.texts, ...second.texts] } : second;
 }
 
@@ -223,25 +353,51 @@ export async function translateTexts(
     language: string,
     dependencies: TranslatorDependencies,
     recognized?: RecognizedSpeech,
-    seriesContext?: AnimeSubtitleContext | null
+    seriesContext?: AnimeSubtitleContext | null,
+    options?: TranslateTextsOptions
 ): Promise<TranslateTextsResult> {
     const positions = texts.flatMap((text, index) => {
         return text.trim().length > 0 ? [index] : [];
     });
     const translated = [...texts];
-    const context: Context = { system: systemPromptFor(language, recognized, seriesContext), dependencies, batches: dependencies.batches ?? createTranslatedBatches(), keys: [] };
-    let done = 0;
-    dependencies.onProgress?.(0, texts.length);
-    for (const batchTexts of splitIntoBatches(positions.map((position) => {
+    const activeTexts = positions.map((position) => {
         return texts[position] as string;
-    }))) {
-        const result = await translateBatch(batchTexts, context);
+    });
+    const activeSpeakers =
+        options?.speakers === undefined
+            ? undefined
+            : positions.map((position) => {
+                  return options.speakers?.[position] ?? null;
+              });
+    const context: Context = {
+        language,
+        recognized,
+        seriesContext,
+        seriesTitle: options?.seriesTitle,
+        dependencies,
+        batches: dependencies.batches ?? createTranslatedBatches(),
+        keys: []
+    };
+    let done = 0;
+    let previousLines: PreviousTranslatedLine[] = [];
+    dependencies.onProgress?.(0, texts.length);
+    for (const batchTexts of splitIntoBatches(activeTexts)) {
+        const batchSpeakers = activeSpeakers?.slice(done, done + batchTexts.length);
+        const result = await translateBatch(
+            {
+                texts: batchTexts,
+                speakers: batchSpeakers,
+                previousLines: previousLines.length > 0 ? previousLines : undefined
+            },
+            context
+        );
         if (!result.ok) {
             return result;
         }
         result.texts.forEach((text, offset) => {
             translated[positions[done + offset] as number] = text;
         });
+        previousLines = tailContextOf(batchTexts, result.texts, batchSpeakers);
         done += batchTexts.length;
         dependencies.onProgress?.(texts.length - (positions.length - done), texts.length);
     }

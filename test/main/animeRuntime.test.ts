@@ -512,6 +512,21 @@ describe('createAnimeRuntime', () => {
                 });
             });
 
+            it.each([
+                ['default', undefined],
+                ['low', 'low'],
+                ['medium', 'medium'],
+                ['high', 'high']
+            ] as const)('asks the model for the thinking level of the settings (%s)', async (translateThinkingLevel, effort) => {
+                const llmFetch = vi.fn(async () => {
+                    return openAiAnswer();
+                });
+                const { runtime, episode } = translating({ translateThinkingLevel }, 'sk-1', llmFetch);
+                await runtime?.handlers.subtitles.translate({ episodeId: episode.id, trackId: null, language: 'Spanish' });
+                const [, init] = llmFetch.mock.calls[0] as unknown as [string, RequestInit];
+                expect((JSON.parse(init.body as string) as { reasoning_effort?: string }).reasoning_effort).toBe(effort);
+            });
+
             it('uses the address of the settings instead of the one of the provider', async () => {
                 const llmFetch = vi.fn(async () => {
                     return openAiAnswer();
@@ -770,12 +785,12 @@ describe('createAnimeRuntime', () => {
 
             function generating(settings: Partial<typeof DEFAULT_SETTINGS>, token: string | null, speechFetch: LlmFetch = vi.fn(async () => {
                 return speechAnswer();
-            }), ffmpeg = fakeFfmpeg()) {
+            }), ffmpeg = fakeFfmpeg(), audioOverrides: Partial<AudioFiles> = {}) {
                 const downloadedFiles = downloaded();
                 const getLlmToken = vi.fn(() => {
                     return token;
                 });
-                const audio = fakeAudio();
+                const audio = { ...fakeAudio(), ...audioOverrides };
                 const runtime = open({
                     ...downloadedFiles.given,
                     getSettings: () => {
@@ -787,6 +802,28 @@ describe('createAnimeRuntime', () => {
                     audioFiles: audio
                 });
                 return { ...downloadedFiles, runtime, episode: addEpisode(runtime, downloadedFiles.video), getLlmToken, speechFetch, ffmpeg, audio, send: downloadedFiles.given.send as ReturnType<typeof vi.fn> };
+            }
+
+            async function expectCancelled(started: Pick<ReturnType<typeof generating>, 'runtime' | 'episode'>, speechFetch: ReturnType<typeof pendingFetch>): Promise<void> {
+                const answer = started.runtime?.handlers.subtitles.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                await vi.waitFor(() => {
+                    expect(speechFetch).toHaveBeenCalled();
+                });
+                started.runtime?.handlers.subtitles.cancelGeneration(started.episode.id);
+                expect(await answer).toEqual({ ok: false, reason: 'cancelled' });
+                speechFetch.mock.calls.forEach(([, init]) => {
+                    expect((init.signal as AbortSignal).aborted).toBe(true);
+                });
+            }
+
+            function pendingFetch() {
+                return vi.fn((_url: string, init: RequestInit) => {
+                    return new Promise<Response>((_resolve, reject) => {
+                        (init.signal as AbortSignal).addEventListener('abort', () => {
+                            reject(new Error('aborted'));
+                        });
+                    });
+                });
             }
 
             it('makes the subtitle with the service, model and token of the settings and saves it next to the video', async () => {
@@ -863,7 +900,7 @@ describe('createAnimeRuntime', () => {
                 const runtime = open({
                     ...downloadedFiles.given,
                     getSettings: () => {
-                        return { ...DEFAULT_SETTINGS, ...OTHER_SERVICE, translateProvider: 'openai', translateModel: 'chat-model' };
+                        return { ...DEFAULT_SETTINGS, ...OTHER_SERVICE, translateProvider: 'openai', translateModel: 'chat-model', translateThinkingLevel: 'high' };
                     },
                     getLlmToken,
                     speechFetch,
@@ -879,7 +916,8 @@ describe('createAnimeRuntime', () => {
                 const [url, init] = llmFetch.mock.calls[0] as unknown as [string, RequestInit];
                 expect(url).toBe('https://api.openai.com/v1/chat/completions');
                 expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer sk-translate' });
-                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'chat-model', messages: [{ role: 'system' }, { role: 'user', content: '["こんにちは"]' }] });
+                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'chat-model', reasoning_effort: 'high', messages: [{ role: 'system' }, { role: 'user', content: '["こんにちは"]' }] });
+                expect([...((speechFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData).keys()]).toEqual(['file', 'model', 'language', 'response_format', 'prompt']);
                 expect(readFileSync(join(downloadedFiles.folder, 'Naruto Episode 1.generated-Spanish.vtt'), 'utf-8')).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n');
                 expect(existsSync(join(downloadedFiles.folder, 'Naruto Episode 1.generated-Japanese.vtt'))).toBe(false);
             });
@@ -1115,8 +1153,8 @@ describe('createAnimeRuntime', () => {
                     expect(ffmpeg.mock.calls.map((call) => {
                         return call[0];
                     })).toEqual([
-                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-af', 'highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')],
-                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_times', '3.500', '-reset_timestamps', '1', join(WORK, 'piece-%04d.mp3')]
+                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-af', 'aresample=first_pts=0,highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')],
+                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-af', 'aresample=first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_times', '3.500', '-reset_timestamps', '1', join(WORK, 'piece-%04d.mp3')]
                     ]);
                     expect(audio.removed).toEqual([WORK]);
                     expect(speechFetch).toHaveBeenCalledTimes(2);
@@ -1175,6 +1213,11 @@ describe('createAnimeRuntime', () => {
                     expect(getLlmToken.mock.calls).toEqual([['speech-openai']]);
                 });
 
+                it('cancels the requests to OpenAI when the user cancels the subtitle', async () => {
+                    const speechFetch = pendingFetch();
+                    await expectCancelled(cutting({}, { 'speech-openai': 'sk-speech' }, speechFetch), speechFetch);
+                });
+
                 it('says how many requests the audio goes in, one for each piece, decoding it without asking the service', async () => {
                     const { runtime, episode, video, speechFetch, ffmpeg, audio } = cutting({}, { 'speech-openai': 'sk-speech' });
                     expect(await runtime?.handlers.subtitles.estimateGeneration(episode.id)).toEqual({ ok: true, seconds: 1500, parts: 2, approxBytes: 6_000_000 });
@@ -1182,7 +1225,7 @@ describe('createAnimeRuntime', () => {
                         return call[0];
                     })).toEqual([
                         ['-hide_banner', '-nostdin', '-i', video],
-                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-af', 'highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')]
+                        ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', video, '-vn', '-af', 'aresample=first_pts=0,highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')]
                     ]);
                     expect(audio.removed).toEqual([WORK]);
                     expect(speechFetch).not.toHaveBeenCalled();
@@ -1190,79 +1233,85 @@ describe('createAnimeRuntime', () => {
             });
 
             describe('with Gemini as the speech service', () => {
-                const GEMINI_ANSWER = '[{"start":"00:01.000","end":"00:02.000","text":"Olá"}]';
-
-                function geminiAnswer(): Response {
-                    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: GEMINI_ANSWER }] } }] }), { status: 200 });
+                function geminiTranscribeAnswer(): Response {
+                    return new Response(
+                        JSON.stringify({
+                            status: 'completed',
+                            outputs: [
+                                {
+                                    annotations: [
+                                        { type: 'word_info', text: 'おはよう。', start_offset: '1.0s', end_offset: '1.8s', speaker: 'spk_0' },
+                                        { type: 'word_info', text: 'ただいま。', start_offset: '2.5s', end_offset: '3.2s', speaker: 'spk_1' }
+                                    ]
+                                }
+                            ]
+                        }),
+                        { status: 200 }
+                    );
                 }
 
-                it('has the audio written in the language of the subtitle at once, with the key of its own slot, and never uses the language model', async () => {
+                it('always uses gemini-transcribe-1 via the Interactions API regardless of stored model and only transcribes when languages match', async () => {
                     const speechFetch = vi.fn(async () => {
-                        return geminiAnswer();
+                        return geminiTranscribeAnswer();
                     });
-                    const { runtime, episode, folder, getLlmToken } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Portuguese (Brazil)' })).toEqual({
+                    const { runtime, episode, folder, getLlmToken, ffmpeg } = generating({ transcribeProvider: 'gemini', transcribeModel: 'old-model-ignored', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({
                         ok: true,
-                        tracks: [{ id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }],
-                        generated: { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }
+                        tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
+                        generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
                     });
-                    expect(readFileSync(join(folder, 'Naruto Episode 1.generated-Portuguese (Brazil).vtt'), 'utf-8')).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOlá\n');
+                    expect(readFileSync(join(folder, 'Naruto Episode 1.generated-Japanese.vtt'), 'utf-8')).toBe(
+                        'WEBVTT\n\n00:00:00.800 --> 00:00:01.800\nおはよう。\n\n00:00:02.300 --> 00:00:03.300\nただいま。\n'
+                    );
                     expect(getLlmToken).toHaveBeenCalledTimes(1);
                     expect(getLlmToken).toHaveBeenCalledWith('speech-gemini');
                     expect(speechFetch).toHaveBeenCalledTimes(1);
                     const [url, init] = speechFetch.mock.calls[0] as unknown as [string, RequestInit];
-                    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gem-model:generateContent');
+                    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
                     expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'x-goog-api-key': 'gem-key' });
-                    const body = JSON.parse(init.body as string) as { contents: Array<{ parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }> };
-                    expect(body.contents[0]?.parts[0]?.text).toContain('Write what is said translated into Portuguese (Brazil).');
-                    expect(body.contents[0]?.parts[0]?.text).toContain('Context for names and terminology only (do not repeat these lines in the output):\nNaruto');
-                    expect(body.contents[0]?.parts[1]?.inlineData).toEqual({ mimeType: 'audio/mp3', data: Buffer.from([1, 2, 3]).toString('base64') });
-                });
-
-                it('tells the screen the plan is the direct one, with no step of translating the text', async () => {
-                    const { runtime, episode, send } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', vi.fn(async () => {
-                        return geminiAnswer();
-                    }));
-                    await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' });
-                    const phases = send.mock.calls
-                        .filter((call) => {
-                            return call[0] === IPC.eventSubtitleGeneration && (call[1] as { phase?: string }).phase !== undefined;
-                        })
-                        .map((call) => {
-                            const job = call[1] as { phase: string; plan: string };
-                            return [job.phase, job.plan];
-                        });
-                    expect(phases).toEqual([['extracting', 'direct'], ['sending', 'direct'], ['sending', 'direct'], ['saving', 'direct'], ['saving', 'direct']]);
-                });
-
-                it('only transcribes, in the language that is spoken, when the subtitle is wanted in it', async () => {
-                    const speechFetch = vi.fn(async () => {
-                        return geminiAnswer();
+                    expect(JSON.parse(init.body as string)).toEqual({
+                        model: 'gemini-transcribe-1',
+                        input: [{ type: 'audio', mime_type: 'audio/mp3', data: Buffer.from([1, 2, 3]).toString('base64') }],
+                        generation_config: {
+                            transcription_config: {
+                                language_codes: ['ja-JP'],
+                                mode: {
+                                    type: 'verbatim',
+                                    diarization_mode: 'speaker',
+                                    timestamp_granularities: ['word']
+                                }
+                            }
+                        }
                     });
-                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    const ffmpegArgs = ffmpeg.mock.calls[0]?.[0] ?? [];
+                    expect(ffmpegArgs.slice(ffmpegArgs.indexOf('-segment_time')).slice(0, 2)).toEqual(['-segment_time', '600']);
+                });
+
+                it('uses the address of the settings instead of the default Gemini address', async () => {
+                    const speechFetch = vi.fn(async () => {
+                        return geminiTranscribeAnswer();
+                    });
+                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: 'http://localhost:9000/v1beta' }, 'gem-key', speechFetch);
                     await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
-                    const body = JSON.parse((speechFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as { contents: Array<{ parts: Array<{ text?: string }> }> };
-                    expect(body.contents[0]?.parts[0]?.text).toContain('Write what is said in Japanese, the language it is said in.');
+                    expect((speechFetch.mock.calls[0] as unknown as [string])[0]).toBe('http://localhost:9000/v1beta/interactions');
                 });
 
-                it('uses the address of the settings instead of the one of Gemini', async () => {
+                it('says no-token when Gemini has no speech token, and takes no audio out', async () => {
                     const speechFetch = vi.fn(async () => {
-                        return geminiAnswer();
+                        return geminiTranscribeAnswer();
                     });
-                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: 'http://localhost:9000/v1beta' }, 'gem-key', speechFetch);
-                    await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' });
-                    expect((speechFetch.mock.calls[0] as unknown as [string])[0]).toBe('http://localhost:9000/v1beta/models/gem-model:generateContent');
+                    const { runtime, episode, ffmpeg } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, null, speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({ ok: false, reason: 'no-token' });
+                    expect(ffmpeg).not.toHaveBeenCalled();
+                    expect(speechFetch).not.toHaveBeenCalled();
                 });
 
-                it.each([
-                    ['has no token', 'gem-model', null, 'no-token'],
-                    ['has no model', '', 'gem-key', 'no-model']
-                ] as const)('says the settings lack something when Gemini %s, and takes no audio out', async (_name, model, token, reason) => {
+                it('requires the translation service when Gemini generates a subtitle in another language', async () => {
                     const speechFetch = vi.fn(async () => {
-                        return geminiAnswer();
+                        return geminiTranscribeAnswer();
                     });
-                    const { runtime, episode, ffmpeg } = generating({ transcribeProvider: 'gemini', transcribeModel: model, transcribeBaseUrl: '' }, token, speechFetch);
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason });
+                    const { runtime, episode, ffmpeg } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'no-translation-model' });
                     expect(ffmpeg).not.toHaveBeenCalled();
                     expect(speechFetch).not.toHaveBeenCalled();
                 });
@@ -1271,79 +1320,36 @@ describe('createAnimeRuntime', () => {
                     const speechFetch = vi.fn(async () => {
                         return new Response('API key not valid', { status: 400 });
                     });
-                    const { runtime, episode, folder } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({
+                    const { runtime, episode, folder } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({
                         ok: false,
                         reason: 'failed',
                         error: { code: 'INVALID_TOKEN', raw: 'API key not valid' }
                     });
-                    expect(existsSync(join(folder, 'Naruto Episode 1.generated-Spanish.vtt'))).toBe(false);
+                    expect(existsSync(join(folder, 'Naruto Episode 1.generated-Japanese.vtt'))).toBe(false);
                 });
 
-                it('splits audio into 3-minute parts and clamps cues to 180 seconds', async () => {
-                    const speechFetch = vi.fn(async () => {
-                        return new Response(
-                            JSON.stringify({
-                                candidates: [{ content: { parts: [{ text: '[{"start":"02:58.000","end":"03:10.000","text":"Fim"},{"start":"03:20.000","end":"03:30.000","text":"Fora"}]' }] } }]
-                            }),
-                            { status: 200 }
-                        );
-                    });
-                    const { runtime, episode, folder, ffmpeg } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
-                    const result = await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Portuguese (Brazil)' });
-                    expect(result).toMatchObject({ ok: true });
-                    const ffmpegArgs = ffmpeg.mock.calls[0]?.[0] ?? [];
-                    const segmentTimeIndex = ffmpegArgs.indexOf('-segment_time');
-                    expect(segmentTimeIndex).toBeGreaterThan(-1);
-                    expect(ffmpegArgs[segmentTimeIndex + 1]).toBe('180');
-                    expect(readFileSync(join(folder, 'Naruto Episode 1.generated-Portuguese (Brazil).vtt'), 'utf-8')).toBe('WEBVTT\n\n00:02:58.000 --> 00:03:00.000\nFim\n');
-                });
-
-                it('estimates 3-minute parts for Gemini', async () => {
+                it('estimates 10-minute parts for Gemini regardless of stored model', async () => {
                     const { video, given } = downloaded();
                     const runtime = open({
                         ...given,
                         getSettings: () => {
-                            return { ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: 'gem-model' };
+                            return { ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: 'old-model-ignored' };
                         },
                         runFfmpeg: vi.fn(async () => {
                             return { code: 1, stderr: PROBE };
                         })
                     });
                     const episode = addEpisode(runtime, video);
-                    expect(await runtime?.handlers.subtitles.estimateGeneration(episode.id)).toEqual({ ok: true, seconds: 1500, parts: 9, approxBytes: 6_000_000 });
+                    expect(await runtime?.handlers.subtitles.estimateGeneration(episode.id)).toEqual({ ok: true, seconds: 1500, parts: 3, approxBytes: 6_000_000 });
                 });
 
-                it('retries a 503 high-demand response from Gemini and succeeds', async () => {
-                    let calls = 0;
+                it('routes Gemini through the Interactions API, forwards speaker turns and AniList context to the translation LLM, and reports transcribe-translate phases', async () => {
                     const speechFetch = vi.fn(async () => {
-                        calls += 1;
-                        return calls === 1 ? new Response('high demand', { status: 503, headers: { 'retry-after': '0.001' } }) : geminiAnswer();
+                        return geminiTranscribeAnswer();
                     });
-                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Portuguese (Brazil)' })).toMatchObject({ ok: true });
-                    expect(speechFetch).toHaveBeenCalledTimes(2);
-                });
-
-                it('surfaces Gemini BAD_RESPONSE directly instead of failing with missing translation token', async () => {
-                    const speechFetch = vi.fn(async () => {
-                        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] } }] }), { status: 200 });
-                    });
-                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({
-                        ok: false,
-                        reason: 'failed',
-                        error: {
-                            code: 'BAD_RESPONSE',
-                            raw: 'The answer is not a list of subtitle lines with times: {"candidates":[{"content":{"parts":[{"text":"not json"}]}}]}'
-                        }
-                    });
-                    expect(speechFetch).toHaveBeenCalledTimes(2);
-                });
-
-                it('enriches Gemini prompts with AniList synopsis and characters when available via stored anilist_id', async () => {
-                    const speechFetch = vi.fn(async () => {
-                        return geminiAnswer();
+                    const llmFetch = vi.fn(async () => {
+                        return new Response(JSON.stringify({ choices: [{ message: { content: '["Bom dia.","Voltei."]' } }] }), { status: 200 });
                     });
                     const contextFetch = vi.fn<typeof fetch>(async () => {
                         return new Response(
@@ -1352,30 +1358,36 @@ describe('createAnimeRuntime', () => {
                                     Media: {
                                         title: { romaji: 'Naruto', english: 'Naruto', native: 'ナルト' },
                                         description: 'A young ninja seeks recognition.',
-                                        characters: { nodes: [{ name: { full: 'Naruto Uzumaki', native: 'うずまきナルト' } }] }
+                                        characters: { nodes: [{ gender: 'Male', name: { full: 'Naruto Uzumaki', native: 'うずまきナルト' } }] }
                                     }
                                 }
                             }),
                             { status: 200 }
                         );
                     });
-                    const { video, given } = downloaded();
+                    const { video, folder, given } = downloaded();
+                    const send = vi.fn();
                     const runtime = open({
                         ...given,
+                        send,
                         getSettings: () => {
-                            return { ...DEFAULT_SETTINGS, transcribeProvider: 'gemini', transcribeModel: 'gem-model', transcribeBaseUrl: '' };
+                            return {
+                                ...DEFAULT_SETTINGS,
+                                transcribeProvider: 'gemini',
+                                transcribeModel: 'ignored-legacy-model',
+                                translateProvider: 'openai',
+                                translateModel: 'gpt-4o-mini'
+                            };
                         },
-                        getLlmToken: () => {
-                            return 'gem-key';
+                        getLlmToken: (slot) => {
+                            return slot === 'speech-gemini' ? 'gem-key' : slot === 'openai' ? 'llm-key' : null;
                         },
-                        speechFetch,
-                        contextFetch,
                         runFfmpeg: vi.fn(async () => {
                             return { code: 0, stderr: '' };
                         }),
                         audioFiles: {
                             makeDirectory: () => {
-                                return join('/tmp', 'work');
+                                return '/work';
                             },
                             list: () => {
                                 return ['part-000.mp3'];
@@ -1387,18 +1399,113 @@ describe('createAnimeRuntime', () => {
                                 return 3;
                             },
                             remove: vi.fn()
-                        }
+                        },
+                        speechFetch,
+                        llmFetch,
+                        contextFetch
                     });
                     const episode = addEpisode(runtime, video);
                     runtime?.db.saveAiring(episode.animeId, 20, 'finished');
-                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Portuguese (Brazil)' })).toEqual({
+                    const result = await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Portuguese (Brazil)' });
+                    expect(result).toEqual({
                         ok: true,
                         tracks: [{ id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }],
                         generated: { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }
                     });
+                    expect((speechFetch.mock.calls[0] as unknown as [string])[0]).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
+                    const speechBody = JSON.parse((speechFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as { model: string };
+                    expect(speechBody.model).toBe('gemini-transcribe-1');
                     expect(contextFetch).toHaveBeenCalledTimes(1);
-                    const body = JSON.parse((speechFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as { contents: Array<{ parts: Array<{ text?: string }> }> };
-                    expect(body.contents[0]?.parts[0]?.text).toContain('Series: Naruto (ナルト)\nPremise: A young ninja seeks recognition.\nCharacters: Naruto Uzumaki (うずまきナルト)');
+                    const llmBody = JSON.parse((llmFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as { messages: Array<{ role: string; content: string }> };
+                    expect(llmBody.messages[0]?.content).toContain('Series: Naruto (ナルト)\nPremise: A young ninja seeks recognition.\nCharacters: Naruto Uzumaki (うずまきナルト, Male)');
+                    expect(llmBody.messages[0]?.content).toContain('1: spk_0, 2: spk_1');
+                    expect(readFileSync(join(folder, 'Naruto Episode 1.generated-Portuguese (Brazil).vtt'), 'utf-8')).toBe(
+                        'WEBVTT\n\n00:00:00.800 --> 00:00:01.800\nBom dia.\n\n00:00:02.300 --> 00:00:03.300\nVoltei.\n'
+                    );
+                    const phases = send.mock.calls
+                        .filter((call) => {
+                            return call[0] === IPC.eventSubtitleGeneration && (call[1] as { phase?: string }).phase !== undefined;
+                        })
+                        .map((call) => {
+                            const job = call[1] as { phase: string; plan: string };
+                            return [job.phase, job.plan];
+                        });
+                    expect(phases).toEqual([
+                        ['extracting', 'transcribe-translate'],
+                        ['sending', 'transcribe-translate'],
+                        ['sending', 'transcribe-translate'],
+                        ['translating', 'transcribe-translate'],
+                        ['translating', 'transcribe-translate'],
+                        ['translating', 'transcribe-translate'],
+                        ['saving', 'transcribe-translate'],
+                        ['saving', 'transcribe-translate']
+                    ]);
+                });
+
+                it('retries a 503 high-demand response from Gemini and succeeds', async () => {
+                    let calls = 0;
+                    const speechFetch = vi.fn(async () => {
+                        calls += 1;
+                        return calls === 1 ? new Response('high demand', { status: 503, headers: { 'retry-after': '0.001' } }) : geminiTranscribeAnswer();
+                    });
+                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({
+                        ok: true,
+                        tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
+                        generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
+                    });
+                    expect(speechFetch).toHaveBeenCalledTimes(2);
+                });
+
+                it('cancels the request to Gemini when the user cancels the subtitle', async () => {
+                    const speechFetch = pendingFetch();
+                    await expectCancelled(generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch), speechFetch);
+                });
+
+                it('drops the words Gemini puts after the end of the part', async () => {
+                    const speechFetch = vi.fn(async () => {
+                        return new Response(
+                            JSON.stringify({
+                                status: 'completed',
+                                word_info: [
+                                    { text: 'はい。', start_offset: '1s', end_offset: '2s' },
+                                    { text: '幻。', start_offset: '20s', end_offset: '21s' }
+                                ]
+                            }),
+                            { status: 200 }
+                        );
+                    });
+                    const list = Buffer.from('part-000.mp3,0.000000,10.000000\n', 'utf-8');
+                    const { runtime, episode, folder } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch, fakeFfmpeg(), {
+                        list: () => {
+                            return ['part-000.mp3', 'parts.csv'];
+                        },
+                        read: (path) => {
+                            return path.endsWith('parts.csv') ? new Uint8Array(list) : new Uint8Array([1, 2, 3]);
+                        }
+                    });
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({
+                        ok: true,
+                        tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
+                        generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
+                    });
+                    expect(readFileSync(join(folder, 'Naruto Episode 1.generated-Japanese.vtt'), 'utf-8')).toBe('WEBVTT\n\n00:00:00.800 --> 00:00:02.000\nはい。\n');
+                });
+
+                it('surfaces Gemini BAD_RESPONSE when the Interactions payload lacks word timestamps', async () => {
+                    const speechFetch = vi.fn(async () => {
+                        return new Response(JSON.stringify({ status: 'completed', output_text: 'no timestamps' }), { status: 200 });
+                    });
+                    const { runtime, episode } = generating({ transcribeProvider: 'gemini', transcribeModel: '', transcribeBaseUrl: '' }, 'gem-key', speechFetch);
+                    expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({
+                        ok: false,
+                        reason: 'failed',
+                        error: {
+                            code: 'BAD_RESPONSE',
+                            raw: 'The answer does not contain word timestamps: {"status":"completed","output_text":"no timestamps"}'
+                        }
+                    });
+                    expect(speechFetch).toHaveBeenCalledTimes(2);
                 });
             });
 

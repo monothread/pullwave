@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LogHub, processLogs } from '@main/services/logHub';
 import { createFakeLogWriter } from '../../helpers/fakeLogWriter';
-import { AUDIO_BYTES_PER_SECOND, createFfmpegRunner, decodeSpeechAudio, defaultAudioFiles, extractAudioParts, extractAudioPieces, probeAudio, type AudioFiles, type FfmpegResult, type FfmpegRunner } from '@main/services/audioExtractor';
+import { AUDIO_BYTES_PER_SECOND, createFfmpegRunner, decodeSpeechAudio, defaultAudioFiles, extractAudioParts, extractAudioPieces, parseSegmentList, probeAudio, type AudioFiles, type FfmpegResult, type FfmpegRunner } from '@main/services/audioExtractor';
 import { cleanTempDirs, makeTempDir } from '../../helpers/tempDir';
 
 afterEach(() => {
@@ -87,27 +87,103 @@ describe('extractAudioParts', () => {
         const files = audioFiles(['part-001.mp3', 'notes.txt', 'part-000.mp3', 'part-002.mp3', 'part-x.mp3']);
         expect(await extractAudioParts(VIDEO, DIRECTORY, run, files)).toEqual({
             ok: true,
-            paths: [join(DIRECTORY, 'part-000.mp3'), join(DIRECTORY, 'part-001.mp3'), join(DIRECTORY, 'part-002.mp3')]
+            parts: [
+                { path: join(DIRECTORY, 'part-000.mp3'), startSeconds: 0, durationSeconds: 600 },
+                { path: join(DIRECTORY, 'part-001.mp3'), startSeconds: 600, durationSeconds: 600 },
+                { path: join(DIRECTORY, 'part-002.mp3'), startSeconds: 1200, durationSeconds: 600 }
+            ]
         });
         expect(run).toHaveBeenCalledTimes(1);
         expect(run).toHaveBeenCalledWith(
-            ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', '600', '-reset_timestamps', '1', join(DIRECTORY, 'part-%03d.mp3')],
+            [
+                '-hide_banner',
+                '-nostdin',
+                '-y',
+                '-v',
+                'error',
+                '-i',
+                VIDEO,
+                '-vn',
+                '-af',
+                'aresample=first_pts=0',
+                '-ac',
+                '1',
+                '-ar',
+                '16000',
+                '-c:a',
+                'libmp3lame',
+                '-b:a',
+                '32k',
+                '-f',
+                'segment',
+                '-segment_time',
+                '600',
+                '-segment_list',
+                join(DIRECTORY, 'parts.csv'),
+                '-segment_list_type',
+                'csv',
+                '-reset_timestamps',
+                '1',
+                join(DIRECTORY, 'part-%03d.mp3')
+            ],
             undefined
         );
         expect(files.list).toHaveBeenCalledWith(DIRECTORY);
     });
 
-    it('asks ffmpeg for mono 16 kHz MP3 parts of the requested length when given', async () => {
+    it('asks ffmpeg for mono 16 kHz MP3 parts of the requested length and reads exact segment timings from parts.csv', async () => {
         const run = runner({ code: 0, stderr: '' });
-        const files = audioFiles(['part-000.mp3', 'part-001.mp3']);
-        expect(await extractAudioParts(VIDEO, DIRECTORY, run, files, undefined, 180)).toEqual({
+        const csv = 'part-000.mp3,0.000000,90.036000\npart-001.mp3,90.036000,132.500000\n';
+        const files: AudioFiles = {
+            ...audioFiles(['part-000.mp3', 'part-001.mp3', 'parts.csv']),
+            read: vi.fn((path: string) => {
+                return path.endsWith('parts.csv') ? new Uint8Array(Buffer.from(csv, 'utf-8')) : new Uint8Array();
+            })
+        };
+        expect(await extractAudioParts(VIDEO, DIRECTORY, run, files, undefined, 90)).toEqual({
             ok: true,
-            paths: [join(DIRECTORY, 'part-000.mp3'), join(DIRECTORY, 'part-001.mp3')]
+            parts: [
+                { path: join(DIRECTORY, 'part-000.mp3'), startSeconds: 0, durationSeconds: 90.036 },
+                { path: join(DIRECTORY, 'part-001.mp3'), startSeconds: 90.036, durationSeconds: 42.464 }
+            ]
         });
         expect(run).toHaveBeenCalledWith(
-            ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', '180', '-reset_timestamps', '1', join(DIRECTORY, 'part-%03d.mp3')],
+            [
+                '-hide_banner',
+                '-nostdin',
+                '-y',
+                '-v',
+                'error',
+                '-i',
+                VIDEO,
+                '-vn',
+                '-af',
+                'aresample=first_pts=0',
+                '-ac',
+                '1',
+                '-ar',
+                '16000',
+                '-c:a',
+                'libmp3lame',
+                '-b:a',
+                '32k',
+                '-f',
+                'segment',
+                '-segment_time',
+                '90',
+                '-segment_list',
+                join(DIRECTORY, 'parts.csv'),
+                '-segment_list_type',
+                'csv',
+                '-reset_timestamps',
+                '1',
+                join(DIRECTORY, 'part-%03d.mp3')
+            ],
             undefined
         );
+        expect(Array.from(parseSegmentList('bad\npart-000.mp3,1.5,4.0\npart-001.mp3,4.0,4.0\n').entries())).toEqual([
+            ['part-000.mp3', { startSeconds: 1.5, durationSeconds: 2.5 }]
+        ]);
     });
 
     it('passes the signal to ffmpeg', async () => {
@@ -152,7 +228,7 @@ describe('cutting the audio at its pauses', () => {
     }
 
     describe('decodeSpeechAudio', () => {
-        const DECODE = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(DIRECTORY, 'speech.pcm')];
+        const DECODE = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0,highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(DIRECTORY, 'speech.pcm')];
 
         it('asks ffmpeg for the audio in the band of the voice as mono 16-bit PCM at 16 kHz, and reads it', async () => {
             const run = runner({ code: 0, stderr: '' });
@@ -183,7 +259,7 @@ describe('cutting the audio at its pauses', () => {
     });
 
     describe('extractAudioPieces', () => {
-        const MP3 = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k'];
+        const MP3 = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k'];
 
         it('asks ffmpeg for mono 16 kHz MP3 pieces cut at the times, to the millisecond, and gives their paths in order', async () => {
             const run = runner({ code: 0, stderr: '' });

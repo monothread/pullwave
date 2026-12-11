@@ -22,6 +22,7 @@ const BASE: LlmRequest = {
     provider: 'openai',
     baseUrl: '',
     model: 'model-x',
+    thinkingLevel: 'default',
     token: 'sk-secret',
     system: 'You translate.',
     user: 'Hello'
@@ -83,8 +84,22 @@ describe('completeWithLlm: the requests', () => {
         });
     });
 
-    it('asks Gemini with its key header and the model in the address', async () => {
-        const { fetchImpl, calls } = fakeFetch(respond(200, { candidates: [{ content: { parts: [{ text: 'Olá' }, { text: '!' }] } }] }));
+    it('asks Gemini with its key header and the model in the address, ignoring thought parts', async () => {
+        const { fetchImpl, calls } = fakeFetch(
+            respond(200, {
+                candidates: [
+                    {
+                        content: {
+                            parts: [
+                                { thought: true, text: 'Internal reasoning about pronouns' },
+                                { text: 'Olá' },
+                                { text: '!' }
+                            ]
+                        }
+                    }
+                ]
+            })
+        );
         const result = await completeWithLlm({ ...BASE, provider: 'gemini', model: 'gem ini' }, fetchImpl);
         expect(result).toEqual({ ok: true, text: 'Olá!' });
         expect(calls[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gem%20ini:generateContent');
@@ -94,6 +109,102 @@ describe('completeWithLlm: the requests', () => {
             contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
             generationConfig: { responseMimeType: 'application/json' }
         });
+    });
+
+    it('treats Gemini answers that contain only thought parts as BAD_RESPONSE', async () => {
+        const { fetchImpl } = fakeFetch(
+            respond(200, {
+                candidates: [{ content: { parts: [{ thought: true, text: 'Only thinking' }] } }]
+            })
+        );
+        const result = await completeWithLlm({ ...BASE, provider: 'gemini' }, fetchImpl);
+        expect(result).toEqual({
+            ok: false,
+            error: {
+                code: 'BAD_RESPONSE',
+                raw: 'The answer has no text: {"candidates":[{"content":{"parts":[{"thought":true,"text":"Only thinking"}]}}]}'
+            }
+        });
+    });
+});
+
+describe('completeWithLlm: the thinking level', () => {
+    const MESSAGES = [
+        { role: 'system', content: 'You translate.' },
+        { role: 'user', content: 'Hello' }
+    ];
+    const LEVELS = ['low', 'medium', 'high'] as const;
+    const OPENAI_PROTOCOL = ['openai', 'deepseek', 'glm', 'kimi', 'custom'] as const;
+    const OPENAI_CASES = OPENAI_PROTOCOL.flatMap((provider) => {
+        return LEVELS.map((thinkingLevel) => {
+            return { provider, thinkingLevel };
+        });
+    });
+
+    it.each(OPENAI_CASES)('asks $provider for the $thinkingLevel level as the effort of the reasoning', async ({ provider, thinkingLevel }) => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { choices: [{ message: { content: 'ok' } }] }));
+        await completeWithLlm({ ...BASE, provider, thinkingLevel }, fetchImpl);
+        expect(bodyOf(calls[0] as Call)).toEqual({ model: 'model-x', messages: MESSAGES, reasoning_effort: thinkingLevel });
+    });
+
+    it.each(OPENAI_PROTOCOL)('sends %s no level when it is the one of the model', async (provider) => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { choices: [{ message: { content: 'ok' } }] }));
+        await completeWithLlm({ ...BASE, provider }, fetchImpl);
+        expect(bodyOf(calls[0] as Call)).toEqual({ model: 'model-x', messages: MESSAGES });
+    });
+
+    it.each(LEVELS)('asks Anthropic for the %s level as the effort of the answer', async (thinkingLevel) => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { content: [{ type: 'text', text: 'ok' }] }));
+        await completeWithLlm({ ...BASE, provider: 'anthropic', thinkingLevel }, fetchImpl);
+        expect(bodyOf(calls[0] as Call)).toEqual({
+            model: 'model-x',
+            max_tokens: 8192,
+            system: 'You translate.',
+            messages: [{ role: 'user', content: 'Hello' }],
+            output_config: { effort: thinkingLevel }
+        });
+    });
+
+    it.each(LEVELS)('asks Gemini for the %s level in the configuration of the thinking', async (thinkingLevel) => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] }));
+        await completeWithLlm({ ...BASE, provider: 'gemini', thinkingLevel }, fetchImpl);
+        expect(bodyOf(calls[0] as Call)).toEqual({
+            systemInstruction: { parts: [{ text: 'You translate.' }] },
+            contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
+            generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel } }
+        });
+    });
+
+    it.each([
+        [400, 'Unrecognized request argument supplied: reasoning_effort'],
+        [400, 'Thinking level is not supported for this model.'],
+        [422, 'This model does not support the effort parameter.'],
+        [400, 'Invalid JSON payload received. Unknown name "thinkingLevel"'],
+        [400, 'thinking_level is not supported'],
+        [400, 'output_config: Extra inputs are not permitted']
+    ])('says the model does not accept the level on %i: %s', async (status, text) => {
+        expect(await completeWithLlm({ ...BASE, thinkingLevel: 'low' }, fakeFetch(respond(status, text)).fetchImpl)).toEqual({
+            ok: false,
+            error: { code: 'THINKING_LEVEL', raw: `HTTP ${status}: ${text}` }
+        });
+    });
+
+    it('does not give back the token when the model does not accept the level', async () => {
+        expect(await completeWithLlm({ ...BASE, thinkingLevel: 'low' }, fakeFetch(respond(400, 'sk-secret: unknown reasoning_effort')).fetchImpl)).toEqual({
+            ok: false,
+            error: { code: 'THINKING_LEVEL', raw: 'HTTP 400: [token]: unknown reasoning_effort' }
+        });
+    });
+
+    it.each([
+        ['no level was asked for', 'default', 400, 'unknown reasoning_effort', { code: 'BAD_RESPONSE', raw: 'HTTP 400: unknown reasoning_effort' }],
+        ['the refusal is about something else', 'low', 400, 'bad request', { code: 'BAD_RESPONSE', raw: 'HTTP 400: bad request' }],
+        ['the provider itself failed', 'low', 500, 'reasoning crashed', { code: 'BAD_RESPONSE', raw: 'HTTP 500: reasoning crashed' }],
+        ['the token is the problem', 'low', 400, 'API key not valid.', { code: 'INVALID_TOKEN', raw: 'API key not valid.' }],
+        ['the token is the problem and the answer names the level too', 'low', 400, 'invalid api key, reasoning_effort ignored', { code: 'INVALID_TOKEN', raw: 'invalid api key, reasoning_effort ignored' }],
+        ['the name of the model has the word', 'low', 400, 'Invalid model: kimi-thinking-preview', { code: 'BAD_RESPONSE', raw: 'HTTP 400: Invalid model: kimi-thinking-preview' }]
+    ] as const)('does not blame the level when %s', async (_name, thinkingLevel, status, text, error) => {
+        expect(await completeWithLlm({ ...BASE, thinkingLevel }, fakeFetch(respond(status, text)).fetchImpl)).toEqual({ ok: false, error });
     });
 });
 
@@ -141,6 +252,11 @@ describe('completeWithLlm: the answers that are not a text', () => {
         expect(await errorOf(respond(429, 'slow down'))).toEqual({ code: 'RATE_LIMITED', raw: 'slow down' });
     });
 
+    it('says to wait on a 503, when the model is overloaded, with how long the provider asked', async () => {
+        expect(await errorOf(respond(503, 'overloaded', { 'retry-after': '9' }))).toEqual({ code: 'RATE_LIMITED', raw: 'HTTP 503: overloaded', retryAfterSeconds: 9 });
+        expect(await errorOf(respond(503, 'overloaded'))).toEqual({ code: 'RATE_LIMITED', raw: 'HTTP 503: overloaded' });
+    });
+
     it('says the model is not there on 404', async () => {
         expect(await errorOf(respond(404, 'no such model'))).toEqual({ code: 'MODEL_NOT_FOUND', raw: 'no such model' });
     });
@@ -162,6 +278,10 @@ describe('completeWithLlm: the answers that are not a text', () => {
         expect(await errorOf(respond(200, { content: [{ type: 'tool_use' }] }), { ...BASE, provider: 'anthropic' })).toEqual({
             code: 'BAD_RESPONSE',
             raw: 'The answer has no text: {"content":[{"type":"tool_use"}]}'
+        });
+        expect(await errorOf(respond(200, { candidates: [{ content: {} }] }), { ...BASE, provider: 'gemini' })).toEqual({
+            code: 'BAD_RESPONSE',
+            raw: 'The answer has no text: {"candidates":[{"content":{}}]}'
         });
         expect(await errorOf(respond(200, { candidates: [{}] }), { ...BASE, provider: 'gemini' })).toEqual({
             code: 'BAD_RESPONSE',
@@ -188,20 +308,6 @@ describe('completeWithLlm: the answers that are not a text', () => {
             raw: 'The translation was cancelled.'
         });
     });
-
-    it('says it timed out when the provider did not answer in time', async () => {
-        const never: LlmFetch = (_url, init) => {
-            return new Promise<Response>((_resolve, reject) => {
-                (init.signal as AbortSignal).addEventListener('abort', () => {
-                    reject(new Error('aborted'));
-                });
-            });
-        };
-        expect(await completeWithLlm({ ...BASE, timeoutMs: 20 }, never)).toEqual({
-            ok: false,
-            error: { code: 'TIMEOUT', raw: 'The provider did not answer in time.' }
-        });
-    });
 });
 
 describe('completeWithLlm: the signal', () => {
@@ -209,9 +315,29 @@ describe('completeWithLlm: the signal', () => {
         const controller = new AbortController();
         const { fetchImpl, calls } = fakeFetch(respond(200, { choices: [{ message: { content: 'ok' } }] }));
         await completeWithLlm({ ...BASE, signal: controller.signal }, fetchImpl);
-        const signal = calls[0]?.init.signal as AbortSignal;
-        expect(signal.aborted).toBe(false);
+        expect(calls[0]?.init.signal).toBe(controller.signal);
+    });
+
+    it('sets no limit of time of its own', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        const { fetchImpl, calls } = fakeFetch(respond(200, { choices: [{ message: { content: 'ok' } }] }));
+        await completeWithLlm(BASE, fetchImpl);
+        expect(calls[0]?.init.signal).toBeUndefined();
+        expect(timeout).not.toHaveBeenCalled();
+        timeout.mockRestore();
+    });
+
+    it('waits for the provider until the user cancels', async () => {
+        const controller = new AbortController();
+        const never: LlmFetch = (_url, init) => {
+            return new Promise<Response>((_resolve, reject) => {
+                (init.signal as AbortSignal).addEventListener('abort', () => {
+                    reject(new Error('aborted'));
+                });
+            });
+        };
+        const pending = completeWithLlm({ ...BASE, signal: controller.signal }, never);
         controller.abort();
-        expect(signal.aborted).toBe(true);
+        expect(await pending).toEqual({ ok: false, error: { code: 'CANCELLED', raw: 'The translation was cancelled.' } });
     });
 });

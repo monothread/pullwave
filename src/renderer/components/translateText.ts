@@ -1,6 +1,6 @@
 import type { SubtitleGenerateFailure, SubtitleGenerateResponse, SubtitleTranslateFailure, SubtitleTranslateResponse } from '@shared/anime';
 import type { MessageKey, Translator } from '@shared/i18n';
-import type { LlmErrorCode, LlmProviderId, SpeechProviderId } from '@shared/llm';
+import type { LlmErrorCode, LlmProviderId, SpeechProviderId, ThinkingLevel } from '@shared/llm';
 
 const FAILURE_KEYS: Record<Exclude<SubtitleTranslateFailure, 'failed'>, MessageKey> = {
     missing: 'anime.translate.error.missing',
@@ -21,7 +21,7 @@ const LLM_ERROR_KEYS: Record<LlmErrorCode, MessageKey> = {
     RATE_LIMITED: 'llm.error.RATE_LIMITED',
     QUOTA_EXCEEDED: 'llm.error.QUOTA_EXCEEDED',
     MODEL_NOT_FOUND: 'llm.error.MODEL_NOT_FOUND',
-    TIMEOUT: 'llm.error.TIMEOUT',
+    THINKING_LEVEL: 'llm.error.THINKING_LEVEL',
     NETWORK: 'llm.error.NETWORK',
     BAD_RESPONSE: 'llm.error.BAD_RESPONSE',
     CANCELLED: 'llm.error.CANCELLED',
@@ -40,6 +40,17 @@ const PROVIDER_KEYS: Record<LlmProviderId, MessageKey> = {
 
 export function providerName(provider: LlmProviderId, t: Translator): string {
     return t(PROVIDER_KEYS[provider]);
+}
+
+const THINKING_LEVEL_KEYS: Record<ThinkingLevel, MessageKey> = {
+    default: 'settings.translate.thinking.default',
+    low: 'settings.translate.thinking.low',
+    medium: 'settings.translate.thinking.medium',
+    high: 'settings.translate.thinking.high'
+};
+
+export function thinkingLevelName(level: ThinkingLevel, t: Translator): string {
+    return t(THINKING_LEVEL_KEYS[level]);
 }
 
 export function translateFailureText(response: Extract<SubtitleTranslateResponse, { ok: false }>, t: Translator): string {
@@ -71,7 +82,7 @@ const GENERATE_FAILURE_KEYS: Record<Exclude<SubtitleGenerateFailure, 'failed'>, 
 
 const SPEECH_PROVIDER_KEYS: Record<SpeechProviderId, MessageKey> = {
     openai: 'speech.provider.openai',
-    gemini: 'llm.provider.gemini',
+    gemini: 'speech.provider.gemini',
     custom: 'llm.provider.custom'
 };
 

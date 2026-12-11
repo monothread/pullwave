@@ -1,4 +1,4 @@
-import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSiteClosed, isSpokenLanguage, SPEECH_PART_SECONDS, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES, subtitleTrackUrl } from '@shared/anime';
+import { animeMediaUrl, ANIME_MEDIA_SCHEME, episodeVideoUrl, ANIME_STREAM_SCHEME, DEFAULT_TRANSCRIPTION_LANGUAGE, DEFAULT_TRANSLATION_LANGUAGE, generatePlanOf, isAnimeSupported, isSiteClosed, isSpokenLanguage, SPEECH_PART_SECONDS, subtitleTrackUrl, TRANSCRIPTION_LANGUAGE_CODES, TRANSCRIPTION_LANGUAGES, TRANSLATION_LANGUAGES } from '@shared/anime';
 
 describe('isSiteClosed', () => {
     it('is true only when the source refuses everything, so asking for more is useless', () => {
@@ -175,28 +175,7 @@ describe('generatePlanOf for a service that cannot write the audio in another la
     ] as const)('only transcribes audio in %s for a subtitle in %s, never translating it', (audio, language) => {
         expect(generatePlanOf(audio, language, 'none')).toBe('transcribe');
     });
-});
-
-describe('generatePlanOf for a service that writes the audio in any language at once', () => {
-    it.each([
-        ['Japanese', 'Portuguese (Brazil)'],
-        ['English', 'Spanish'],
-        ['Chinese', 'Japanese'],
-        ['Spanish', 'Portuguese'],
-        ['Japanese', 'English']
-    ] as const)('writes audio in %s as a subtitle in %s at once', (audio, language) => {
-        expect(generatePlanOf(audio, language, 'any')).toBe('direct');
-    });
-
-    it.each([
-        ['Japanese', 'Japanese'],
-        ['English', 'English'],
-        ['Portuguese', 'Portuguese (Brazil)']
-    ] as const)('still only transcribes audio in %s for a subtitle in %s', (audio, language) => {
-        expect(generatePlanOf(audio, language, 'any')).toBe('transcribe');
-    });
-
-    it('is the plan of a service that only writes English at once when the way is not given', () => {
+    it('defaults to translating only English directly when translatesTo is omitted', () => {
         expect(generatePlanOf('Japanese', 'Spanish')).toBe('transcribe-translate');
         expect(generatePlanOf('Japanese', 'Spanish', 'english')).toBe('transcribe-translate');
         expect(generatePlanOf('Japanese', 'English', 'english')).toBe('direct');

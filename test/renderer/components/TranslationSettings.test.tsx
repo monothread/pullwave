@@ -46,7 +46,7 @@ describe('TranslationSettings', () => {
         ]);
         const translation = screen.getByRole('group', { name: 'SUBTITLE TRANSLATION (LANGUAGE MODEL)' });
         const speech = screen.getByRole('group', { name: 'SUBTITLE CREATION (SPEECH TO TEXT)' });
-        ['Provider', 'Model', 'Address (optional)'].forEach((label) => {
+        ['Provider', 'Model', 'Thinking level', 'Address (optional)'].forEach((label) => {
             expect(within(translation).getByLabelText(label)).toBeInTheDocument();
             expect(within(speech).queryByLabelText(label)).not.toBeInTheDocument();
         });
@@ -78,6 +78,27 @@ describe('TranslationSettings', () => {
             ['kimi', 'Kimi (Moonshot)'],
             ['custom', 'Other (OpenAI-compatible)']
         ]);
+    });
+
+    it('offers the thinking levels, starting at the one of the model, and says what they change', async () => {
+        await renderSettings();
+        expect(optionsOf('Thinking level')).toEqual([
+            ['default', 'Model default'],
+            ['low', 'Low'],
+            ['medium', 'Medium'],
+            ['high', 'High']
+        ]);
+        expect(screen.getByLabelText('Thinking level')).toHaveValue('default');
+        expect(screen.getByText('How much the model thinks before it translates. A higher level is slower and costs more. Not every model accepts every level.')).toBeInTheDocument();
+    });
+
+    it('shows the stored thinking level and saves another one right away', async () => {
+        const { change, edit, changeMany } = await renderSettings({ translateThinkingLevel: 'high' });
+        expect(screen.getByLabelText('Thinking level')).toHaveValue('high');
+        fireEvent.change(screen.getByLabelText('Thinking level'), { target: { value: 'low' } });
+        expect(change.mock.calls).toEqual([['translateThinkingLevel', 'low']]);
+        expect(edit).not.toHaveBeenCalled();
+        expect(changeMany).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -235,13 +256,13 @@ describe('TranslationSettings', () => {
         it('shows the stored values, with what it is for', async () => {
             await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-large', transcribeBaseUrl: 'http://stt/v1' });
             expect(screen.getByText('SUBTITLE CREATION (SPEECH TO TEXT)')).toBeInTheDocument();
-            expect(screen.getByText('For episodes with no subtitle: the audio is sent to this service, which writes the subtitle. Uses your own account; the token is kept encrypted on this computer and is never shown again.')).toBeInTheDocument();
+            expect(screen.getByText('To create subtitles from the audio, which is sent to this service. Uses your own account; the token is kept encrypted on this computer and is never shown again.')).toBeInTheDocument();
             expect(screen.getByLabelText('Speech-to-text service')).toHaveValue('custom');
             expect(screen.getByLabelText('Speech-to-text model')).toHaveValue('whisper-large');
             expect(screen.getByLabelText('Speech-to-text address (optional)')).toHaveValue('http://stt/v1');
             expect(screen.queryByLabelText('Language spoken in the audio')).not.toBeInTheDocument();
-            expect(screen.getByText('With OpenAI the model is always gpt-transcribe: the audio is cut at its pauses and each piece is transcribed with what was said before it, so the times of the lines come from the cuts. With "Other", the model has to give the times of the lines in WebVTT, such as whisper-1. With Gemini, write the name of a Gemini model that takes audio.')).toBeInTheDocument();
-            expect(screen.getByText('Only to use another address than the one of the service. Required for "Other". The service has to speak the protocol of OpenAI (/audio/transcriptions).')).toBeInTheDocument();
+            expect(screen.getByText('With OpenAI the model is always gpt-transcribe: the audio is cut at its pauses and each piece is transcribed with what was said before it, so the times of the lines come from the cuts. With Gemini the model is always gemini-transcribe-1: it transcribes the audio with word-level timestamps and speaker separation, paired with the translation service when needed. With "Other", the model has to give the times of the lines in WebVTT, such as whisper-1.')).toBeInTheDocument();
+            expect(screen.getByText('Only to use another address than the one of the service. Required for "Other", which has to speak the protocol of OpenAI (/audio/transcriptions).')).toBeInTheDocument();
         });
 
         it('starts with the defaults of the settings', async () => {
@@ -251,18 +272,18 @@ describe('TranslationSettings', () => {
             expect(screen.getByLabelText('Speech-to-text address (optional)')).toHaveValue('');
         });
 
-        it('shows gpt-transcribe for OpenAI, whatever model is stored, in a field that cannot be changed', async () => {
-            await renderSettings({ transcribeProvider: 'openai', transcribeModel: 'whisper-1' });
-            expect(screen.getByLabelText('Speech-to-text model')).toHaveValue('gpt-transcribe');
+        it.each([
+            ['openai', 'whisper-1', 'gpt-transcribe'],
+            ['gemini', 'gemini-2.5-flash', 'gemini-transcribe-1']
+        ] as const)('shows %s fixed model (%s -> %s), whatever model is stored, in a field that cannot be changed', async (transcribeProvider, transcribeModel, displayed) => {
+            await renderSettings({ transcribeProvider, transcribeModel });
+            expect(screen.getByLabelText('Speech-to-text model')).toHaveValue(displayed);
             expect(screen.getByLabelText('Speech-to-text model')).toBeDisabled();
         });
 
-        it.each([
-            ['custom', 'whisper-1'],
-            ['gemini', 'gemini-pro']
-        ] as const)('shows the stored model for %s, in a field that can be changed', async (transcribeProvider, transcribeModel) => {
-            await renderSettings({ transcribeProvider, transcribeModel });
-            expect(screen.getByLabelText('Speech-to-text model')).toHaveValue(transcribeModel);
+        it('shows the stored model for custom, in a field that can be changed', async () => {
+            await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+            expect(screen.getByLabelText('Speech-to-text model')).toHaveValue('whisper-1');
             expect(screen.getByLabelText('Speech-to-text model')).toBeEnabled();
         });
 
@@ -271,11 +292,24 @@ describe('TranslationSettings', () => {
             expect(screen.queryByLabelText('Language spoken in the audio')).not.toBeInTheDocument();
         });
 
+        it.each([
+            ['custom', '', { transcribeProvider: 'custom', transcribeModel: 'whisper-1' }],
+            ['custom', 'gemini-2.5-flash', { transcribeProvider: 'custom', transcribeModel: 'whisper-1' }],
+            ['custom', 'whisper-large', { transcribeProvider: 'custom' }],
+            ['openai', '', { transcribeProvider: 'openai' }],
+            ['gemini', '', { transcribeProvider: 'gemini' }],
+            ['gemini', 'gemini-2.5-flash', { transcribeProvider: 'gemini' }]
+        ] as const)('choosing %s with the model %j stored saves %j', async (next, transcribeModel, patch) => {
+            const { changeMany } = await renderSettings({ transcribeProvider: next === 'openai' ? 'gemini' : 'openai', transcribeModel });
+            fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: next } });
+            expect(changeMany.mock.calls).toEqual([[patch]]);
+        });
+
         it('lists the services that speak the protocol of OpenAI and Gemini', async () => {
             await renderSettings();
             expect(optionsOf('Speech-to-text service')).toEqual([
                 ['openai', 'OpenAI (gpt-transcribe)'],
-                ['gemini', 'Gemini (Google)'],
+                ['gemini', 'Gemini (gemini-transcribe-1)'],
                 ['custom', 'Other (OpenAI-compatible)']
             ]);
         });
@@ -290,9 +324,9 @@ describe('TranslationSettings', () => {
         });
 
         it('saves the service right away and the texts as they are typed, apart from the translation ones', async () => {
-            const { change, edit, changeMany } = await renderSettings({ transcribeProvider: 'gemini', transcribeModel: 'gemini-pro' });
-            fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
-            expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'custom' });
+            const { change, edit, changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+            fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
+            expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini' });
             fireEvent.change(screen.getByLabelText('Speech-to-text model'), { target: { value: 'whisper-2' } });
             expect(edit).toHaveBeenLastCalledWith('transcribeModel', 'whisper-2');
             fireEvent.change(screen.getByLabelText('Speech-to-text address (optional)'), { target: { value: 'http://localhost:9000/v1' } });
@@ -303,31 +337,24 @@ describe('TranslationSettings', () => {
         });
 
         describe('the model when the service changes', () => {
-            it('is taken away when Gemini is chosen and the model is the one of OpenAI that is there by default, since the models have other names', async () => {
-                const { changeMany } = await renderSettings({ transcribeModel: 'whisper-1' });
+            it('keeps the stored model untouched when switching to OpenAI or Gemini since both use fixed models', async () => {
+                const { changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
-                expect(changeMany).toHaveBeenCalledTimes(1);
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'gemini', transcribeModel: '' });
+                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini' });
+                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'openai' } });
+                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'openai' });
             });
 
-            it('is kept when Gemini is chosen and the user wrote another model', async () => {
-                const { changeMany } = await renderSettings({ transcribeModel: 'my-gemini-model' });
-                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'gemini' });
-            });
-
-            it('is put back as whisper-1 when a service of the protocol of OpenAI is chosen and the model is empty', async () => {
+            it('restores whisper-1 when switching to custom and the stored model is empty', async () => {
                 const { changeMany } = await renderSettings({ transcribeProvider: 'gemini', transcribeModel: '' });
-                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'openai' } });
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'openai', transcribeModel: 'whisper-1' });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
-                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
             });
 
-            it('is kept when a service of the protocol of OpenAI is chosen and the model is not empty', async () => {
+            it('keeps the stored model when switching to custom and it is not empty', async () => {
                 const { changeMany } = await renderSettings({ transcribeProvider: 'gemini', transcribeModel: 'a-model' });
-                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'openai' } });
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'openai' });
+                fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
+                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom' });
             });
         });
 

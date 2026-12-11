@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { isAnimeSupported, MAX_SUBTITLE_BYTES, type AnimeScheduleRequest, type AutoTranslateOffReason, type SubtitleGenerateResponse, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { resolveLanguage } from '@shared/i18n';
-import { LLM_PROVIDERS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechPartSeconds, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
+import { LLM_PROVIDERS, SPEECH_PART_SECONDS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
 import type { Settings } from '@shared/types';
 import type { AnimeHandlerDependencies } from './ipc/registerAnimeHandlers';
 import { AniClearance, type SiteClearance } from './services/aniClearance';
@@ -38,7 +38,7 @@ import { checkLibraryAudio, videoHasAudio } from './services/audioCheck';
 import { repairLibraryEpisodes } from './services/episodeRepair';
 import { repairImageHeader } from './services/imageHeaderRepair';
 import { completeWithLlm, type LlmFetch } from './services/llmProviders';
-import { transcribeWithGemini } from './services/geminiSpeech';
+import { transcribeWithGeminiTranscribe } from './services/geminiTranscribe';
 import { transcribeTextWithSpeechService, transcribeWithSpeechService } from './services/speechProviders';
 import { estimateSubtitleGeneration, generateEpisodeSubtitle, type SpeechAccess } from './services/subtitleGeneration';
 import { SubtitleGenerationQueue } from './services/subtitleGenerationQueue';
@@ -326,6 +326,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     provider: settings.translateProvider,
                     baseUrl: settings.translateBaseUrl,
                     model: settings.translateModel,
+                    thinkingLevel: settings.translateThinkingLevel,
                     token,
                     system,
                     user,
@@ -343,7 +344,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             }
             return translateEpisodeSubtitle(
                 filePath,
-                request,
+                { ...request, title: seriesTitleOf(request.episodeId) },
                 {
                     llm: llmAccess,
                     files: options.subtitleFiles,
@@ -401,26 +402,25 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         if (settings.transcribeBaseUrl.length === 0 && SPEECH_PROVIDERS[settings.transcribeProvider].defaultBaseUrl.length === 0) {
             return { ok: false, reason: 'no-address' };
         }
-        const partSeconds = speechPartSeconds(settings.transcribeProvider);
         return {
             ok: true,
             translatesTo: speechTranslatesTo(settings.transcribeProvider),
             cutsAtPauses: speechCutsAtPauses(settings.transcribeProvider),
-            partSeconds,
+            partSeconds: SPEECH_PART_SECONDS,
             ask: (input) => {
                 if (settings.transcribeProvider === 'gemini') {
-                    return transcribeWithGemini({
-                        baseUrl: settings.transcribeBaseUrl,
-                        model,
-                        token,
-                        task: input.task,
-                        audioLanguage: input.audioLanguage,
-                        language: input.language,
-                        audio: input.audio,
-                        context: input.prompt,
-                        maxSeconds: partSeconds,
-                        signal: input.signal
-                    }, options.speechFetch);
+                    return transcribeWithGeminiTranscribe(
+                        {
+                            baseUrl: settings.transcribeBaseUrl,
+                            model,
+                            token,
+                            languageCode: input.languageCode,
+                            audio: input.audio,
+                            maxSeconds: input.durationSeconds ?? SPEECH_PART_SECONDS,
+                            signal: input.signal
+                        },
+                        options.speechFetch
+                    );
                 }
                 if (speechCutsAtPauses(settings.transcribeProvider)) {
                     return transcribeTextWithSpeechService({
@@ -444,6 +444,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     language: input.languageCode,
                     audio: input.audio,
                     fileName: input.fileName,
+                    prompt: input.prompt,
                     signal: input.signal
                 }, options.speechFetch);
             }
@@ -723,10 +724,10 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     if (filePath === null) {
                         return { ok: false, reason: 'missing' };
                     }
-                    const provider = options.getSettings().transcribeProvider;
+                    const settings = options.getSettings();
                     return estimateSubtitleGeneration(filePath, runFfmpeg, {
-                        cutsAtPauses: speechCutsAtPauses(provider),
-                        partSeconds: speechPartSeconds(provider),
+                        cutsAtPauses: speechCutsAtPauses(settings.transcribeProvider),
+                        partSeconds: SPEECH_PART_SECONDS,
                         audio: options.audioFiles
                     });
                 },

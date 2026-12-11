@@ -22,6 +22,9 @@ export function isLlmProviderId(value: unknown): value is LlmProviderId {
     return typeof value === 'string' && (LLM_PROVIDER_IDS as readonly string[]).includes(value);
 }
 
+export const THINKING_LEVELS = ['default', 'low', 'medium', 'high'] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
 export const SPEECH_PROVIDER_IDS = ['openai', 'gemini', 'custom'] as const;
 export type SpeechProviderId = (typeof SPEECH_PROVIDER_IDS)[number];
 
@@ -31,30 +34,33 @@ export const SPEECH_PROVIDERS: Record<SpeechProviderId, { defaultBaseUrl: string
     custom: { defaultBaseUrl: '' }
 };
 
-export type SpeechTranslatesTo = 'english' | 'any' | 'none';
+export type SpeechTranslatesTo = 'english' | 'none';
 
 export function speechTranslatesTo(provider: SpeechProviderId): SpeechTranslatesTo {
-    if (provider === 'gemini') {
-        return 'any';
-    }
-    return provider === 'openai' ? 'none' : 'english';
+    return provider === 'custom' ? 'english' : 'none';
 }
 
 export const OPENAI_SPEECH_MODEL = 'gpt-transcribe';
+export const GEMINI_SPEECH_MODEL = 'gemini-transcribe-1';
+
+export function isFixedSpeechModel(provider: SpeechProviderId): boolean {
+    return provider === 'openai' || provider === 'gemini';
+}
 
 export function speechModelOf(provider: SpeechProviderId, model: string): string {
-    return provider === 'openai' ? OPENAI_SPEECH_MODEL : model;
+    if (provider === 'openai') {
+        return OPENAI_SPEECH_MODEL;
+    }
+    if (provider === 'gemini') {
+        return GEMINI_SPEECH_MODEL;
+    }
+    return model;
 }
 
 export const SPEECH_PART_SECONDS = 600;
-export const GEMINI_SPEECH_PART_SECONDS = 180;
 
 export function speechCutsAtPauses(provider: SpeechProviderId): boolean {
     return provider === 'openai';
-}
-
-export function speechPartSeconds(provider: SpeechProviderId): number {
-    return provider === 'gemini' ? GEMINI_SPEECH_PART_SECONDS : SPEECH_PART_SECONDS;
 }
 
 export const LLM_TOKEN_SLOTS = [...LLM_PROVIDER_IDS, 'speech-openai', 'speech-gemini', 'speech-custom'] as const;
@@ -68,7 +74,7 @@ export function speechTokenSlot(provider: SpeechProviderId): LlmTokenSlot {
     return `speech-${provider}`;
 }
 
-export type LlmErrorCode = 'INVALID_TOKEN' | 'RATE_LIMITED' | 'QUOTA_EXCEEDED' | 'MODEL_NOT_FOUND' | 'TIMEOUT' | 'NETWORK' | 'BAD_RESPONSE' | 'CANCELLED' | 'NO_TIMESTAMPS';
+export type LlmErrorCode = 'INVALID_TOKEN' | 'RATE_LIMITED' | 'QUOTA_EXCEEDED' | 'MODEL_NOT_FOUND' | 'THINKING_LEVEL' | 'NETWORK' | 'BAD_RESPONSE' | 'CANCELLED' | 'NO_TIMESTAMPS';
 
 export interface LlmError {
     code: LlmErrorCode;

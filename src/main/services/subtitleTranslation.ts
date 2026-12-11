@@ -102,7 +102,7 @@ function isAborted(signal?: AbortSignal): boolean {
 
 export async function translateEpisodeSubtitle(
     videoPath: string,
-    request: Pick<SubtitleTranslateRequest, 'trackId' | 'replace'> & { language: TranslationLanguage; seriesContext?: AnimeSubtitleContext | null },
+    request: Pick<SubtitleTranslateRequest, 'trackId' | 'replace'> & { language: TranslationLanguage; title?: string | null; seriesContext?: AnimeSubtitleContext | null },
     dependencies: SubtitleTranslationDependencies,
     onProgress: TranslationProgress,
     signal?: AbortSignal
@@ -161,7 +161,8 @@ export async function translateEpisodeSubtitle(
             }
         },
         undefined,
-        seriesContext
+        seriesContext,
+        request.title !== undefined && request.title !== null ? { seriesTitle: request.title } : undefined
     );
     if (!result.ok) {
         return result.error.code === 'CANCELLED' ? { ok: false, reason: 'cancelled' } : { ok: false, reason: 'failed', error: result.error };

@@ -31,64 +31,85 @@ function bracketing(): TranslatorDependencies['complete'] {
 }
 
 describe('systemPromptFor', () => {
-    const BASE_PROMPT = [
-        'You are a professional translator of anime subtitles.',
-        'The user sends a JSON array of strings, the lines of a subtitle in order. Translate each string into Spanish.',
-        'Keep the meaning, the tone and the register of spoken dialogue.',
-        'Keep the names of people, places, groups and techniques as they are, written the same way in every line, and keep Japanese honorifics such as -san, -kun, -chan, -sama, -senpai and -sensei attached to the names; do not translate or drop them.',
-        'Keep the line breaks (\\n) and any markup tags such as <i>...</i> where they are.',
-        'Do not merge, split, add or drop strings, and do not explain anything.',
-        'Answer with only a JSON array of strings with exactly as many entries as you received, in the same order, with no code fences.'
-    ];
-    const RECOGNIZED = [
-        'They come from automatic speech recognition and can have mistakes: words heard wrongly (often homophones or near homophones), wrong kanji for names, or a sentence cut between two lines.',
-        'Use the context of the nearby lines and of the series to understand what was really said, and translate that.'
-    ];
+    function roleFor(language: string): string {
+        return `You are a professional translator of anime subtitles.\nThe user sends a JSON array of strings representing subtitle lines in chronological order. Translate each string into ${language}.`;
+    }
 
-    it('says the lines are of an anime, and keeps the names and the honorifics', () => {
-        const prompt = systemPromptFor('Portuguese (Brazil)');
-        expect(prompt).toContain('translator of anime subtitles');
-        expect(prompt).toContain('Keep the names of people, places, groups and techniques as they are');
-        expect(prompt).toContain('-san, -kun, -chan, -sama, -senpai and -sensei');
+    const RULES = [
+        'Rules:',
+        '- Grammatical gender, speaker, and perspective consistency: Pay extreme attention to the grammatical gender of the speaker, the addressee, and anyone referred to (adjectives, participles, pronouns, articles, and greetings). Track who is speaking ("I") and who is being addressed ("you") turn by turn across every line of a scene using the character genders and aliases in the series reference, speaker labels when provided, vocatives, source pronouns, speech styles, and surrounding dialogue. Keep each character\'s grammatical gender and formality consistent across consecutive lines (never flip a speaker\'s gender mid-monologue or mid-scene), and strictly preserve grammatical person and possessive pronouns (never swap first-person vs. second-person possessives such as "my" vs. "your"). Only when gender is genuinely impossible to determine from context, prefer a natural gender-neutral phrasing instead of guessing.',
+        '- Dialogue and split sentences: Keep the meaning, tone, and register of spoken dialogue. When a cue has two speakers (such as lines starting with "- "), keep the dashes and keep each speaker\'s gender and voice distinct. When one sentence spans consecutive cues, translate them as one coherent sentence so gender, tense, and syntax agree across the split while keeping the exact same number of entries.',
+        '- Subtitle readability: Keep translations natural and concise so they can be read comfortably at spoken pace without adding filler or inflating short lines.',
+        '- Names, titles, and honorifics: Keep names of people, places, groups, and techniques consistent in every line. Translate recurring titles, ranks, and forms of address (such as Lady, Sir, Lord, Master, Captain, Hero, Guide) consistently across the entire episode — never mixing a translated form in one line and an untranslated form in another. Keep Japanese honorifics such as -san, -kun, -chan, -sama, -senpai, and -sensei attached to names when present in the source; do not translate or drop them.',
+        '- Formatting and output: Keep line breaks (\\n) and any markup tags such as <i>...</i> where they are. Do not merge, split, add, or drop entries, and do not explain anything. Answer with only a JSON array of strings with exactly as many entries as you received, in the same order, with no code fences.'
+    ].join('\n');
+    const RECOGNITION =
+        'They come from automatic speech recognition and may contain mistakes such as homophones, misheard names, wrong kanji, or a sentence split across adjacent lines. Use surrounding lines and the series reference to recover what was actually said before translating.';
+    const CONTEXT = {
+        title: 'Death Parade',
+        nativeTitle: 'デス・パレード',
+        synopsis: 'Souls are judged at Quindecim.',
+        characters: [{ full: 'Decim', native: 'デキム', gender: 'Male' }]
+    };
+    const REFERENCE =
+        'Series reference (use these official spellings, character genders, and terminology):\nSeries: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム, Male)';
+    const CONTINUITY = 'Previous translated lines for continuity only (maintain the same character gender, formality, and terminology; do NOT include these lines in your output):';
+    const LABELS =
+        "Speaker labels for the entries in this batch (1-based index matching the input array; use them to keep each speaker's grammatical gender and voice consistent, and NEVER write speaker labels in the output):";
+
+    function prompt(...sections: string[]): string {
+        return sections.join('\n\n');
+    }
+
+    it.each(['Portuguese (Brazil)', 'Spanish'])('has the role and the rules to translate into %s', (language) => {
+        expect(systemPromptFor(language)).toBe(prompt(roleFor(language), RULES));
     });
 
-    it('names the language to translate into and asks for a list of the same size', () => {
-        const prompt = systemPromptFor('Spanish');
-        expect(prompt).toContain('Translate each string into Spanish.');
-        expect(prompt).toContain('exactly as many entries as you received');
-        expect(prompt).toContain('JSON array of strings');
+    it.each([
+        ['Frieren', prompt(roleFor('Spanish'), 'Series: Frieren', RULES)],
+        ['  Frieren ', prompt(roleFor('Spanish'), 'Series: Frieren', RULES)],
+        ['  ', prompt(roleFor('Spanish'), RULES)],
+        [null, prompt(roleFor('Spanish'), RULES)]
+    ])('says the name of the series when it is known (%j)', (seriesTitle, expected) => {
+        expect(systemPromptFor('Spanish', undefined, null, { seriesTitle })).toBe(expected);
     });
 
-    it('says nothing of speech recognition for the lines of a subtitle that was not written from the audio', () => {
-        expect(systemPromptFor('Spanish')).toBe(BASE_PROMPT.join(' '));
+    it('says the lines were heard from the audio of the series, and its name only once', () => {
+        expect(systemPromptFor('Spanish', { title: 'Tsukimichi' }, null, { seriesTitle: 'Tsukimichi' })).toBe(prompt(roleFor('Spanish'), `The lines were transcribed from the audio of the series "Tsukimichi". ${RECOGNITION}`, RULES));
     });
 
-    it('says the lines were written from the audio of the series, and can have words heard wrongly to see through', () => {
-        expect(systemPromptFor('Spanish', { title: 'Tsukimichi -Moonlit Fantasy-' })).toBe(
-            [...BASE_PROMPT.slice(0, 2), 'The lines were written from the audio of the series "Tsukimichi -Moonlit Fantasy-".', ...RECOGNIZED, ...BASE_PROMPT.slice(2)].join(' ')
+    it('says the lines were heard from the audio of an episode when the series has no name', () => {
+        expect(systemPromptFor('Spanish', { title: null })).toBe(prompt(roleFor('Spanish'), `The lines were transcribed from the audio of an episode. ${RECOGNITION}`, RULES));
+    });
+
+    it('has what is known of the series in place of its name', () => {
+        expect(systemPromptFor('Spanish', undefined, CONTEXT, { seriesTitle: 'death.parade' })).toBe(prompt(roleFor('Spanish'), REFERENCE, RULES));
+    });
+
+    it('has everything in its order: the series, the rules, the lines before and who speaks', () => {
+        expect(
+            systemPromptFor('Spanish', { title: 'Death Parade' }, CONTEXT, {
+                previousLines: [
+                    { source: 'Welcome.', translated: 'Bienvenido.', speaker: 'spk_0' },
+                    { source: 'Thanks.', translated: 'Gracias.', speaker: null },
+                    { source: 'Bye.', translated: 'Adiós.' }
+                ],
+                speakers: ['spk_0', null, '']
+            })
+        ).toBe(
+            prompt(
+                roleFor('Spanish'),
+                `The lines were transcribed from the audio of the series "Death Parade". ${RECOGNITION}`,
+                REFERENCE,
+                RULES,
+                `${CONTINUITY}\n1. [spk_0] "Welcome." -> "Bienvenido."\n2. "Thanks." -> "Gracias."\n3. "Bye." -> "Adiós."`,
+                `${LABELS}\n1: spk_0, 2: ?, 3: ?`
+            )
         );
     });
 
-    it('says the lines were written from the audio of a video when the series has no name', () => {
-        expect(systemPromptFor('Spanish', { title: null })).toBe([...BASE_PROMPT.slice(0, 2), 'The lines were written from the audio of a video.', ...RECOGNIZED, ...BASE_PROMPT.slice(2)].join(' '));
-    });
-
-    it('includes the series reference when AnimeSubtitleContext is provided for both direct and speech-recognized translations', () => {
-        const seriesContext = {
-            title: 'Death Parade',
-            nativeTitle: 'デス・パレード',
-            synopsis: 'Souls are judged at Quindecim.',
-            characters: [{ full: 'Decim', native: 'デキム' }]
-        };
-        const reference = 'Series reference (use these official spellings for names and terminology):\nSeries: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (デキム)';
-        expect(systemPromptFor('Spanish', undefined, seriesContext)).toBe([...BASE_PROMPT.slice(0, 2), reference, ...BASE_PROMPT.slice(2)].join(' '));
-        expect(systemPromptFor('Spanish', { title: 'Death Parade' }, seriesContext)).toBe([
-            ...BASE_PROMPT.slice(0, 2),
-            'The lines were written from the audio of the series "Death Parade".',
-            ...RECOGNIZED,
-            reference,
-            ...BASE_PROMPT.slice(2)
-        ].join(' '));
+    it.each([[[]], [[null, null]], [['', null]]])('says nothing of the lines before and of who speaks when there are none (%j)', (speakers) => {
+        expect(systemPromptFor('Spanish', undefined, null, { previousLines: [], speakers })).toBe(prompt(roleFor('Spanish'), RULES));
     });
 });
 
@@ -108,7 +129,7 @@ describe('splitIntoBatches', () => {
     }
 
     it('has the limits of the halves and of a batch', () => {
-        expect([HALVES_FROM_CUES, MAX_BATCH_CUES, MAX_BATCH_CHARACTERS]).toEqual([60, 250, 9000]);
+        expect([HALVES_FROM_CUES, MAX_BATCH_CUES, MAX_BATCH_CHARACTERS]).toEqual([60, 120, 9000]);
     });
 
     it('keeps a subtitle shorter than the halves in one batch', () => {
@@ -117,8 +138,8 @@ describe('splitIntoBatches', () => {
     });
 
     it('cuts an episode in two halves of the same size', () => {
-        const texts = lines(300);
-        expect(splitIntoBatches(texts)).toEqual([texts.slice(0, 150), texts.slice(150)]);
+        const texts = lines(200);
+        expect(splitIntoBatches(texts)).toEqual([texts.slice(0, 100), texts.slice(100)]);
     });
 
     it('gives the first half the line left over when they do not divide evenly', () => {
@@ -131,7 +152,7 @@ describe('splitIntoBatches', () => {
         const batches = splitIntoBatches(texts);
         expect(batches.map((batch) => {
             return batch.length;
-        })).toEqual([167, 167, 167]);
+        })).toEqual([81, 80, 80]);
         expect(batches.flat()).toEqual(texts);
     });
 
@@ -341,7 +362,7 @@ describe('translateTexts', () => {
     });
 
     describe('when the provider fails', () => {
-        it.each(['INVALID_TOKEN', 'QUOTA_EXCEEDED', 'MODEL_NOT_FOUND', 'TIMEOUT', 'NETWORK', 'BAD_RESPONSE'] as const)('stops at once on %s, without asking again', async (code) => {
+        it.each(['INVALID_TOKEN', 'QUOTA_EXCEEDED', 'MODEL_NOT_FOUND', 'THINKING_LEVEL', 'NETWORK', 'BAD_RESPONSE'] as const)('stops at once on %s, without asking again', async (code) => {
             const complete = vi.fn(async (): Promise<LlmCompletionResult> => {
                 return { ok: false, error: { code, raw: 'x' } };
             });
@@ -567,5 +588,75 @@ describe('translateTexts going on after a failure', () => {
         const working = bracketing();
         await translateTexts(EPISODE, 'Spanish', { complete: working });
         expect(working).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the lines before in both halves of a batch that had to be cut', async () => {
+        const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
+            const texts = JSON.parse(user) as string[];
+            return texts[0] === 'line 40' && texts.length === 40 ? answer(['wrong length']) : answer(texts);
+        });
+        expect(await translateTexts(EPISODE, 'Spanish', { complete })).toEqual({ ok: true, texts: EPISODE });
+        const asked = complete.mock.calls.map(([system, user]) => {
+            return [system.includes('8. "line 39" -> "line 39"'), system.includes('8. "line 59" -> "line 59"'), (JSON.parse(user) as string[])[0], (JSON.parse(user) as string[]).length];
+        });
+        expect(asked).toEqual([
+            [false, false, 'line 0', 40],
+            [true, false, 'line 40', 40],
+            [true, false, 'line 40', 40],
+            [true, false, 'line 40', 20],
+            [false, true, 'line 60', 20]
+        ]);
+    });
+
+    it('takes the empty lines out of the answers, which would end the line of the subtitle in the file', async () => {
+        const complete = vi.fn(async (): Promise<LlmCompletionResult> => {
+            return answer(['\n\nUno', 'Dos\n\n \nresto', '<i>Tres</i>\ny', 'Cuatro\n']);
+        });
+        expect(await translateTexts(['one', 'two', 'three', 'four'], 'Spanish', { complete })).toEqual({ ok: true, texts: ['Uno', 'Dos\nresto', '<i>Tres</i>\ny', 'Cuatro'] });
+    });
+
+    it('passes the last 8 translated lines of the previous batch and matching speaker labels to the next batch, including on half-split retries', async () => {
+        const complete = bracketing();
+        const speakers = EPISODE.map((_line, index) => {
+            return `spk_${index}`;
+        });
+        const labelsOf = (from: number, to: number): string => {
+            return speakers.slice(from, to).map((speaker, index) => {
+                return `${index + 1}: ${speaker}`;
+            }).join(', ');
+        };
+        const result = await translateTexts(EPISODE, 'Portuguese (Brazil)', { complete }, undefined, null, { speakers });
+        expect(result.ok).toBe(true);
+        const calls = vi.mocked(complete).mock.calls;
+        expect(calls).toHaveLength(2);
+        expect(calls[0]?.[0]).not.toContain('Previous translated lines');
+        expect(calls[0]?.[0].endsWith(`\n${labelsOf(0, 40)}`)).toBe(true);
+        expect(calls[1]?.[0]).toContain('Previous translated lines for continuity only');
+        expect(calls[1]?.[0]).toContain('1. [spk_32] "line 32" -> "[line 32]"');
+        expect(calls[1]?.[0]).toContain('8. [spk_39] "line 39" -> "[line 39]"');
+        expect(calls[1]?.[0].endsWith(`\n${labelsOf(40, EPISODE.length)}`)).toBe(true);
+        expect(calls[1]?.[1]).toBe(JSON.stringify(EPISODE.slice(40)));
+
+        let failedFull = 0;
+        const splitting = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
+            const texts = JSON.parse(user) as string[];
+            if (texts.length === 4 && failedFull < 2) {
+                failedFull += 1;
+                return { ok: true, text: '["wrong length"]' };
+            }
+            return answer(
+                texts.map((text) => {
+                    return `[${text}]`;
+                })
+            );
+        });
+        const splitResult = await translateTexts(['a', 'b', 'c', 'd'], 'Spanish', { complete: splitting }, undefined, null, {
+            speakers: ['spk_0', 'spk_1', 'spk_2', 'spk_3']
+        });
+        expect(splitResult).toEqual({ ok: true, texts: ['[a]', '[b]', '[c]', '[d]'] });
+        expect(splitting.mock.calls[2]?.[0]).toContain('1: spk_0, 2: spk_1');
+        expect(splitting.mock.calls[3]?.[0]).toContain('1. [spk_0] "a" -> "[a]"');
+        expect(splitting.mock.calls[3]?.[0]).toContain('2. [spk_1] "b" -> "[b]"');
+        expect(splitting.mock.calls[3]?.[0]).toContain('1: spk_2, 2: spk_3');
     });
 });
