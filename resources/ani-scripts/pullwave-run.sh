@@ -95,9 +95,27 @@ pullwave_asks_site() {
     return "$_pw_found"
 }
 
+pullwave_site_curl() {
+    command curl "$@" -A "$PULLWAVE_SITE_USER_AGENT" -b "$PULLWAVE_SITE_COOKIE"
+}
+
+# Cloudflare accepts cf_clearance only from the IP that got it, and FlareSolverr in Docker reaches the site over IPv4.
+pullwave_request_site() {
+    _pw_reply="$(pullwave_site_curl -4 "$@"; printf '|%s' "$?")"
+    _pw_site_status="${_pw_reply##*|}"
+    case "$_pw_site_status" in
+        6 | 7)
+            pullwave_site_curl "$@"
+            return
+            ;;
+    esac
+    printf '%s' "${_pw_reply%|*}"
+    return "$_pw_site_status"
+}
+
 pullwave_request() {
     if pullwave_asks_site "$@"; then
-        command curl "$@" -A "$PULLWAVE_SITE_USER_AGENT" -b "$PULLWAVE_SITE_COOKIE"
+        pullwave_request_site "$@"
         return
     fi
     command curl "$@"

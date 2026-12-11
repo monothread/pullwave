@@ -287,10 +287,15 @@ describe.skipIf(SHELLS.length === 0).each(RUN_SHELLS)('pullwave-run.sh, run by %
     describe('curl', () => {
         const CLEARED = { PULLWAVE_SITE: 'https://site.example', PULLWAVE_SITE_COOKIE: 'cf_clearance=a.b-c', PULLWAVE_SITE_USER_AGENT: 'Browser 1 (X11; Linux)' };
         const PAGE = ['-sL', '-A', 'agent', 'https://site.example/search', '--data-urlencode', 'q=one piece'];
+        const COOKIE_ARGS = ['-A', 'Browser 1 (X11; Linux)', '-b', 'cf_clearance=a.b-c'];
+        const FAILS_TO_CONNECT = "printf 'page'\nexit 7";
+        const onlyWithoutIpv4 = (exitCode: number): string => {
+            return `case " $* " in *" -4 "*) printf ' 000'; exit ${exitCode} ;; esac\nprintf 'page 200'\nexit 0`;
+        };
 
-        function runCurl(args: readonly string[], env: Record<string, string>): { stdout: string; calls: string[][] } {
+        function runCurl(args: readonly string[], env: Record<string, string>, answer: string = FAILS_TO_CONNECT): { stdout: string; calls: string[][] } {
             const directory = makeTempDir();
-            writeFileSync(join(directory, 'curl'), `#!/bin/sh\n{ printf '%s\\n' "$@"; printf '\\n'; } >> "${toShellPath(join(directory, 'curl.calls'))}"\nprintf 'page'\nexit 7\n`, { mode: 0o755 });
+            writeFileSync(join(directory, 'curl'), `#!/bin/sh\n{ printf '%s\\n' "$@"; printf '\\n'; } >> "${toShellPath(join(directory, 'curl.calls'))}"\n${answer}\n`, { mode: 0o755 });
             const script = join(directory, 'ani-cli');
             const quoted = args.map((arg) => {
                 return `'${arg}'`;
@@ -301,8 +306,41 @@ describe.skipIf(SHELLS.length === 0).each(RUN_SHELLS)('pullwave-run.sh, run by %
             return { stdout: result.stdout, calls: readCalls(directory, 'curl') };
         }
 
-        it('asks the site with the cookie and the browser that got past its check, after the ones of ani-cli so they win', () => {
-            expect(runCurl(PAGE, CLEARED)).toEqual({ stdout: 'page|exit 7', calls: [[...PAGE, '-A', 'Browser 1 (X11; Linux)', '-b', 'cf_clearance=a.b-c']] });
+        it('asks the site over IPv4 with the cookie and the browser that got past its check, after the ones of ani-cli so they win', () => {
+            expect(runCurl(PAGE, CLEARED, "printf 'page'\nexit 0")).toEqual({ stdout: 'page|exit 0', calls: [['-4', ...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it('keeps the blank lines at the end of what the site answers', () => {
+            expect(runCurl(PAGE, CLEARED, "printf 'page\\n\\n'\nexit 0")).toEqual({ stdout: 'page\n\n|exit 0', calls: [['-4', ...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it('keeps every bar of what the site answers', () => {
+            expect(runCurl(PAGE, CLEARED, "printf 'One | Two |'\nexit 0")).toEqual({ stdout: 'One | Two ||exit 0', calls: [['-4', ...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it('keeps every bar of what the site answers with an error, and its exit', () => {
+            expect(runCurl(PAGE, CLEARED, "printf 'One | Two'\nexit 22")).toEqual({ stdout: 'One | Two|exit 22', calls: [['-4', ...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it.each([16, 22, 60, 76])('does not ask again when curl fails over IPv4 with exit %s', (exitCode) => {
+            expect(runCurl(PAGE, CLEARED, `printf 'refused'\nexit ${exitCode}`)).toEqual({ stdout: `refused|exit ${exitCode}`, calls: [['-4', ...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it.each([
+            ['cannot find an IPv4 address of the site', 6],
+            ['cannot connect over IPv4', 7]
+        ])('asks the site again without IPv4, dropping the first answer, when curl %s', (_case, exitCode) => {
+            expect(runCurl(PAGE, CLEARED, onlyWithoutIpv4(exitCode))).toEqual({ stdout: 'page 200|exit 0', calls: [['-4', ...PAGE, ...COOKIE_ARGS], [...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it('gives the second answer and its exit when the site cannot be reached either way', () => {
+            const firstAndSecond = `case " $* " in *" -4 "*) printf 'first'; exit 6 ;; esac\nprintf 'second'\nexit 7`;
+            expect(runCurl(PAGE, CLEARED, firstAndSecond)).toEqual({ stdout: 'second|exit 7', calls: [['-4', ...PAGE, ...COOKIE_ARGS], [...PAGE, ...COOKIE_ARGS]] });
+        });
+
+        it('asks the site again without IPv4 also when ani-cli wants the HTTP code', () => {
+            const withCode = [...PAGE, '-w', ' %{http_code}'];
+            expect(runCurl(withCode, CLEARED, onlyWithoutIpv4(7))).toEqual({ stdout: 'page 200|exit 0', calls: [['-4', ...withCode, ...COOKIE_ARGS], [...withCode, ...COOKIE_ARGS]] });
         });
 
         it.each([
