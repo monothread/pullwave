@@ -3717,9 +3717,26 @@ test.describe('watching without downloading', () => {
         ]);
 
         await dialog.getByRole('button', { name: 'Settings' }).click();
+        const sizeGroup = dialog.getByRole('group', { name: 'Subtitle size' });
         const timing = dialog.getByRole('group', { name: 'Subtitle timing' });
         await expect(timing).toContainText('0.0s');
         await expect(timing.getByRole('button', { name: 'Reset subtitle timing' })).toBeDisabled();
+
+        const smallerBox = await sizeGroup.getByRole('button', { name: 'Smaller subtitles' }).boundingBox();
+        const largerBox = await sizeGroup.getByRole('button', { name: 'Larger subtitles' }).boundingBox();
+        const resetBox = await timing.getByRole('button', { name: 'Reset subtitle timing' }).boundingBox();
+        const earlierBox = await timing.getByRole('button', { name: 'Show subtitles earlier' }).boundingBox();
+        const laterBox = await timing.getByRole('button', { name: 'Show subtitles later' }).boundingBox();
+        expect(smallerBox).not.toBeNull();
+        expect(largerBox).not.toBeNull();
+        expect(resetBox).not.toBeNull();
+        expect(earlierBox).not.toBeNull();
+        expect(laterBox).not.toBeNull();
+        expect(resetBox!.x + resetBox!.width).toBeLessThanOrEqual(earlierBox!.x);
+        expect(Math.abs(earlierBox!.x - smallerBox!.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(earlierBox!.width - smallerBox!.width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(laterBox!.x - largerBox!.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(laterBox!.width - largerBox!.width)).toBeLessThanOrEqual(1);
 
         await timing.getByRole('button', { name: 'Show subtitles later' }).click();
         await timing.getByRole('button', { name: 'Show subtitles later' }).click();

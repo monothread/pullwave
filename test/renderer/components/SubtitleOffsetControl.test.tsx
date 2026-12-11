@@ -24,7 +24,7 @@ function setup(offset: number, disabled = false) {
 }
 
 describe('SubtitleOffsetControl', () => {
-    it('renders earlier, polite live value, later, and reset controls in the given classes', () => {
+    it('renders reset on the left followed by earlier, polite live value, and later controls in the given classes', () => {
         setup(0.2);
         const group = screen.getByRole('group', { name: 'Subtitle timing' });
         expect(group).toHaveClass('the-group');
@@ -33,10 +33,10 @@ describe('SubtitleOffsetControl', () => {
                 return [child.tagName, child.className, child.textContent];
             })
         ).toEqual([
+            ['BUTTON', 'the-button', '↺'],
             ['BUTTON', 'the-button', '−'],
             ['SPAN', 'the-value', '+0.2s'],
-            ['BUTTON', 'the-button', '+'],
-            ['BUTTON', 'the-button', '↺']
+            ['BUTTON', 'the-button', '+']
         ]);
         expect(screen.getByText('+0.2s')).toHaveAttribute('aria-live', 'polite');
         expect(screen.getByRole('button', { name: 'Show subtitles earlier' })).toBeEnabled();

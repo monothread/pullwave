@@ -153,7 +153,7 @@ export function PlayerSettings({ open, onOpenChange, subtitles, selectedSubtitle
                                         disabled={selectedSubtitle === null}
                                         groupClassName="player__size"
                                         buttonClassName="player__button"
-                                        valueClassName="player__time player__offset-value"
+                                        valueClassName="player__time"
                                     />
                                 </SettingRow>
                             )}

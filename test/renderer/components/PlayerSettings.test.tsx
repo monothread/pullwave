@@ -269,7 +269,7 @@ describe('PlayerSettings', () => {
         const reset = vi.fn();
         setup({ offset: makeOffset({ offset: 0.2, step, reset }) });
         const group = screen.getByRole('group', { name: 'Subtitle timing' });
-        expect(within(group).getByText('+0.2s')).toHaveClass('player__time', 'player__offset-value');
+        expect(within(group).getByText('+0.2s')).toHaveClass('player__time');
         await user.click(within(group).getByRole('button', { name: 'Show subtitles later' }));
         await user.click(within(group).getByRole('button', { name: 'Show subtitles earlier' }));
         await user.click(within(group).getByRole('button', { name: 'Reset subtitle timing' }));

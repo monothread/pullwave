@@ -19,6 +19,18 @@ export function SubtitleOffsetControl({ subtitleOffset, disabled = false, groupC
     return (
         <span className={groupClassName} role="group" aria-label={t('anime.player.subtitleTiming')}>
             <button
+                type="button"
+                className={buttonClassName}
+                aria-label={t('anime.player.subtitleTimingReset')}
+                disabled={disabled || subtitleOffset.offset === DEFAULT_SUBTITLE_OFFSET}
+                onClick={() => {
+                    subtitleOffset.reset();
+                    earlierRef.current?.focus();
+                }}
+            >
+                ↺
+            </button>
+            <button
                 ref={earlierRef}
                 type="button"
                 className={buttonClassName}
@@ -52,18 +64,6 @@ export function SubtitleOffsetControl({ subtitleOffset, disabled = false, groupC
                 }}
             >
                 +
-            </button>
-            <button
-                type="button"
-                className={buttonClassName}
-                aria-label={t('anime.player.subtitleTimingReset')}
-                disabled={disabled || subtitleOffset.offset === DEFAULT_SUBTITLE_OFFSET}
-                onClick={() => {
-                    subtitleOffset.reset();
-                    earlierRef.current?.focus();
-                }}
-            >
-                ↺
             </button>
         </span>
     );

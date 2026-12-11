@@ -947,6 +947,7 @@ body::after {
 .player__select option { background: var(--panel); color: var(--text); }
 
 .player__size { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.player__size .player__button { width: 34px; padding: 0; letter-spacing: 0; }
 
 .player__settings {
     position: absolute;
@@ -1042,7 +1043,7 @@ body::after {
 .player__button:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
 
 .player__time { min-width: 44px; font-size: 12px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
-.player__time.player__offset-value { min-width: 54px; white-space: nowrap; }
+.player__size .player__time { min-width: 54px; white-space: nowrap; }
 
 .player__range {
     --progress: 0%;
