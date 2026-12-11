@@ -35,6 +35,10 @@ const FFMPEG_SOURCE_MARKER = join(BIN_DIR, '.ffmpeg-source');
 
 const YTDLP_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
 const DENO_BASE = 'https://github.com/denoland/deno/releases/latest/download';
+const FFMPEG_BASE = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest';
+const FFMPEG_CHECKSUMS = { algorithm: 'sha256', checksumsUrl: `${FFMPEG_BASE}/checksums.sha256`, length: 64 };
+const FFMPEG_LIBRARIES_IN_LIB_FOLDER = 'lib-folder';
+const FFMPEG_LIBRARIES_BESIDE_EXECUTABLES = 'beside-executables';
 
 const TARGETS = {
     linux: {
@@ -42,20 +46,20 @@ const TARGETS = {
         ytdlpFile: 'yt-dlp',
         denoArchive: 'deno-x86_64-unknown-linux-gnu.zip',
         denoFile: 'deno',
-        ffmpegUrl: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-linux64-gpl-shared-9.0.tar.xz',
-        ffmpegHash: { algorithm: 'sha256', checksumsUrl: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256', length: 64 },
+        ffmpegUrl: `${FFMPEG_BASE}/ffmpeg-n9.0-latest-linux64-gpl-shared-9.0.tar.xz`,
+        ffmpegHash: FFMPEG_CHECKSUMS,
         ffmpegFiles: ['ffmpeg', 'ffprobe'],
-        ffmpegLibraries: true
+        ffmpegLibraries: FFMPEG_LIBRARIES_IN_LIB_FOLDER
     },
     win32: {
         ytdlpAsset: 'yt-dlp.exe',
         ytdlpFile: 'yt-dlp.exe',
         denoArchive: 'deno-x86_64-pc-windows-msvc.zip',
         denoFile: 'deno.exe',
-        ffmpegUrl: 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
-        ffmpegHash: { algorithm: 'sha256', suffix: '.sha256', length: 64 },
+        ffmpegUrl: `${FFMPEG_BASE}/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip`,
+        ffmpegHash: FFMPEG_CHECKSUMS,
         ffmpegFiles: ['ffmpeg.exe', 'ffprobe.exe'],
-        ffmpegLibraries: false
+        ffmpegLibraries: FFMPEG_LIBRARIES_BESIDE_EXECUTABLES
     }
 };
 
@@ -238,23 +242,41 @@ async function fetchDeno(workDir) {
 
 function isFfmpegCurrent() {
     const sameSource = existsSync(FFMPEG_SOURCE_MARKER) && readFileSync(FFMPEG_SOURCE_MARKER, 'utf-8').trim() === TARGET.ffmpegUrl;
-    const hasLibraries = !TARGET.ffmpegLibraries || existsSync(LIB_DIR);
+    const hasLibraries = TARGET.ffmpegLibraries !== FFMPEG_LIBRARIES_IN_LIB_FOLDER || existsSync(LIB_DIR);
     return isPresent(...TARGET.ffmpegFiles) && sameSource && hasLibraries;
 }
 
 async function expectedFfmpegHash() {
-    const { checksumsUrl, suffix, length } = TARGET.ffmpegHash;
-    if (checksumsUrl) {
-        const fileName = TARGET.ffmpegUrl.split('/').pop();
-        const line = (await download(checksumsUrl)).toString('utf-8').split('\n').find((candidate) => {
-            return candidate.trim().endsWith(fileName);
-        });
-        if (!line) {
-            throw new Error(`${fileName} is not listed in ${checksumsUrl} (the build may have been renamed or removed)`);
-        }
-        return extractHash(line, length);
+    const { checksumsUrl, length } = TARGET.ffmpegHash;
+    const fileName = TARGET.ffmpegUrl.split('/').pop();
+    const line = (await download(checksumsUrl)).toString('utf-8').split('\n').find((candidate) => {
+        return candidate.trim().endsWith(fileName);
+    });
+    if (!line) {
+        throw new Error(`${fileName} is not listed in ${checksumsUrl} (the build may have been renamed or removed)`);
     }
-    return extractHash((await download(`${TARGET.ffmpegUrl}${suffix}`)).toString('utf-8'), length);
+    return extractHash(line, length);
+}
+
+function installFfmpegLibraryFolder(extracted) {
+    const libraries = findDirectory(extracted, 'lib');
+    if (!libraries) {
+        throw new Error('lib folder not found in the ffmpeg archive');
+    }
+    rmSync(LIB_DIR, { recursive: true, force: true });
+    cpSync(libraries, LIB_DIR, { recursive: true, verbatimSymlinks: true });
+}
+
+function installFfmpegLibrariesBesideExecutables(executablesDir) {
+    const libraries = readdirSync(executablesDir).filter((name) => {
+        return name.toLowerCase().endsWith('.dll');
+    });
+    if (libraries.length === 0) {
+        throw new Error('no .dll found beside the executables of the ffmpeg archive');
+    }
+    for (const name of libraries) {
+        installFile(join(executablesDir, name), name);
+    }
 }
 
 async function fetchFfmpeg(workDir) {
@@ -276,20 +298,19 @@ async function fetchFfmpeg(workDir) {
         mkdirSync(extracted, { recursive: true });
         execFileSync('tar', ['-xJf', archivePath, '-C', extracted]);
     }
+    let executablesDir = null;
     for (const name of TARGET.ffmpegFiles) {
         const binary = findFile(extracted, name);
         if (!binary) {
             throw new Error(`${name} not found in the ffmpeg archive`);
         }
         installFile(binary, name);
+        executablesDir = dirname(binary);
     }
-    if (TARGET.ffmpegLibraries) {
-        const libraries = findDirectory(extracted, 'lib');
-        if (!libraries) {
-            throw new Error('lib folder not found in the ffmpeg archive');
-        }
-        rmSync(LIB_DIR, { recursive: true, force: true });
-        cpSync(libraries, LIB_DIR, { recursive: true, verbatimSymlinks: true });
+    if (TARGET.ffmpegLibraries === FFMPEG_LIBRARIES_IN_LIB_FOLDER) {
+        installFfmpegLibraryFolder(extracted);
+    } else {
+        installFfmpegLibrariesBesideExecutables(executablesDir);
     }
     const license = findFile(extracted, 'GPLv3.txt') ?? findFile(extracted, 'LICENSE.txt') ?? findFile(extracted, 'LICENSE');
     if (license) {
