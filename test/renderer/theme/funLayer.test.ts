@@ -71,7 +71,7 @@ describe('bp-fun.css: the rules of the project', () => {
                 return value === undefined ? [] : animationNames(value);
             });
         });
-        expect(used.length).toBe(15);
+        expect(used.length).toBe(16);
         used.forEach((name) => {
             expect(keyframesNamed(name), name).toBe(true);
         });
@@ -350,6 +350,18 @@ describe('bp-fun.css: the player', () => {
 
     it('says where the episode picked up for four seconds and then is gone', () => {
         expect(styleOf(sheet, '.player__resumed')).toMatchObject({ position: 'absolute', 'pointer-events': 'none', animation: 'bp-resumed 4s var(--bp-ease-out) forwards' });
+    });
+
+    it('shows the subtitle timing offset badge briefly over the video, out of the way of the mouse', () => {
+        expect(styleOf(sheet, '.player__subtitle-offset')).toMatchObject({
+            position: 'absolute',
+            top: '12px',
+            right: '12px',
+            'white-space': 'nowrap',
+            'pointer-events': 'none',
+            'font-variant-numeric': 'tabular-nums',
+            animation: 'bp-resumed 1.2s var(--bp-ease-out) forwards'
+        });
     });
 
     it('shows the panel of the next episode at once on the colour of the panels, with the cover beside the name', () => {

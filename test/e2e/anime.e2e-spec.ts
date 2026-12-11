@@ -3680,6 +3680,136 @@ test.describe('watching without downloading', () => {
         await expect(dialog.locator('video')).not.toHaveCSS('--subtitle-scale', '1');
     });
 
+    test('adjusts subtitle timing live with Settings controls and G/H shortcuts, without persisting across sessions', async () => {
+        const { page, animeDir } = session;
+        await downloadFirstEpisode(page);
+        const episodeDir = join(animeDir, 'Fake Anime', 'Season 1', 'Episode 1');
+        const videoPath = join(episodeDir, 'Fake Anime Episode 1.mp4');
+        execFileSync(FFMPEG, ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=64x64:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', videoPath], { stdio: 'pipe' });
+        const subtitlePath = join(episodeDir, 'Fake Anime Episode 1.vtt');
+        const originalVtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nFirst line\n\n00:00:05.000 --> 00:00:07.000\nSecond line\n';
+        writeFileSync(subtitlePath, originalVtt);
+
+        await page.getByRole('button', { name: 'LIBRARY', exact: true }).click();
+        await page.getByRole('button', { name: 'OPEN SERIES: Fake Anime' }).click();
+        await page.getByRole('button', { name: 'SHOW EPISODES: Fake Anime', exact: true }).click();
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Fake Anime · EP 1' });
+        await expect(dialog).toBeVisible();
+
+        const readCueTimings = async (): Promise<Array<[number, number]>> => {
+            return dialog.locator('video').evaluate((video: HTMLVideoElement) => {
+                const active = Array.from(video.textTracks).find((track) => {
+                    return track.mode === 'showing';
+                });
+                if (!active || !active.cues) {
+                    return [];
+                }
+                return Array.from(active.cues).map((cue) => {
+                    return [Math.round(cue.startTime * 1000) / 1000, Math.round(cue.endTime * 1000) / 1000];
+                });
+            });
+        };
+
+        await expect.poll(readCueTimings).toEqual([
+            [1, 3],
+            [5, 7]
+        ]);
+
+        await dialog.getByRole('button', { name: 'Settings' }).click();
+        const timing = dialog.getByRole('group', { name: 'Subtitle timing' });
+        await expect(timing).toContainText('0.0s');
+        await expect(timing.getByRole('button', { name: 'Reset subtitle timing' })).toBeDisabled();
+
+        await timing.getByRole('button', { name: 'Show subtitles later' }).click();
+        await timing.getByRole('button', { name: 'Show subtitles later' }).click();
+        await expect(timing).toContainText('+0.2s');
+        await expect.poll(readCueTimings).toEqual([
+            [1.2, 3.2],
+            [5.2, 7.2]
+        ]);
+
+        await timing.getByRole('button', { name: 'Show subtitles earlier' }).click();
+        await expect(timing).toContainText('+0.1s');
+        await expect.poll(readCueTimings).toEqual([
+            [1.1, 3.1],
+            [5.1, 7.1]
+        ]);
+
+        await dialog.getByRole('combobox', { name: 'Subtitles' }).selectOption('off');
+        await expect(timing.getByRole('button', { name: 'Show subtitles earlier' })).toBeDisabled();
+        await expect(timing.getByRole('button', { name: 'Show subtitles later' })).toBeDisabled();
+        await expect(timing.getByRole('button', { name: 'Reset subtitle timing' })).toBeDisabled();
+        await dialog.getByRole('combobox', { name: 'Subtitles' }).selectOption('default');
+        await expect(timing).toContainText('0.0s');
+        await expect.poll(readCueTimings).toEqual([
+            [1, 3],
+            [5, 7]
+        ]);
+
+        await timing.getByRole('button', { name: 'Show subtitles later' }).click();
+        await expect(timing).toContainText('+0.1s');
+        await timing.getByRole('button', { name: 'Reset subtitle timing' }).click();
+        await expect(timing).toContainText('0.0s');
+        await expect.poll(readCueTimings).toEqual([
+            [1, 3],
+            [5, 7]
+        ]);
+
+        await dialog.getByRole('button', { name: 'Settings' }).click();
+
+        const readActiveCueTexts = async (): Promise<string[]> => {
+            return dialog.locator('video').evaluate((video: HTMLVideoElement) => {
+                const active = Array.from(video.textTracks).find((track) => {
+                    return track.mode === 'showing';
+                });
+                if (!active || !active.activeCues) {
+                    return [];
+                }
+                return Array.from(active.activeCues).map((cue) => {
+                    return (cue as VTTCue).text;
+                });
+            });
+        };
+
+        await dialog.locator('video').evaluate((video: HTMLVideoElement) => {
+            video.pause();
+            video.currentTime = 1.05;
+        });
+        await expect.poll(readActiveCueTexts).toEqual(['First line']);
+
+        await page.keyboard.press('h');
+        await page.keyboard.press('h');
+        await expect(dialog.getByTestId('player-subtitle-offset')).toHaveText('Subtitles +0.2s');
+        await expect.poll(readCueTimings).toEqual([
+            [1.2, 3.2],
+            [5.2, 7.2]
+        ]);
+        await expect.poll(readActiveCueTexts).toEqual([]);
+
+        await page.keyboard.press('g');
+        await page.keyboard.press('g');
+        await page.keyboard.press('g');
+        await expect(dialog.getByTestId('player-subtitle-offset')).toHaveText('Subtitles -0.1s');
+        await expect.poll(readCueTimings).toEqual([
+            [0.9, 2.9],
+            [4.9, 6.9]
+        ]);
+        await expect.poll(readActiveCueTexts).toEqual(['First line']);
+
+        await dialog.getByRole('button', { name: 'CLOSE' }).click();
+        await expect(dialog).toBeHidden();
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        await expect(dialog).toBeVisible();
+        await expect.poll(readCueTimings).toEqual([
+            [1, 3],
+            [5, 7]
+        ]);
+        await dialog.getByRole('button', { name: 'Settings' }).click();
+        await expect(dialog.getByRole('group', { name: 'Subtitle timing' })).toContainText('0.0s');
+        expect(readFileSync(subtitlePath, 'utf-8')).toBe(originalVtt);
+    });
+
     test('says so when the source offers no subtitles for the episode that was checked', async () => {
         const { page } = session;
         await downloadFirstEpisode(page);

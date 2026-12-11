@@ -303,6 +303,25 @@
     100% { opacity: 0; transform: translate(-50%, -4px); }
 }
 
+.player__subtitle-offset {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 5;
+    padding: 6px 14px;
+    border: 1px solid var(--cyan);
+    border-radius: var(--bp-radius-pill);
+    background: color-mix(in srgb, var(--panel) 85%, transparent);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: bp-resumed 1.2s var(--bp-ease-out) forwards;
+}
+
 .player__icon--volume-low {
     font-size: 1em;
 }

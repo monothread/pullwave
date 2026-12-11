@@ -3,7 +3,7 @@ import { createRef, type RefObject } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openedPlayerSettings } from '../../helpers/playerSettings';
-import { fakeTextTrackList, type FakeTextTrack } from '../../helpers/textTracks';
+import { fakeCue, fakeTextTrackList, type FakeTextTrack } from '../../helpers/textTracks';
 import type { PlaybackRange } from '@renderer/components/playbackRange';
 import type { SubtitleManagerSetting } from '@renderer/components/PlayerSettings';
 import { VideoControls, formatClock, type SubtitleOption } from '@renderer/components/VideoControls';
@@ -1057,6 +1057,7 @@ describe('VideoControls', () => {
         expect(remove.mock.calls.map((call) => {
             return call[0];
         })).toEqual([
+            'load',
             'seeking', 'waiting', 'playing', 'seeked', 'canplay', 'emptied', 'error',
             'progress', 'timeupdate', 'seeked', 'loadedmetadata', 'durationchange', 'emptied',
             'play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked', 'ended', 'play', 'pause', 'click', 'dblclick'
@@ -1574,5 +1575,144 @@ describe('VideoControls: the picture of the preview above the timeline', () => {
         fireEvent.mouseMove(bar, { clientX: 150 });
         expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
         expect(seekPreview.calls.at(-1)).toEqual([FILE, null]);
+    });
+});
+
+describe('VideoControls subtitle timing', () => {
+    function setupWithCues(subtitles: SubtitleOption[] = OPTIONS, selected: string | null = 'default') {
+        const video = document.createElement('video');
+        Object.defineProperty(video, 'duration', { value: 120, configurable: true });
+        const englishCues = [fakeCue(1, 3), fakeCue(5, 7)];
+        const japaneseCues = [fakeCue(2, 4)];
+        const tracks: FakeTextTrack[] = [
+            { id: 'default', mode: 'showing', cues: englishCues },
+            { id: 'subtitle-Japanese', mode: 'disabled', cues: japaneseCues }
+        ];
+        Object.defineProperty(video, 'textTracks', { value: fakeTextTrackList(tracks), configurable: true });
+        const stage = document.createElement('div');
+        stage.appendChild(video);
+        document.body.appendChild(stage);
+        const ref = createRef<HTMLVideoElement>();
+        (ref as { current: HTMLVideoElement | null }).current = video;
+        const onSelectSubtitle = vi.fn();
+        const view = render(<VideoControls video={ref} subtitles={subtitles} selectedSubtitle={selected} onSelectSubtitle={onSelectSubtitle} />);
+        return { video, ref, englishCues, japaneseCues, onSelectSubtitle, ...view };
+    }
+
+    it('shifts active subtitle cues via Settings buttons and resets back to original timings', async () => {
+        const user = userEvent.setup();
+        const { englishCues, japaneseCues } = setupWithCues();
+        openedPlayerSettings();
+
+        const timing = screen.getByRole('group', { name: 'Subtitle timing' });
+        expect(within(timing).getByText('0.0s')).toBeInTheDocument();
+        expect(within(timing).getByRole('button', { name: 'Reset subtitle timing' })).toBeDisabled();
+
+        await user.click(within(timing).getByRole('button', { name: 'Show subtitles later' }));
+        await user.click(within(timing).getByRole('button', { name: 'Show subtitles later' }));
+        expect(within(timing).getByText('+0.2s')).toBeInTheDocument();
+        expect(englishCues).toEqual([
+            { startTime: 1.2, endTime: 3.2 },
+            { startTime: 5.2, endTime: 7.2 }
+        ]);
+        expect(japaneseCues).toEqual([{ startTime: 2, endTime: 4 }]);
+
+        await user.click(within(timing).getByRole('button', { name: 'Show subtitles earlier' }));
+        expect(within(timing).getByText('+0.1s')).toBeInTheDocument();
+        expect(englishCues).toEqual([
+            { startTime: 1.1, endTime: 3.1 },
+            { startTime: 5.1, endTime: 7.1 }
+        ]);
+
+        await user.click(within(timing).getByRole('button', { name: 'Reset subtitle timing' }));
+        expect(within(timing).getByText('0.0s')).toBeInTheDocument();
+        expect(englishCues).toEqual([
+            { startTime: 1, endTime: 3 },
+            { startTime: 5, endTime: 7 }
+        ]);
+    });
+
+    it('shifts active subtitle cues with G and H shortcuts, shows the OSD pill, remounts on each step, and clears it on animation end', () => {
+        const { englishCues } = setupWithCues();
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+
+        expect(fireEvent.keyDown(window, { key: 'h' })).toBe(false);
+        const firstBadge = screen.getByTestId('player-subtitle-offset');
+        expect(firstBadge).toHaveClass('player__subtitle-offset');
+        expect(firstBadge).toHaveAttribute('aria-hidden', 'true');
+        expect(firstBadge).toHaveTextContent('Subtitles +0.1s');
+        expect(englishCues).toEqual([
+            { startTime: 1.1, endTime: 3.1 },
+            { startTime: 5.1, endTime: 7.1 }
+        ]);
+
+        expect(fireEvent.keyDown(window, { key: 'g' })).toBe(false);
+        expect(fireEvent.keyDown(window, { key: 'g' })).toBe(false);
+        const nextBadge = screen.getByTestId('player-subtitle-offset');
+        expect(nextBadge).not.toBe(firstBadge);
+        expect(nextBadge).toHaveTextContent('Subtitles -0.1s');
+        expect(englishCues).toEqual([
+            { startTime: 0.9, endTime: 2.9 },
+            { startTime: 4.9, endTime: 6.9 }
+        ]);
+
+        ['animationend', 'webkitAnimationEnd'].forEach((name) => {
+            fireEvent(nextBadge, new Event(name, { bubbles: true }));
+        });
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+    });
+
+    it('ignores G and H when no subtitle is selected, when no subtitles exist, or inside a form input', () => {
+        const first = setupWithCues(OPTIONS, null);
+        expect(fireEvent.keyDown(window, { key: 'h' })).toBe(true);
+        expect(fireEvent.keyDown(window, { key: 'g' })).toBe(true);
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+        expect(first.englishCues).toEqual([
+            { startTime: 1, endTime: 3 },
+            { startTime: 5, endTime: 7 }
+        ]);
+        first.unmount();
+
+        const second = setupWithCues([], 'default');
+        expect(fireEvent.keyDown(window, { key: 'h' })).toBe(true);
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+        second.unmount();
+
+        const third = setupWithCues();
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        expect(fireEvent.keyDown(input, { key: 'h' })).toBe(true);
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+        expect(third.englishCues).toEqual([
+            { startTime: 1, endTime: 3 },
+            { startTime: 5, endTime: 7 }
+        ]);
+    });
+
+    it('resets the timing offset, clears the OSD pill, and restores cues when switching or toggling subtitle tracks', () => {
+        const { ref, englishCues, japaneseCues, onSelectSubtitle, rerender } = setupWithCues();
+        fireEvent.keyDown(window, { key: 'h' });
+        fireEvent.keyDown(window, { key: 'h' });
+        expect(screen.getByTestId('player-subtitle-offset')).toHaveTextContent('Subtitles +0.2s');
+        expect(englishCues).toEqual([
+            { startTime: 1.2, endTime: 3.2 },
+            { startTime: 5.2, endTime: 7.2 }
+        ]);
+
+        rerender(<VideoControls video={ref} subtitles={OPTIONS} selectedSubtitle="subtitle-Japanese" onSelectSubtitle={onSelectSubtitle} />);
+        expect(screen.queryByTestId('player-subtitle-offset')).not.toBeInTheDocument();
+        expect(englishCues).toEqual([
+            { startTime: 1, endTime: 3 },
+            { startTime: 5, endTime: 7 }
+        ]);
+        expect(japaneseCues).toEqual([{ startTime: 2, endTime: 4 }]);
+
+        rerender(<VideoControls video={ref} subtitles={OPTIONS} selectedSubtitle="default" onSelectSubtitle={onSelectSubtitle} />);
+        expect(englishCues).toEqual([
+            { startTime: 1, endTime: 3 },
+            { startTime: 5, endTime: 7 }
+        ]);
+        openedPlayerSettings();
+        expect(within(screen.getByRole('group', { name: 'Subtitle timing' })).getByText('0.0s')).toBeInTheDocument();
     });
 });

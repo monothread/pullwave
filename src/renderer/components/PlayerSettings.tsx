@@ -1,7 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import type { SubtitleOffset } from '../hooks/useSubtitleOffset';
 import type { SubtitleStyle } from '../hooks/useSubtitleStyle';
 import { useTranslator } from '../i18n/useTranslator';
 import { PlayerIcon } from './PlayerIcon';
+import { SubtitleOffsetControl } from './SubtitleOffsetControl';
 import { SubtitleSizeControl } from './SubtitleSizeControl';
 
 export interface SubtitleOption {
@@ -18,6 +20,7 @@ interface PlayerSettingsProps {
     selectedSubtitle: string | null;
     onSelectSubtitle: (id: string | null) => void;
     subtitleStyle: SubtitleStyle;
+    subtitleOffset?: SubtitleOffset;
     autoNext?: AutoNextSetting;
     onManageSubtitles?: () => void;
 }
@@ -57,7 +60,7 @@ export function hasPlayerSettings(subtitles: readonly SubtitleOption[], autoNext
     return subtitles.length > 0 || autoNext !== undefined || subtitleManager !== undefined;
 }
 
-export function PlayerSettings({ open, onOpenChange, subtitles, selectedSubtitle, onSelectSubtitle, subtitleStyle, autoNext, onManageSubtitles }: PlayerSettingsProps) {
+export function PlayerSettings({ open, onOpenChange, subtitles, selectedSubtitle, onSelectSubtitle, subtitleStyle, subtitleOffset, autoNext, onManageSubtitles }: PlayerSettingsProps) {
     const t = useTranslator();
     const root = useRef<HTMLSpanElement>(null);
 
@@ -143,6 +146,17 @@ export function PlayerSettings({ open, onOpenChange, subtitles, selectedSubtitle
                             <SettingRow label={t('anime.player.subtitleSize')}>
                                 <SubtitleSizeControl subtitleStyle={subtitleStyle} groupClassName="player__size" buttonClassName="player__button" valueClassName="player__time" />
                             </SettingRow>
+                            {subtitleOffset !== undefined && (
+                                <SettingRow label={t('anime.player.subtitleTiming')}>
+                                    <SubtitleOffsetControl
+                                        subtitleOffset={subtitleOffset}
+                                        disabled={selectedSubtitle === null}
+                                        groupClassName="player__size"
+                                        buttonClassName="player__button"
+                                        valueClassName="player__time player__offset-value"
+                                    />
+                                </SettingRow>
+                            )}
                         </>
                     )}
                     {onManageSubtitles !== undefined && (

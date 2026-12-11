@@ -1,4 +1,4 @@
-export type PlayerShortcut = 'toggle-play' | 'seek-forward' | 'seek-backward' | 'volume-up' | 'volume-down';
+export type PlayerShortcut = 'toggle-play' | 'seek-forward' | 'seek-backward' | 'volume-up' | 'volume-down' | 'subtitle-earlier' | 'subtitle-later';
 
 export const SEEK_STEP_SECONDS = 5;
 export const VOLUME_STEP = 0.05;
@@ -8,14 +8,19 @@ const SHORTCUT_BY_KEY: Readonly<Record<string, PlayerShortcut>> = {
     ArrowRight: 'seek-forward',
     ArrowLeft: 'seek-backward',
     ArrowUp: 'volume-up',
-    ArrowDown: 'volume-down'
+    ArrowDown: 'volume-down',
+    g: 'subtitle-earlier',
+    G: 'subtitle-earlier',
+    h: 'subtitle-later',
+    H: 'subtitle-later'
 };
 
 const SEEK_SLIDER_CLASS = 'player__seek';
 
 const BUTTON_PANELS_SELECTOR = '.player__settings, .player__manager, .player__auto-next';
+const SUBTITLE_SHORTCUT_BLOCKED_SELECTOR = '.modal, .player__auto-next';
 
-function ownsKey(target: EventTarget | null, key: string): boolean {
+function ownsKey(target: EventTarget | null, key: string, shortcut: PlayerShortcut): boolean {
     if (!(target instanceof HTMLElement)) {
         return false;
     }
@@ -23,6 +28,9 @@ function ownsKey(target: EventTarget | null, key: string): boolean {
         return false;
     }
     if (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
+        return true;
+    }
+    if ((shortcut === 'subtitle-earlier' || shortcut === 'subtitle-later') && target.closest(SUBTITLE_SHORTCUT_BLOCKED_SELECTOR) !== null) {
         return true;
     }
     return key === ' ' && target instanceof HTMLButtonElement && target.closest(BUTTON_PANELS_SELECTOR) !== null;
@@ -33,7 +41,7 @@ export function shortcutOf(event: KeyboardEvent): PlayerShortcut | null {
         return null;
     }
     const shortcut = SHORTCUT_BY_KEY[event.key] ?? null;
-    if (shortcut === null || ownsKey(event.target, event.key)) {
+    if (shortcut === null || ownsKey(event.target, event.key, shortcut)) {
         return null;
     }
     return shortcut;

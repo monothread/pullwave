@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import type { Mock } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { hasPlayerSettings, PlayerSettings, SUBTITLES_OFF, type SubtitleManagerSetting, type SubtitleOption } from '@renderer/components/PlayerSettings';
+import type { SubtitleOffset } from '@renderer/hooks/useSubtitleOffset';
 import type { SubtitleStyle } from '@renderer/hooks/useSubtitleStyle';
 
 const OPTIONS: SubtitleOption[] = [
@@ -14,16 +15,36 @@ function makeStyle(overrides: Partial<SubtitleStyle> = {}): SubtitleStyle {
     return { scale: 1, resize: vi.fn(), ...overrides };
 }
 
+function makeOffset(overrides: Partial<SubtitleOffset> = {}): SubtitleOffset {
+    return {
+        offset: 0,
+        step: vi.fn(() => {
+            return 0;
+        }),
+        reset: vi.fn(),
+        ...overrides
+    };
+}
+
 interface Props {
     open: boolean;
     selected: string | null;
     style: SubtitleStyle;
+    offset?: SubtitleOffset;
     onOpenChange: Mock<(open: boolean) => void>;
     onSelectSubtitle: Mock<(id: string | null) => void>;
 }
 
 function setup(overrides: Partial<Props> = {}): Props {
-    const props: Props = { open: true, selected: 'default', style: makeStyle(), onOpenChange: vi.fn<(open: boolean) => void>(), onSelectSubtitle: vi.fn<(id: string | null) => void>(), ...overrides };
+    const props: Props = {
+        open: true,
+        selected: 'default',
+        style: makeStyle(),
+        offset: makeOffset(),
+        onOpenChange: vi.fn<(open: boolean) => void>(),
+        onSelectSubtitle: vi.fn<(id: string | null) => void>(),
+        ...overrides
+    };
     render(
         <PlayerSettings
             open={props.open}
@@ -32,6 +53,7 @@ function setup(overrides: Partial<Props> = {}): Props {
             selectedSubtitle={props.selected}
             onSelectSubtitle={props.onSelectSubtitle}
             subtitleStyle={props.style}
+            subtitleOffset={props.offset}
         />
     );
     return props;
@@ -238,6 +260,35 @@ describe('PlayerSettings', () => {
         expect(screen.queryByRole('combobox', { name: 'Subtitle color' })).not.toBeInTheDocument();
         expect(screen.queryByRole('combobox', { name: 'Subtitle background' })).not.toBeInTheDocument();
     });
+
+    it('shows the subtitle timing control and delegates earlier, later, and reset clicks', async () => {
+        const user = userEvent.setup();
+        const step = vi.fn(() => {
+            return 0.2;
+        });
+        const reset = vi.fn();
+        setup({ offset: makeOffset({ offset: 0.2, step, reset }) });
+        const group = screen.getByRole('group', { name: 'Subtitle timing' });
+        expect(within(group).getByText('+0.2s')).toHaveClass('player__time', 'player__offset-value');
+        await user.click(within(group).getByRole('button', { name: 'Show subtitles later' }));
+        await user.click(within(group).getByRole('button', { name: 'Show subtitles earlier' }));
+        await user.click(within(group).getByRole('button', { name: 'Reset subtitle timing' }));
+        expect(step.mock.calls).toEqual([[1], [-1]]);
+        expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables the subtitle timing buttons when subtitles are turned off', () => {
+        setup({ selected: null, offset: makeOffset({ offset: 0.5 }) });
+        const group = screen.getByRole('group', { name: 'Subtitle timing' });
+        expect(within(group).getByRole('button', { name: 'Show subtitles earlier' })).toBeDisabled();
+        expect(within(group).getByRole('button', { name: 'Show subtitles later' })).toBeDisabled();
+        expect(within(group).getByRole('button', { name: 'Reset subtitle timing' })).toBeDisabled();
+    });
+
+    it('hides the subtitle timing control when subtitleOffset is not provided', () => {
+        setup({ offset: undefined });
+        expect(screen.queryByRole('group', { name: 'Subtitle timing' })).not.toBeInTheDocument();
+    });
 });
 
 describe('PlayerSettings: the next episode that starts by itself', () => {
@@ -274,10 +325,22 @@ describe('PlayerSettings: the next episode that starts by itself', () => {
     });
 
     it('shows only the switch when there are no subtitles', () => {
-        renderWith(true, []);
+        render(
+            <PlayerSettings
+                open
+                onOpenChange={vi.fn()}
+                subtitles={[]}
+                selectedSubtitle="default"
+                onSelectSubtitle={vi.fn()}
+                subtitleStyle={makeStyle()}
+                subtitleOffset={makeOffset()}
+                autoNext={{ enabled: true, onToggle: vi.fn() }}
+            />
+        );
         expect(screen.getByRole('switch', { name: 'Next episode automatically' })).toBeInTheDocument();
         expect(screen.queryByRole('combobox', { name: 'Subtitles' })).not.toBeInTheDocument();
         expect(screen.queryByRole('group', { name: 'Subtitle size' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('group', { name: 'Subtitle timing' })).not.toBeInTheDocument();
     });
 });
 

@@ -1,6 +1,16 @@
+export interface FakeTextTrackCue {
+    startTime: number;
+    endTime: number;
+}
+
 export interface FakeTextTrack {
     id: string;
     mode: TextTrackMode;
+    cues?: FakeTextTrackCue[] | null;
+}
+
+export function fakeCue(startTime: number, endTime: number): FakeTextTrackCue {
+    return { startTime, endTime };
 }
 
 export type FakeTextTrackList = FakeTextTrack[] & Pick<EventTarget, 'addEventListener' | 'removeEventListener' | 'dispatchEvent'>;

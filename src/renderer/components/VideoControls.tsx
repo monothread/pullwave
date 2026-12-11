@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useFullscreenIdle } from '../hooks/useFullscreenIdle';
+import { useSubtitleOffset } from '../hooks/useSubtitleOffset';
 import { useSubtitleStyle } from '../hooks/useSubtitleStyle';
 import { useSeekPreview } from '../hooks/useSeekPreview';
 import { useVideoBuffer } from '../hooks/useVideoBuffer';
@@ -12,6 +13,7 @@ import { atRangeEnd, mediaTimeOf, outsideRange, rangeLength, timeInRange, type P
 import { PlayerIcon, type PlayerIconName } from './PlayerIcon';
 import { previewSecondOf, type SeekPreviewSource } from './seekPreview';
 import { SeekPreviewThumb } from './SeekPreviewThumb';
+import { formatSubtitleOffset } from './subtitleOffset';
 
 export type { SubtitleOption } from './PlayerSettings';
 
@@ -66,6 +68,12 @@ interface SkipFlash extends SkipFlashDirection {
     id: number;
 }
 
+interface OffsetBubble {
+    trackId: string | null;
+    offset: number;
+    id: number;
+}
+
 function volumeIconOf(silent: boolean, volume: number): PlayerIconName {
     if (silent) {
         return 'mute';
@@ -110,7 +118,9 @@ function steppedVolume(value: number): number {
     return Math.round(clamp(value, 0, 1) * 100) / 100;
 }
 
-function runShortcut(element: HTMLVideoElement, shortcut: PlayerShortcut, range: PlaybackRange | undefined): void {
+type MediaShortcut = Exclude<PlayerShortcut, 'subtitle-earlier' | 'subtitle-later'>;
+
+function runShortcut(element: HTMLVideoElement, shortcut: MediaShortcut, range: PlaybackRange | undefined): void {
     const duration = Number.isFinite(element.duration) ? element.duration : 0;
     const first = range?.start ?? 0;
     const last = range?.end ?? duration;
@@ -195,12 +205,14 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const t = useTranslator();
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
+    const subtitleOffset = useSubtitleOffset(video, selectedSubtitle);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [managerOpen, setManagerOpen] = useState(false);
     const [hover, setHover] = useState<SeekHover | null>(null);
     const [skip, setSkip] = useState<SkipFlash | null>(null);
     const [centerFlash, setCenterFlash] = useState<CenterFlash | null>(null);
     const [volumeBubble, setVolumeBubble] = useState<VolumeBubble | null>(null);
+    const [offsetBubble, setOffsetBubble] = useState<OffsetBubble | null>(null);
     const bubbleCount = useRef(0);
     const { loading, bufferedPercent } = useVideoBuffer(video);
     const hidden = useFullscreenIdle(video) && !settingsOpen;
@@ -283,9 +295,15 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     }, [video]);
 
     const rangeRef = useRef(range);
+    const selectedSubtitleRef = useRef(selectedSubtitle);
+    const hasSubtitlesRef = useRef(subtitles.length > 0);
     useEffect(() => {
         rangeRef.current = range;
-    }, [range]);
+        selectedSubtitleRef.current = selectedSubtitle;
+        hasSubtitlesRef.current = subtitles.length > 0;
+    }, [range, selectedSubtitle, subtitles.length]);
+
+    const stepSubtitleOffset = subtitleOffset.step;
 
     useEffect(() => {
         const element = video.current;
@@ -293,6 +311,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
             return undefined;
         }
         let skipCount = 0;
+        let offsetCount = 0;
         const showVolume = (percent: number): void => {
             bubbleCount.current += 1;
             setVolumeBubble({ percent: Math.round(percent), id: bubbleCount.current });
@@ -300,6 +319,17 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
         const onKeyDown = (event: globalThis.KeyboardEvent): void => {
             const shortcut = shortcutOf(event);
             if (shortcut === null) {
+                return;
+            }
+            if (shortcut === 'subtitle-earlier' || shortcut === 'subtitle-later') {
+                const trackId = selectedSubtitleRef.current;
+                if (!hasSubtitlesRef.current || trackId === null) {
+                    return;
+                }
+                event.preventDefault();
+                const next = stepSubtitleOffset(shortcut === 'subtitle-later' ? 1 : -1);
+                offsetCount += 1;
+                setOffsetBubble({ trackId, offset: next, id: offsetCount });
                 return;
             }
             event.preventDefault();
@@ -324,7 +354,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
             window.removeEventListener('keydown', onKeyDown);
             window.removeEventListener('keyup', onKeyUp);
         };
-    }, [video]);
+    }, [video, stepSubtitleOffset]);
 
     useEffect(() => {
         const element = video.current;
@@ -432,6 +462,19 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                     {centerFlash.kind === 'play' ? '▶' : '❚❚'}
                 </span>
             )}
+            {offsetBubble !== null && offsetBubble.trackId === selectedSubtitle && (
+                <span
+                    key={offsetBubble.id}
+                    className="player__subtitle-offset"
+                    aria-hidden="true"
+                    data-testid="player-subtitle-offset"
+                    onAnimationEnd={() => {
+                        setOffsetBubble(null);
+                    }}
+                >
+                    {t('anime.player.subtitleOffsetOsd', { offset: formatSubtitleOffset(offsetBubble.offset) })}
+                </span>
+            )}
             <div className="player__controls" data-playing={!state.paused} data-hidden={hidden}>
                 <button
                     type="button"
@@ -517,6 +560,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                         selectedSubtitle={selectedSubtitle}
                         onSelectSubtitle={onSelectSubtitle}
                         subtitleStyle={subtitleStyle}
+                        subtitleOffset={subtitleOffset}
                         autoNext={autoNext}
                         onManageSubtitles={
                             subtitleManager === undefined
