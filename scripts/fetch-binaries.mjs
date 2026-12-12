@@ -242,10 +242,26 @@ function isFfmpegBuildUrl(url) {
     return url.startsWith(`${FFMPEG_BASE}/`) && TARGET.ffmpegAsset.test(url.slice(FFMPEG_BASE.length + 1));
 }
 
+function readFfmpegMarker() {
+    if (!existsSync(FFMPEG_SOURCE_MARKER)) {
+        return null;
+    }
+    const [url, ...libraries] = readFileSync(FFMPEG_SOURCE_MARKER, 'utf-8').split('\n').map((line) => {
+        return line.trim();
+    }).filter((line) => {
+        return line.length > 0;
+    });
+    return url === undefined ? null : { url, libraries };
+}
+
 function isFfmpegCurrent() {
-    const sameKind = existsSync(FFMPEG_SOURCE_MARKER) && isFfmpegBuildUrl(readFileSync(FFMPEG_SOURCE_MARKER, 'utf-8').trim());
-    const hasLibraries = TARGET.ffmpegLibraries !== FFMPEG_LIBRARIES_IN_LIB_FOLDER || existsSync(LIB_DIR);
-    return isPresent(...TARGET.ffmpegFiles) && sameKind && hasLibraries;
+    const marker = readFfmpegMarker();
+    if (marker === null || !isFfmpegBuildUrl(marker.url) || marker.libraries.length === 0) {
+        return false;
+    }
+    return isPresent(...TARGET.ffmpegFiles) && marker.libraries.every((library) => {
+        return existsSync(join(BIN_DIR, library));
+    });
 }
 
 async function newestFfmpegBuild() {
@@ -274,6 +290,9 @@ function installFfmpegLibraryFolder(extracted) {
     }
     rmSync(LIB_DIR, { recursive: true, force: true });
     cpSync(libraries, LIB_DIR, { recursive: true, verbatimSymlinks: true });
+    return readdirSync(LIB_DIR).map((name) => {
+        return `../lib/${name}`;
+    });
 }
 
 function removeLibrariesBesideExecutables() {
@@ -295,6 +314,7 @@ function installFfmpegLibrariesBesideExecutables(executablesDir) {
     for (const name of libraries) {
         installFile(join(executablesDir, name), name);
     }
+    return libraries;
 }
 
 async function fetchFfmpeg(workDir) {
@@ -315,6 +335,7 @@ async function fetchFfmpeg(workDir) {
         mkdirSync(extracted, { recursive: true });
         execFileSync('tar', ['-xJf', archivePath, '-C', extracted]);
     }
+    rmSync(FFMPEG_SOURCE_MARKER, { force: true });
     let executablesDir = null;
     for (const name of TARGET.ffmpegFiles) {
         const binary = findFile(extracted, name);
@@ -324,16 +345,14 @@ async function fetchFfmpeg(workDir) {
         installFile(binary, name);
         executablesDir = dirname(binary);
     }
-    if (TARGET.ffmpegLibraries === FFMPEG_LIBRARIES_IN_LIB_FOLDER) {
-        installFfmpegLibraryFolder(extracted);
-    } else {
-        installFfmpegLibrariesBesideExecutables(executablesDir);
-    }
+    const libraries = TARGET.ffmpegLibraries === FFMPEG_LIBRARIES_IN_LIB_FOLDER
+        ? installFfmpegLibraryFolder(extracted)
+        : installFfmpegLibrariesBesideExecutables(executablesDir);
     const license = findFile(extracted, 'GPLv3.txt') ?? findFile(extracted, 'LICENSE.txt') ?? findFile(extracted, 'LICENSE');
     if (license) {
         copyFileSync(license, join(BIN_DIR, 'ffmpeg-GPLv3.txt'));
     }
-    writeFileSync(FFMPEG_SOURCE_MARKER, `${build.url}\n`);
+    writeFileSync(FFMPEG_SOURCE_MARKER, `${[build.url, ...libraries].join('\n')}\n`);
 }
 
 function expectedAniMarker() {
