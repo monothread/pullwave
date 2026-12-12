@@ -36,7 +36,7 @@ const FFMPEG_SOURCE_MARKER = join(BIN_DIR, '.ffmpeg-source');
 const YTDLP_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
 const DENO_BASE = 'https://github.com/denoland/deno/releases/latest/download';
 const FFMPEG_BASE = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest';
-const FFMPEG_CHECKSUMS = { algorithm: 'sha256', checksumsUrl: `${FFMPEG_BASE}/checksums.sha256`, length: 64 };
+const FFMPEG_CHECKSUMS_URL = `${FFMPEG_BASE}/checksums.sha256`;
 const FFMPEG_LIBRARIES_IN_LIB_FOLDER = 'lib-folder';
 const FFMPEG_LIBRARIES_BESIDE_EXECUTABLES = 'beside-executables';
 
@@ -46,8 +46,7 @@ const TARGETS = {
         ytdlpFile: 'yt-dlp',
         denoArchive: 'deno-x86_64-unknown-linux-gnu.zip',
         denoFile: 'deno',
-        ffmpegUrl: `${FFMPEG_BASE}/ffmpeg-n9.0-latest-linux64-gpl-shared-9.0.tar.xz`,
-        ffmpegHash: FFMPEG_CHECKSUMS,
+        ffmpegAsset: /^ffmpeg-n(\d{1,3})\.(\d{1,3})-latest-linux64-gpl-shared-\d{1,3}\.\d{1,3}\.tar\.xz$/,
         ffmpegFiles: ['ffmpeg', 'ffprobe'],
         ffmpegLibraries: FFMPEG_LIBRARIES_IN_LIB_FOLDER
     },
@@ -56,8 +55,7 @@ const TARGETS = {
         ytdlpFile: 'yt-dlp.exe',
         denoArchive: 'deno-x86_64-pc-windows-msvc.zip',
         denoFile: 'deno.exe',
-        ffmpegUrl: `${FFMPEG_BASE}/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip`,
-        ffmpegHash: FFMPEG_CHECKSUMS,
+        ffmpegAsset: /^ffmpeg-n(\d{1,3})\.(\d{1,3})-latest-win64-gpl-shared-\d{1,3}\.\d{1,3}\.zip$/,
         ffmpegFiles: ['ffmpeg.exe', 'ffprobe.exe'],
         ffmpegLibraries: FFMPEG_LIBRARIES_BESIDE_EXECUTABLES
     }
@@ -240,22 +238,33 @@ async function fetchDeno(workDir) {
     installFile(binary, TARGET.denoFile);
 }
 
-function isFfmpegCurrent() {
-    const sameSource = existsSync(FFMPEG_SOURCE_MARKER) && readFileSync(FFMPEG_SOURCE_MARKER, 'utf-8').trim() === TARGET.ffmpegUrl;
-    const hasLibraries = TARGET.ffmpegLibraries !== FFMPEG_LIBRARIES_IN_LIB_FOLDER || existsSync(LIB_DIR);
-    return isPresent(...TARGET.ffmpegFiles) && sameSource && hasLibraries;
+function isFfmpegBuildUrl(url) {
+    return url.startsWith(`${FFMPEG_BASE}/`) && TARGET.ffmpegAsset.test(url.slice(FFMPEG_BASE.length + 1));
 }
 
-async function expectedFfmpegHash() {
-    const { checksumsUrl, length } = TARGET.ffmpegHash;
-    const fileName = TARGET.ffmpegUrl.split('/').pop();
-    const line = (await download(checksumsUrl)).toString('utf-8').split('\n').find((candidate) => {
-        return candidate.trim().endsWith(fileName);
-    });
-    if (!line) {
-        throw new Error(`${fileName} is not listed in ${checksumsUrl} (the build may have been renamed or removed)`);
+function isFfmpegCurrent() {
+    const sameKind = existsSync(FFMPEG_SOURCE_MARKER) && isFfmpegBuildUrl(readFileSync(FFMPEG_SOURCE_MARKER, 'utf-8').trim());
+    const hasLibraries = TARGET.ffmpegLibraries !== FFMPEG_LIBRARIES_IN_LIB_FOLDER || existsSync(LIB_DIR);
+    return isPresent(...TARGET.ffmpegFiles) && sameKind && hasLibraries;
+}
+
+async function newestFfmpegBuild() {
+    let newest = null;
+    for (const line of (await download(FFMPEG_CHECKSUMS_URL)).toString('utf-8').split('\n')) {
+        const [sha256, name] = line.trim().split(/\s+/);
+        const branch = name === undefined ? null : TARGET.ffmpegAsset.exec(name);
+        if (branch === null || !/^[0-9a-f]{64}$/i.test(sha256)) {
+            continue;
+        }
+        const order = Number(branch[1]) * 1000 + Number(branch[2]);
+        if (newest === null || order > newest.order) {
+            newest = { url: `${FFMPEG_BASE}/${name}`, sha256, order };
+        }
     }
-    return extractHash(line, length);
+    if (newest === null) {
+        throw new Error(`No ${PLATFORM} build of ffmpeg is listed in ${FFMPEG_CHECKSUMS_URL}`);
+    }
+    return newest;
 }
 
 function installFfmpegLibraryFolder(extracted) {
@@ -267,7 +276,16 @@ function installFfmpegLibraryFolder(extracted) {
     cpSync(libraries, LIB_DIR, { recursive: true, verbatimSymlinks: true });
 }
 
+function removeLibrariesBesideExecutables() {
+    for (const name of readdirSync(BIN_DIR)) {
+        if (name.toLowerCase().endsWith('.dll')) {
+            rmSync(join(BIN_DIR, name), { force: true });
+        }
+    }
+}
+
 function installFfmpegLibrariesBesideExecutables(executablesDir) {
+    removeLibrariesBesideExecutables();
     const libraries = readdirSync(executablesDir).filter((name) => {
         return name.toLowerCase().endsWith('.dll');
     });
@@ -284,11 +302,10 @@ async function fetchFfmpeg(workDir) {
         return;
     }
     console.log('> ffmpeg + ffprobe');
-    const { algorithm } = TARGET.ffmpegHash;
-    const expected = await expectedFfmpegHash();
-    const archive = await download(TARGET.ffmpegUrl);
-    verify(algorithm, archive, expected, 'ffmpeg');
-    const isZip = TARGET.ffmpegUrl.endsWith('.zip');
+    const build = await newestFfmpegBuild();
+    const archive = await download(build.url);
+    verify('sha256', archive, build.sha256, 'ffmpeg');
+    const isZip = build.url.endsWith('.zip');
     const archivePath = join(workDir, isZip ? 'ffmpeg.zip' : 'ffmpeg.tar.xz');
     writeFileSync(archivePath, archive);
     const extracted = join(workDir, 'ffmpeg');
@@ -316,7 +333,7 @@ async function fetchFfmpeg(workDir) {
     if (license) {
         copyFileSync(license, join(BIN_DIR, 'ffmpeg-GPLv3.txt'));
     }
-    writeFileSync(FFMPEG_SOURCE_MARKER, `${TARGET.ffmpegUrl}\n`);
+    writeFileSync(FFMPEG_SOURCE_MARKER, `${build.url}\n`);
 }
 
 function expectedAniMarker() {
