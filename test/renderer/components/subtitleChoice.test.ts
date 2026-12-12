@@ -157,7 +157,8 @@ describe('importFailureKey', () => {
         ['unsupported', 'anime.player.subtitleError.unsupported'],
         ['too-large', 'anime.player.subtitleError.too-large'],
         ['unreadable', 'anime.player.subtitleError.unreadable'],
-        ['missing', 'anime.player.subtitleError.missing']
+        ['missing', 'anime.player.subtitleError.missing'],
+        ['busy', 'anime.player.subtitleError.busy']
     ] as const)('gives the message of %s', (reason, key) => {
         expect(importFailureKey(reason)).toBe(key);
     });

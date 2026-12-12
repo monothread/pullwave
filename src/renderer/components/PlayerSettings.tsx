@@ -34,6 +34,7 @@ export interface SubtitleManagerSetting {
     loaded: boolean;
     hasSubtitles: boolean;
     checking: boolean;
+    loadBlocked?: boolean;
     failure: string | null;
     translatedSubtitles?: readonly SubtitleOption[];
     onLoad: () => void;

@@ -347,7 +347,7 @@ export const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
 
 export type AnimeSubtitleImportResponse =
     | { ok: true; tracks: AnimeSubtitleTrack[]; imported: AnimeSubtitleTrack }
-    | { ok: false; reason: 'cancelled' | 'unsupported' | 'too-large' | 'unreadable' | 'missing' };
+    | { ok: false; reason: 'cancelled' | 'unsupported' | 'too-large' | 'unreadable' | 'missing' | 'busy' };
 
 export type AnimeSubtitleDeleteResponse =
     | { ok: true; tracks: AnimeSubtitleTrack[] }
@@ -410,7 +410,7 @@ export interface SubtitleTranslatableResponse {
     episodeIds: number[];
 }
 
-export type SubtitleTranslationStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'skipped';
+export type SubtitleTranslationStatus = 'queued' | 'running' | 'paused' | 'done' | 'error' | 'cancelled' | 'skipped';
 
 export interface SubtitleTranslationJob {
     episodeId: number;
@@ -465,6 +465,12 @@ export interface SubtitleGenerateRequest {
 
 export type SubtitleGeneratePlan = 'transcribe' | 'direct' | 'transcribe-translate';
 
+export type SubtitleGenerateSetupRequest = Omit<SubtitleGenerateRequest, 'episodeId'>;
+
+export interface SubtitleGenerateManyRequest extends SubtitleGenerateSetupRequest {
+    episodeIds: number[];
+}
+
 export function isSpokenLanguage(audioLanguage: TranscriptionLanguage, language: TranslationLanguage): boolean {
     return audioLanguage === language || (audioLanguage === 'Portuguese' && language === 'Portuguese (Brazil)');
 }
@@ -490,9 +496,19 @@ export type SubtitleGenerateFailure =
     | 'no-audio'
     | 'no-speech'
     | 'extract-failed'
+    | 'no-ffmpeg'
     | 'unreadable'
     | 'busy'
     | 'cancelled';
+
+export type SubtitleGenerateSetupGap = Extract<
+    SubtitleGenerateFailure,
+    'no-token' | 'no-model' | 'no-address' | 'no-translation-token' | 'no-translation-model' | 'no-translation-address' | 'no-ffmpeg'
+>;
+
+export type SubtitleGenerateSetupResponse = { ok: true } | { ok: false; reason: SubtitleGenerateSetupGap | 'missing' };
+
+export type SubtitleGenerateManyResponse = { ok: true; count: number } | Extract<SubtitleGenerateSetupResponse, { ok: false }>;
 
 export type SubtitleGenerateResponse =
     | { ok: true; tracks: AnimeSubtitleTrack[]; generated: AnimeSubtitleTrack }
@@ -501,7 +517,7 @@ export type SubtitleGenerateResponse =
 
 export type SubtitleGenerateEstimateResponse =
     | { ok: true; seconds: number; parts: number; approxBytes: number }
-    | { ok: false; reason: Extract<SubtitleGenerateFailure, 'missing' | 'no-audio' | 'extract-failed'> };
+    | { ok: false; reason: Extract<SubtitleGenerateFailure, 'missing' | 'no-audio' | 'extract-failed' | 'no-ffmpeg'> };
 
 export type SubtitleGenerationPhase = 'extracting' | 'sending' | 'translating' | 'saving';
 

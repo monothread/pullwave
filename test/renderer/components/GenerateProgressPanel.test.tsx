@@ -35,7 +35,8 @@ describe('GenerateProgressPanel', () => {
     describe('while the job waits for its turn', () => {
         it.each([
             ['it has not been told of yet', null],
-            ['it is queued', job({ status: 'queued' })]
+            ['it is queued', job({ status: 'queued' })],
+            ['it is paused', job({ status: 'paused' })]
         ])('says so, and shows every step as waiting, when %s', (_name, current) => {
             renderPanel({ job: current });
             expect(screen.getByText('Waiting for its turn…')).toBeInTheDocument();

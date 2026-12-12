@@ -113,6 +113,26 @@ describe('init and the subtitles being worked on', () => {
             { kind: 'translation', job: RUNNING },
             { kind: 'generation', job: MAKING }
         ]);
+        expect(useAnimeStore.getState().translationUpdates).toEqual({ 4: RUNNING });
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 9: MAKING });
+    });
+
+    it('keeps the paused and the failed subtitles made from the audio as cards, but not the translations that ended', async () => {
+        const paused: SubtitleGenerationJob = { ...MAKING, episodeId: 10, status: 'paused' };
+        const failed: SubtitleGenerationJob = { ...MAKING, episodeId: 11, status: 'error', reason: 'QUOTA_EXCEEDED: no credit' };
+        const ended: SubtitleGenerationJob = { ...MAKING, episodeId: 12, status: 'done' };
+        const failedTranslation: SubtitleTranslationJob = { ...RUNNING, episodeId: 5, status: 'error', reason: 'no-source' };
+        mock.api.getAnimeStatus.mockResolvedValue(SUPPORTED);
+        mock.api.listSubtitleJobs.mockResolvedValue({ translations: [failedTranslation], generations: [paused, failed, ended] });
+
+        await useAnimeStore.getState().init();
+
+        expect(useAnimeStore.getState().subtitleJobs).toEqual([
+            { kind: 'generation', job: paused },
+            { kind: 'generation', job: failed }
+        ]);
+        expect(useAnimeStore.getState().translationUpdates).toEqual({ 5: failedTranslation });
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 10: paused, 11: failed, 12: ended });
     });
 
     it('does not ask for them where the section does not exist', async () => {
@@ -135,8 +155,15 @@ describe('init and the subtitles being worked on', () => {
 
         mock.emitSubtitleTranslation({ ...RUNNING, status: 'done', done: 10 });
         expect(useAnimeStore.getState().subtitleJobs).toEqual([{ kind: 'generation', job: MAKING }]);
+        mock.emitSubtitleGeneration({ ...MAKING, status: 'paused' });
+        expect(useAnimeStore.getState().subtitleJobs).toEqual([{ kind: 'generation', job: { ...MAKING, status: 'paused' } }]);
         mock.emitSubtitleGeneration({ ...MAKING, status: 'error', reason: 'no-audio' });
+        expect(useAnimeStore.getState().subtitleJobs).toEqual([{ kind: 'generation', job: { ...MAKING, status: 'error', reason: 'no-audio' } }]);
+        expect(useAnimeStore.getState().translationUpdates).toEqual({ 4: { ...RUNNING, status: 'done', done: 10 } });
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 9: { ...MAKING, status: 'error', reason: 'no-audio' } });
+        mock.emitSubtitleGeneration({ ...MAKING, status: 'cancelled' });
         expect(useAnimeStore.getState().subtitleJobs).toEqual([]);
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 9: { ...MAKING, status: 'cancelled' } });
         dispose();
     });
 });
@@ -147,13 +174,15 @@ describe('cancelAllSubtitleJobs', () => {
             subtitleJobs: [
                 { kind: 'translation', job: { episodeId: 4, language: 'Spanish', status: 'running', done: 0, total: 0, reason: null } },
                 { kind: 'generation', job: { episodeId: 9, language: 'Korean', status: 'running', done: 0, total: 0, reason: null } },
-                { kind: 'generation', job: { episodeId: 11, language: 'Korean', status: 'queued', done: 0, total: 0, reason: null } }
+                { kind: 'generation', job: { episodeId: 11, language: 'Korean', status: 'queued', done: 0, total: 0, reason: null } },
+                { kind: 'generation', job: { episodeId: 12, language: 'Korean', status: 'paused', done: 0, total: 0, reason: null } },
+                { kind: 'generation', job: { episodeId: 13, language: 'Korean', status: 'error', done: 0, total: 0, reason: 'no-audio' } }
             ]
         });
         await useAnimeStore.getState().cancelAllSubtitleJobs();
         expect(mock.api.cancelAnimeSubtitleTranslation).toHaveBeenCalledTimes(1);
         expect(mock.api.cancelAnimeSubtitleTranslation).toHaveBeenCalledWith(null);
-        expect(mock.api.cancelAnimeSubtitleGeneration.mock.calls).toEqual([[9], [11]]);
+        expect(mock.api.cancelAnimeSubtitleGeneration.mock.calls).toEqual([[9], [11], [12]]);
     });
 
     it('still asks to cancel the translations when only they go on, and no subtitle made from the audio', async () => {
@@ -176,6 +205,60 @@ describe('cancelSubtitleJob', () => {
         expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
         expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledWith(9);
         expect(mock.api.cancelAnimeSubtitleTranslation).not.toHaveBeenCalled();
+    });
+});
+
+describe('the subtitles made from the audio that are paused or failed', () => {
+    const FAILED: SubtitleGenerationJob = { episodeId: 9, language: 'Korean', status: 'error', done: 0, total: 0, reason: 'no-audio' };
+    const OTHER: SubtitleGenerationJob = { episodeId: 10, language: 'Korean', status: 'running', done: 0, total: 0, reason: null };
+
+    it('continues the paused subtitle of one episode', async () => {
+        await useAnimeStore.getState().resumeSubtitleJob(9);
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledWith(9);
+    });
+
+    it('continues every paused subtitle at once', async () => {
+        await useAnimeStore.getState().resumeAllSubtitleJobs();
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledWith(null);
+    });
+
+    it('tries a failed subtitle again', async () => {
+        await useAnimeStore.getState().retrySubtitleJob(9);
+        expect(mock.api.retryAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.retryAnimeSubtitleGeneration).toHaveBeenCalledWith(9);
+    });
+
+    it('removes a failed subtitle from the cards and from what the season knows, only after the main process forgot it', async () => {
+        let forget: () => void = () => {
+            return undefined;
+        };
+        mock.api.dismissAnimeSubtitleGeneration.mockImplementation(() => {
+            return new Promise<void>((resolve) => {
+                forget = resolve;
+            });
+        });
+        useAnimeStore.setState({
+            subtitleJobs: [
+                { kind: 'translation', job: { episodeId: 9, language: 'Spanish', status: 'running', done: 0, total: 0, reason: null } },
+                { kind: 'generation', job: FAILED },
+                { kind: 'generation', job: OTHER }
+            ],
+            generationUpdates: { 9: FAILED, 10: OTHER }
+        });
+
+        const removing = useAnimeStore.getState().dismissSubtitleJob(9);
+        expect(mock.api.dismissAnimeSubtitleGeneration).toHaveBeenCalledWith(9);
+        expect(useAnimeStore.getState().subtitleJobs).toHaveLength(3);
+        forget();
+        await removing;
+
+        expect(useAnimeStore.getState().subtitleJobs).toEqual([
+            { kind: 'translation', job: { episodeId: 9, language: 'Spanish', status: 'running', done: 0, total: 0, reason: null } },
+            { kind: 'generation', job: OTHER }
+        ]);
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 10: OTHER });
     });
 });
 

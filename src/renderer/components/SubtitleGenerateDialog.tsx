@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import {
     DEFAULT_TRANSCRIPTION_LANGUAGE,
     generatePlanOf,
-    TRANSCRIPTION_LANGUAGES,
-    TRANSLATION_LANGUAGES,
     type AnimeSubtitleTrack,
     type SubtitleGenerateEstimateResponse,
     type SubtitleGenerateResponse,
@@ -12,17 +10,18 @@ import {
     type TranslationLanguage
 } from '@shared/anime';
 import type { Translator } from '@shared/i18n';
-import { speechModelOf, speechTranslatesTo } from '@shared/llm';
-import type { Settings } from '@shared/types';
+import { speechTranslatesTo } from '@shared/llm';
 import { useModalDialog } from '../hooks/useModalDialog';
 import { useTranslationTarget } from '../hooks/useTranslationTarget';
 import { useTranslator } from '../i18n/useTranslator';
+import { useAnimeStore } from '../store/animeStore';
 import { useAppStore } from '../store/appStore';
-import { SelectField } from './fields';
+import { isGenerationInQueue } from '../store/subtitleActivity';
 import { ConfirmButton } from './ConfirmButton';
 import { GenerateProgressPanel } from './GenerateProgressPanel';
+import { GenerateLanguages, SentFacts } from './GenerateSetupParts';
 import { formatBytes } from './jobStatus';
-import { generateEstimateFailureText, generateFailureText, providerName, speechProviderName } from './translateText';
+import { generateEstimateFailureText, generateFailureText } from './translateText';
 
 interface SubtitleGenerateDialogProps {
     episodeId: number;
@@ -31,43 +30,18 @@ interface SubtitleGenerateDialogProps {
     onClose: () => void;
 }
 
-interface FactsProps {
-    estimate: SubtitleGenerateEstimateResponse | null;
-    translating: boolean;
-    settings: Settings;
-    t: Translator;
-}
-
-function SentFacts({ estimate, translating, settings, t }: FactsProps) {
-    const speechModel = speechModelOf(settings.transcribeProvider, settings.transcribeModel);
-    return (
-        <section className="generate__card" aria-label={t('anime.generate.sent.title')}>
-            <span className="section-label">{t('anime.generate.sent.title')}</span>
-            <p className="generate__privacy">{t('anime.generate.sent.privacy')}</p>
-            <dl className="generate__facts">
-                <dt>{t('anime.generate.sent.audio')}</dt>
-                <dd data-testid="generate-estimate">
-                    {estimate === null && t('anime.generate.estimating')}
-                    {estimate?.ok === true &&
-                        t('anime.generate.sent.audioValue', {
-                            minutes: Math.max(1, Math.round(estimate.seconds / 60)),
-                            size: formatBytes(estimate.approxBytes),
-                            parts: estimate.parts
-                        })}
-                    {estimate?.ok === false && generateEstimateFailureText(estimate.reason, t)}
-                </dd>
-                <dt>{t('anime.generate.sent.speech')}</dt>
-                <dd>{t('anime.generate.sent.service', { provider: speechProviderName(settings.transcribeProvider, t), model: speechModel.length > 0 ? speechModel : '—' })}</dd>
-                {translating && (
-                    <>
-                        <dt>{t('anime.generate.sent.translation')}</dt>
-                        <dd>{t('anime.generate.sent.service', { provider: providerName(settings.translateProvider, t), model: settings.translateModel.length > 0 ? settings.translateModel : '—' })}</dd>
-                    </>
-                )}
-            </dl>
-            <p className="modal__hint">{t('anime.generate.sent.cost')}</p>
-        </section>
-    );
+function estimateText(estimate: SubtitleGenerateEstimateResponse | null, t: Translator): string {
+    if (estimate === null) {
+        return t('anime.generate.estimating');
+    }
+    if (!estimate.ok) {
+        return generateEstimateFailureText(estimate.reason, t);
+    }
+    return t('anime.generate.sent.audioValue', {
+        minutes: Math.max(1, Math.round(estimate.seconds / 60)),
+        size: formatBytes(estimate.approxBytes),
+        parts: estimate.parts
+    });
 }
 
 export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose }: SubtitleGenerateDialogProps) {
@@ -81,9 +55,22 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
     const [job, setJob] = useState<SubtitleGenerationJob | null>(null);
     const [failure, setFailure] = useState<Extract<SubtitleGenerateResponse, { ok: false }> | null>(null);
     const [running, setRunning] = useState(false);
+    const inQueue = useAnimeStore((state) => {
+        const queued = state.generationUpdates[episodeId];
+        return queued !== undefined && isGenerationInQueue(queued);
+    });
+    const closePlayer = useAnimeStore((state) => {
+        return state.closePlayer;
+    });
+    const openSubtitleJobs = useAnimeStore((state) => {
+        return state.openSubtitleJobs;
+    });
     const { dialogRef, handleKeyDown } = useModalDialog(onClose, !running);
     const chosenPlan = generatePlanOf(audioLanguage, language, speechTranslatesTo(settings.transcribeProvider));
-    const plan = job?.plan ?? chosenPlan;
+    const ownJob = running ? job : null;
+    const plan = ownJob?.plan ?? chosenPlan;
+    const paused = ownJob?.status === 'paused';
+    const queuedElsewhere = !running && inQueue;
     const willReplace = tracks.some((track) => {
         return track.kind === 'generated' && track.label === language;
     });
@@ -131,27 +118,36 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
                     {t('anime.generate.title')}
                 </h2>
                 <p className="modal__hint">{t('anime.generate.intro')}</p>
-                <div className="generate__languages">
-                    <SelectField label={t('anime.generate.audioLanguage')} value={audioLanguage} options={TRANSCRIPTION_LANGUAGES} disabled={running} onChange={setAudioLanguage} />
-                    <span className="generate__arrow" aria-hidden="true">
-                        →
-                    </span>
-                    <SelectField label={t('anime.generate.targetLanguage')} value={language} options={TRANSLATION_LANGUAGES} disabled={running} onChange={setLanguage} />
-                </div>
-                <p className="generate__plan" data-testid="generate-plan">
-                    {t(`anime.generate.plan.${chosenPlan}`, { audio: audioLanguage, target: language })}
-                </p>
+                <GenerateLanguages
+                    audioLanguage={audioLanguage}
+                    language={language}
+                    plan={chosenPlan}
+                    disabled={running}
+                    onAudioLanguage={setAudioLanguage}
+                    onLanguage={setLanguage}
+                    t={t}
+                />
                 {willReplace && (
                     <p className="field__hint" data-testid="generate-replace-note">
                         {t('anime.generate.replaceNote')}
                     </p>
                 )}
-                <SentFacts estimate={estimate} translating={plan === 'transcribe-translate'} settings={settings} t={t} />
+                <SentFacts audio={estimateText(estimate, t)} cost={t('anime.generate.sent.cost')} translating={plan === 'transcribe-translate'} settings={settings} t={t} />
                 {running && (
                     <>
-                        {job?.plan !== undefined && job.plan !== chosenPlan && <p className="generate__plan generate__plan--notice">{t('anime.generate.fallback')}</p>}
-                        <GenerateProgressPanel plan={plan} job={job} language={language} parts={estimate?.ok === true ? estimate.parts : 1} approxBytes={estimate?.ok === true ? estimate.approxBytes : 0} />
+                        {ownJob?.plan !== undefined && ownJob.plan !== chosenPlan && <p className="generate__plan generate__plan--notice">{t('anime.generate.fallback')}</p>}
+                        <GenerateProgressPanel plan={plan} job={ownJob} language={language} parts={estimate?.ok === true ? estimate.parts : 1} approxBytes={estimate?.ok === true ? estimate.approxBytes : 0} />
                     </>
+                )}
+                {paused && (
+                    <p className="field__warning" role="status" data-testid="generate-paused">
+                        {t('anime.subtitleJobs.paused')}
+                    </p>
+                )}
+                {queuedElsewhere && (
+                    <p className="field__hint" role="status" data-testid="generate-queued">
+                        {t('anime.generate.queued')}
+                    </p>
                 )}
                 {failure !== null && (
                     <p className="field__warning" role="alert">
@@ -159,6 +155,29 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
                     </p>
                 )}
                 <div className="modal__actions">
+                    {paused && (
+                        <button
+                            type="button"
+                            className="btn btn--small btn--primary"
+                            onClick={() => {
+                                void window.api.resumeAnimeSubtitleGeneration(episodeId);
+                            }}
+                        >
+                            {t('anime.subtitleJobs.resume')}
+                        </button>
+                    )}
+                    {queuedElsewhere && (
+                        <button
+                            type="button"
+                            className="btn btn--small btn--primary"
+                            onClick={() => {
+                                closePlayer();
+                                openSubtitleJobs();
+                            }}
+                        >
+                            {t('anime.generateSeason.seeProgress')}
+                        </button>
+                    )}
                     {running ? (
                         <ConfirmButton
                             className="btn btn--small"
@@ -173,7 +192,7 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
                         <button
                             type="button"
                             className="btn btn--small btn--primary"
-                            disabled={estimate?.ok !== true}
+                            disabled={estimate?.ok !== true || queuedElsewhere}
                             onClick={() => {
                                 void start();
                             }}

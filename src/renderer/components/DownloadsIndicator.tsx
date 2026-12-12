@@ -5,6 +5,7 @@ import { useActiveCounts } from '../hooks/useActiveCounts';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { useMangaStore } from '../store/mangaStore';
+import { isActiveSubtitleJob } from '../store/subtitleActivity';
 
 const KINDS: readonly ActiveDownloadKind[] = ['video', 'anime', 'manga'];
 
@@ -32,7 +33,13 @@ export function DownloadsIndicator() {
         return state.status.supported;
     });
     const subtitleJobs = useAnimeStore((state) => {
-        return state.subtitleJobs.length;
+        let count = 0;
+        state.subtitleJobs.forEach((activity) => {
+            if (isActiveSubtitleJob(activity.job)) {
+                count += 1;
+            }
+        });
+        return count;
     });
     const mangaSupported = useMangaStore((state) => {
         return state.status.supported;

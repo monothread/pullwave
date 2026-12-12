@@ -189,7 +189,7 @@ describe('SeasonTranslation', () => {
             await confirmed();
             emit(job(1, 'done'));
             emit(job(2, 'error', { reason: 'INVALID_TOKEN: bad key' }));
-            expect(screen.getByRole('alert')).toHaveTextContent('1 episodes could not be translated. Open one to see why.');
+            expect(screen.getByRole('alert')).toHaveTextContent('1 episode could not be translated. Open it to see why.');
             expect(await screen.findByRole('button', { name: BUTTON })).toBeInTheDocument();
         });
 
@@ -197,7 +197,7 @@ describe('SeasonTranslation', () => {
             await confirmed();
             emit(job(1, 'skipped', { reason: 'exists' }));
             emit(job(2, 'done'));
-            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episodes already had the subtitle in German and were skipped.');
+            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episode already had the subtitle in German and was skipped.');
             expect(screen.getByTestId('season-translation-skipped')).toHaveAttribute('role', 'status');
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         });
@@ -206,14 +206,29 @@ describe('SeasonTranslation', () => {
             await confirmed();
             emit(job(1, 'skipped', { reason: 'exists' }));
             emit(job(2, 'error', { reason: 'NETWORK: x' }));
-            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episodes already had the subtitle in German and were skipped.');
-            expect(screen.getByRole('alert')).toHaveTextContent('1 episodes could not be translated. Open one to see why.');
+            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episode already had the subtitle in German and was skipped.');
+            expect(screen.getByRole('alert')).toHaveTextContent('1 episode could not be translated. Open it to see why.');
+        });
+
+        it('counts in the plural the episodes that failed and the ones that were skipped when there are more than one', async () => {
+            mock.api.listTranslatableEpisodes.mockResolvedValue({ language: 'German', episodeIds: [1, 2, 5, 6] });
+            const many = makeAnime([makeEpisode({ id: 1, number: '1' }), makeEpisode({ id: 2, number: '2' }), makeEpisode({ id: 5, number: '5' }), makeEpisode({ id: 6, number: '6' })], { id: 10, title: 'Naruto' });
+            const user = userEvent.setup();
+            render(<SeasonTranslation anime={many} />);
+            await user.click(await screen.findByRole('button', { name: BUTTON }));
+            await answerDialog(user, WINDOW, 'CONFIRM');
+            emit(job(1, 'error', { reason: 'NETWORK: x' }));
+            emit(job(2, 'error', { reason: 'NETWORK: x' }));
+            emit(job(5, 'skipped', { reason: 'exists' }));
+            emit(job(6, 'skipped', { reason: 'exists' }));
+            expect(screen.getByRole('alert')).toHaveTextContent('2 episodes could not be translated. Open one to see why.');
+            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('2 episodes already had the subtitle in German and were skipped.');
         });
 
         it('says the language the episodes were skipped in, the one of the jobs', async () => {
             await confirmed();
             emit(job(1, 'skipped', { reason: 'exists', language: 'Spanish' }));
-            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episodes already had the subtitle in Spanish and were skipped.');
+            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episode already had the subtitle in Spanish and was skipped.');
         });
 
         it('does not say anything about skipped episodes when none was, nor warn about the cancelled ones', async () => {
@@ -232,8 +247,8 @@ describe('SeasonTranslation', () => {
 
             render(<SeasonTranslation anime={ANIME} />);
 
-            expect(await screen.findByRole('alert')).toHaveTextContent('1 episodes could not be translated. Open one to see why.');
-            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episodes already had the subtitle in German and were skipped.');
+            expect(await screen.findByRole('alert')).toHaveTextContent('1 episode could not be translated. Open it to see why.');
+            expect(screen.getByTestId('season-translation-skipped')).toHaveTextContent('1 episode already had the subtitle in German and was skipped.');
         });
 
         it('forgets what happened before when it starts again', async () => {
@@ -288,7 +303,7 @@ describe('SeasonTranslation', () => {
         it('counts and queues only the episodes that can be translated', async () => {
             mock.api.listTranslatableEpisodes.mockResolvedValue({ language: 'German', episodeIds: [2] });
             const user = await openWindow();
-            expect(confirmDialog(WINDOW)).toHaveTextContent('Translate the subtitles of 1 episodes into German with your account?');
+            expect(confirmDialog(WINDOW)).toHaveTextContent('Translate the subtitles of 1 episode into German with your account? It is a request to the provider, and the cost is yours.');
             await answerDialog(user, WINDOW, 'CONFIRM');
             expect(mock.api.translateAnimeSubtitles).toHaveBeenCalledWith({ episodeIds: [2], language: 'German' });
         });

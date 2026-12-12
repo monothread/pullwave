@@ -33,7 +33,11 @@ import type {
     AnimeSubtitleImportResponse,
     SubtitleEstimateRequest,
     SubtitleGenerateEstimateResponse,
+    SubtitleGenerateManyRequest,
+    SubtitleGenerateManyResponse,
     SubtitleGenerateRequest,
+    SubtitleGenerateSetupRequest,
+    SubtitleGenerateSetupResponse,
     SubtitleGenerateResponse,
     SubtitleGenerationJob,
     SubtitleEstimateResponse,
@@ -493,6 +497,12 @@ export interface CyberApi {
     generateAnimeSubtitle: (request: SubtitleGenerateRequest) => Promise<SubtitleGenerateResponse>;
     estimateAnimeSubtitleGeneration: (episodeId: number) => Promise<SubtitleGenerateEstimateResponse>;
     cancelAnimeSubtitleGeneration: (episodeId: number) => Promise<void>;
+    generateAnimeSubtitles: (request: SubtitleGenerateManyRequest) => Promise<SubtitleGenerateManyResponse>;
+    listGeneratableEpisodes: (episodeIds: number[]) => Promise<number[]>;
+    checkSubtitleGenerationSetup: (request: SubtitleGenerateSetupRequest) => Promise<SubtitleGenerateSetupResponse>;
+    resumeAnimeSubtitleGeneration: (episodeId: number | null) => Promise<void>;
+    retryAnimeSubtitleGeneration: (episodeId: number) => Promise<SubtitleGenerateResponse>;
+    dismissAnimeSubtitleGeneration: (episodeId: number) => Promise<void>;
     listSubtitleJobs: () => Promise<SubtitleJobs>;
     getLlmStatus: () => Promise<LlmStatus>;
     setLlmToken: (slot: LlmTokenSlot, token: string) => Promise<boolean>;

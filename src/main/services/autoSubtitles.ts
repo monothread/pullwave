@@ -14,6 +14,10 @@ const REFUSALS: Partial<Record<LlmErrorCode, AutoTranslateOffReason>> = {
     MODEL_NOT_FOUND: 'model'
 };
 
+export function isAccountRefusal(code: LlmErrorCode): boolean {
+    return REFUSALS[code] !== undefined;
+}
+
 const SETUP_GAPS: readonly string[] = ['no-token', 'no-model', 'no-address'] satisfies readonly TranslationSetupGap[];
 
 export function offReasonOf(response: SubtitleTranslateResponse): AutoTranslateOffReason | null {

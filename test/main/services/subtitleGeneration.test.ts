@@ -6,6 +6,7 @@ import {
     CONTEXT_PIECES,
     estimateSubtitleGeneration,
     generateEpisodeSubtitle,
+    generationSetupGap,
     piecePromptOf,
     PIECE_STREAMS,
     whisperPromptOf,
@@ -916,6 +917,56 @@ describe('generateEpisodeSubtitle: before anything is sent', () => {
         expect(await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn(), controller.signal)).toEqual({ ok: false, reason: 'cancelled' });
         expect(audio.makeDirectory).not.toHaveBeenCalled();
         expect(ffmpeg).not.toHaveBeenCalled();
+    });
+});
+
+describe('generationSetupGap', () => {
+    const READY_TRANSLATION = (): LlmAccess => {
+        return { ok: true, ask: translating() };
+    };
+
+    function speechOf(translatesTo: SpeechTranslatesTo): () => SpeechAccess {
+        return () => {
+            return { ok: true, translatesTo, cutsAtPauses: false, ask: speaking() };
+        };
+    }
+
+    it('has nothing missing when the speech service, and the translation when the plan needs it, are ready', () => {
+        expect(generationSetupGap({ audioLanguage: 'Japanese', language: 'Spanish' }, { speech: speechOf('english'), translation: READY_TRANSLATION })).toBeNull();
+        expect(generationSetupGap({ audioLanguage: 'Japanese', language: 'Japanese' }, { speech: speechOf('english'), translation: READY_TRANSLATION })).toBeNull();
+    });
+
+    it.each(['no-token', 'no-model', 'no-address'] as const)('says the speech service lacks "%s", without looking at the translation', (reason) => {
+        const translation = vi.fn(READY_TRANSLATION);
+        const speech = (): SpeechAccess => {
+            return { ok: false, reason };
+        };
+        expect(generationSetupGap({ audioLanguage: 'Japanese', language: 'Spanish' }, { speech, translation })).toBe(reason);
+        expect(translation).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['no-token', 'no-translation-token'],
+        ['no-model', 'no-translation-model'],
+        ['no-address', 'no-translation-address']
+    ] as const)('says the translation lacks what "%s" says when the plan transcribes and then translates', (lack, reason) => {
+        const translation = (): LlmAccess => {
+            return { ok: false, reason: lack };
+        };
+        expect(generationSetupGap({ audioLanguage: 'Japanese', language: 'Spanish' }, { speech: speechOf('english'), translation })).toBe(reason);
+        expect(generationSetupGap({ audioLanguage: 'Japanese', language: 'English' }, { speech: speechOf('none'), translation })).toBe(reason);
+    });
+
+    it.each([
+        ['the subtitle is in the spoken language', 'Japanese', 'Japanese', 'english'],
+        ['the subtitle is in Brazilian Portuguese and Portuguese is spoken', 'Portuguese', 'Portuguese (Brazil)', 'none'],
+        ['the speech service writes English at once', 'Japanese', 'English', 'english']
+    ] as const)('does not look at the translation when %s', (_name, audioLanguage, language, translatesTo) => {
+        const translation = vi.fn((): LlmAccess => {
+            return { ok: false, reason: 'no-token' };
+        });
+        expect(generationSetupGap({ audioLanguage, language }, { speech: speechOf(translatesTo), translation })).toBeNull();
+        expect(translation).not.toHaveBeenCalled();
     });
 });
 

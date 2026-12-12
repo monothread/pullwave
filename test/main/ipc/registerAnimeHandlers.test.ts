@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_SEARCH_RESULTS, type AniRunResult, type AnimeAudioCheckResponse, type AnimeRepairResponse, type AnimeCheckResponse, type AnimeCheckState, type AnimeImportResponse, type AnimeMigrationResponse, type AnimeScheduleResponse, type AnimeSearchListing, type AnimeSubtitleCheckResponse, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack, type LibraryAnime, type SubtitleEstimateResponse, type SubtitleGenerateEstimateResponse, type SubtitleGenerateResponse, type SubtitleJobs, type SubtitleTranslatableResponse, type SubtitleTranslateResponse } from '@shared/anime';
+import { MAX_SEARCH_RESULTS, type AniRunResult, type AnimeAudioCheckResponse, type AnimeRepairResponse, type AnimeCheckResponse, type AnimeCheckState, type AnimeImportResponse, type AnimeMigrationResponse, type AnimeScheduleResponse, type AnimeSearchListing, type AnimeSubtitleCheckResponse, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack, type LibraryAnime, type SubtitleEstimateResponse, type SubtitleGenerateEstimateResponse, type SubtitleGenerateResponse, type SubtitleGenerateSetupResponse, type SubtitleJobs, type SubtitleTranslatableResponse, type SubtitleTranslateResponse } from '@shared/anime';
 import type { ResolvedStream } from '@main/services/aniStream';
 import { IPC } from '@shared/constants';
 import { asSourceId, MAX_EPISODES_PER_REQUEST, MAX_SCHEDULE_SPAN_SECONDS, MAX_TEXT_LENGTH, parseDownloadRequest, parseHistoryRequest, parseProgress, parseScheduleRequest, registerAnimeHandlers, type AnimeHandlerDependencies } from '@main/ipc/registerAnimeHandlers';
@@ -88,6 +88,12 @@ const ANIME_CHANNELS = [
     IPC.animeStreamOpen,
     IPC.animeSubtitleGenerate,
     IPC.animeSubtitleGenerateCancel,
+    IPC.animeSubtitleGenerateMany,
+    IPC.animeSubtitleGeneratable,
+    IPC.animeSubtitleGenerateSetup,
+    IPC.animeSubtitleGenerateResume,
+    IPC.animeSubtitleGenerateRetry,
+    IPC.animeSubtitleGenerateDismiss,
     IPC.animeSubtitleJobs,
     IPC.animeSubtitleGenerateEstimate,
     IPC.animeSubtitleImport,
@@ -234,6 +240,20 @@ function setup(available = true) {
             return { ok: true, seconds: 1440, parts: 3, approxBytes: 5_760_000 };
         }),
         cancelGeneration: vi.fn(),
+        generatable: vi.fn((episodeIds: readonly number[]): number[] => {
+            return episodeIds.filter((episodeId) => {
+                return episodeId !== 5;
+            });
+        }),
+        generationSetup: vi.fn(async (): Promise<SubtitleGenerateSetupResponse> => {
+            return { ok: true };
+        }),
+        resumeGeneration: vi.fn(),
+        forgetGenerations: vi.fn(),
+        retryGeneration: vi.fn((): Promise<SubtitleGenerateResponse> | null => {
+            return null;
+        }),
+        dismissGeneration: vi.fn(),
         jobs: vi.fn((): SubtitleJobs => {
             return SUBTITLE_JOBS;
         })
@@ -608,6 +628,14 @@ describe('registerAnimeHandlers', () => {
             expect(await call(IPC.animeSubtitleImport, 4)).toEqual({ ok: false, reason: 'cancelled' });
         });
 
+        it('gives as it is the refusal to load a subtitle while one is being made from the audio', async () => {
+            const { call, subtitles } = setup();
+            subtitles.import.mockResolvedValueOnce({ ok: false, reason: 'busy' });
+            expect(await call(IPC.animeSubtitleImport, 4)).toEqual({ ok: false, reason: 'busy' });
+            expect(subtitles.import).toHaveBeenCalledTimes(1);
+            expect(subtitles.import).toHaveBeenCalledWith(4);
+        });
+
         it.each([['4'], [0], [-1], [1.5], [null], [undefined]])('does not load a subtitle for the invalid episode %s', async (episodeId) => {
             const { call, subtitles } = setup();
             expect(await call(IPC.animeSubtitleImport, episodeId)).toEqual({ ok: false, reason: 'missing' });
@@ -916,6 +944,188 @@ describe('registerAnimeHandlers', () => {
                 const { call, subtitles } = setup();
                 call(IPC.animeSubtitleGenerateCancel, episodeId);
                 expect(subtitles.cancelGeneration).not.toHaveBeenCalled();
+            });
+        });
+
+        describe('making them for a whole season', () => {
+            const generated: SubtitleGenerateResponse = {
+                ok: true,
+                tracks: [{ id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }],
+                generated: { id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }
+            };
+
+            it('lists the episodes that have no subtitle at all, from valid ids only', () => {
+                const { call, subtitles } = setup();
+                expect(call(IPC.animeSubtitleGeneratable, [4, 5, '6', 0, 4, -1, 1.5, 7])).toEqual([4, 7]);
+                expect(subtitles.generatable).toHaveBeenCalledTimes(1);
+                expect(subtitles.generatable).toHaveBeenCalledWith([4, 5, 7]);
+            });
+
+            it('lists nothing from something that is not a list', () => {
+                const { call, subtitles } = setup();
+                expect(call(IPC.animeSubtitleGeneratable, 'all')).toEqual([]);
+                expect(subtitles.generatable).toHaveBeenCalledWith([]);
+            });
+
+            it('asks for no more episodes than one request allows', () => {
+                const { call, subtitles } = setup();
+                const episodeIds = Array.from({ length: MAX_EPISODES_PER_REQUEST + 5 }, (_value, index) => {
+                    return index + 6;
+                });
+                call(IPC.animeSubtitleGeneratable, episodeIds);
+                expect(subtitles.generatable).toHaveBeenCalledWith(episodeIds.slice(0, MAX_EPISODES_PER_REQUEST));
+            });
+
+            it('checks the settings for the chosen languages and gives the answer as it is', async () => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateSetup, { audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: true });
+                subtitles.generationSetup.mockResolvedValueOnce({ ok: false, reason: 'no-translation-token' });
+                expect(await call(IPC.animeSubtitleGenerateSetup, { audioLanguage: 'Korean', language: 'German' })).toEqual({ ok: false, reason: 'no-translation-token' });
+                expect(subtitles.generationSetup.mock.calls).toEqual([[{ audioLanguage: 'Japanese', language: 'Spanish' }], [{ audioLanguage: 'Korean', language: 'German' }]]);
+            });
+
+            it.each([
+                ['an audio language that is not offered', { audioLanguage: 'Klingon', language: 'Spanish' }],
+                ['no audio language', { language: 'Spanish' }],
+                ['a subtitle language that is not offered', { audioLanguage: 'Japanese', language: 'Klingon' }],
+                ['something that is not an object', 'setup'],
+                ['nothing', undefined]
+            ])('does not check the settings with %s', async (_name, request) => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateSetup, request)).toEqual({ ok: false, reason: 'missing' });
+                expect(subtitles.generationSetup).not.toHaveBeenCalled();
+            });
+
+            it('queues every episode without a subtitle with the chosen languages and says how many', async () => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateMany, { episodeIds: [4, 5, 6], audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: true, count: 2 });
+                expect(subtitles.generationSetup).toHaveBeenCalledTimes(1);
+                expect(subtitles.generationSetup).toHaveBeenCalledWith({ audioLanguage: 'Japanese', language: 'Spanish' });
+                expect(subtitles.generatable).toHaveBeenCalledWith([4, 5, 6]);
+                expect(subtitles.generate.mock.calls).toEqual([
+                    [{ episodeId: 4, audioLanguage: 'Japanese', language: 'Spanish' }],
+                    [{ episodeId: 6, audioLanguage: 'Japanese', language: 'Spanish' }]
+                ]);
+            });
+
+            it('keeps only valid episodes, each once, and no more than one request allows', async () => {
+                const { call, subtitles } = setup();
+                const episodeIds = Array.from({ length: MAX_EPISODES_PER_REQUEST + 5 }, (_value, index) => {
+                    return index + 6;
+                });
+                await call(IPC.animeSubtitleGenerateMany, { episodeIds: [4, '7', 0, 4, -1, 1.5, 8], audioLanguage: 'Japanese', language: 'Spanish' });
+                expect(subtitles.generatable).toHaveBeenLastCalledWith([4, 8]);
+                await call(IPC.animeSubtitleGenerateMany, { episodeIds, audioLanguage: 'Japanese', language: 'Spanish' });
+                expect(subtitles.generatable).toHaveBeenLastCalledWith(episodeIds.slice(0, MAX_EPISODES_PER_REQUEST));
+            });
+
+            it('queues nothing and says what is missing when the settings cannot make the subtitles', async () => {
+                const { call, subtitles } = setup();
+                subtitles.generationSetup.mockResolvedValueOnce({ ok: false, reason: 'no-token' });
+                expect(await call(IPC.animeSubtitleGenerateMany, { episodeIds: [4, 6], audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'no-token' });
+                expect(subtitles.generatable).not.toHaveBeenCalled();
+                expect(subtitles.generate).not.toHaveBeenCalled();
+            });
+
+            it.each([
+                ['an audio language that is not offered', { episodeIds: [4], audioLanguage: 'Klingon', language: 'Spanish' }],
+                ['a subtitle language that is not offered', { episodeIds: [4], audioLanguage: 'Japanese', language: 'Klingon' }],
+                ['something that is not an object', 'generate'],
+                ['nothing', undefined]
+            ])('queues nothing with %s', async (_name, request) => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateMany, request)).toEqual({ ok: false, reason: 'missing' });
+                expect(subtitles.generationSetup).not.toHaveBeenCalled();
+                expect(subtitles.generate).not.toHaveBeenCalled();
+            });
+
+            it('queues nothing when ffmpeg cannot be started', async () => {
+                const { call, subtitles } = setup();
+                subtitles.generationSetup.mockResolvedValueOnce({ ok: false, reason: 'no-ffmpeg' });
+                expect(await call(IPC.animeSubtitleGenerateMany, { episodeIds: [4, 6], audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'no-ffmpeg' });
+                expect(subtitles.generatable).not.toHaveBeenCalled();
+                expect(subtitles.generate).not.toHaveBeenCalled();
+            });
+
+            it('queues nothing when no episode is left without a subtitle', async () => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateMany, { episodeIds: [5], audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: true, count: 0 });
+                expect(subtitles.generate).not.toHaveBeenCalled();
+            });
+
+            it('writes again what is kept beside each video whose subtitle was made, and only those', async () => {
+                const { call, subtitles, refreshMetadata } = setup();
+                subtitles.generate.mockResolvedValueOnce(generated).mockResolvedValueOnce({ ok: false, reason: 'no-speech' });
+                call(IPC.animeSubtitleGenerateMany, { episodeIds: [4, 6], audioLanguage: 'Japanese', language: 'Spanish' });
+                await vi.waitFor(() => {
+                    expect(refreshMetadata).toHaveBeenCalledTimes(1);
+                });
+                expect(refreshMetadata).toHaveBeenCalledWith(4);
+            });
+        });
+
+        describe('the subtitles made from the audio that are paused or failed', () => {
+            const generated: SubtitleGenerateResponse = {
+                ok: true,
+                tracks: [{ id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }],
+                generated: { id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }
+            };
+
+            it('continues the paused subtitle of one episode, or of every episode', () => {
+                const { call, subtitles } = setup();
+                expect(call(IPC.animeSubtitleGenerateResume, 4)).toBeUndefined();
+                expect(call(IPC.animeSubtitleGenerateResume, null)).toBeUndefined();
+                expect(subtitles.resumeGeneration.mock.calls).toEqual([[4], [null]]);
+            });
+
+            it.each([['4'], [0], [-1], [1.5], [undefined]])('continues nothing for the invalid episode %s', (episodeId) => {
+                const { call, subtitles } = setup();
+                call(IPC.animeSubtitleGenerateResume, episodeId);
+                expect(subtitles.resumeGeneration).not.toHaveBeenCalled();
+            });
+
+            it('tries a failed subtitle again, gives the answer and writes again what is kept beside the video when it is made', async () => {
+                const { call, subtitles, refreshMetadata } = setup();
+                subtitles.retryGeneration.mockReturnValueOnce(Promise.resolve(generated));
+                expect(await call(IPC.animeSubtitleGenerateRetry, 4)).toEqual(generated);
+                expect(subtitles.retryGeneration).toHaveBeenCalledTimes(1);
+                expect(subtitles.retryGeneration).toHaveBeenCalledWith(4);
+                expect(refreshMetadata).toHaveBeenCalledTimes(1);
+                expect(refreshMetadata).toHaveBeenCalledWith(4);
+            });
+
+            it('leaves what is kept beside the video alone when the new try fails too', async () => {
+                const { call, subtitles, refreshMetadata } = setup();
+                const failed: SubtitleGenerateResponse = { ok: false, reason: 'failed', error: { code: 'QUOTA_EXCEEDED', raw: 'no credit' } };
+                subtitles.retryGeneration.mockReturnValueOnce(Promise.resolve(failed));
+                expect(await call(IPC.animeSubtitleGenerateRetry, 4)).toEqual(failed);
+                expect(refreshMetadata).not.toHaveBeenCalled();
+            });
+
+            it('says the subtitle is missing when the episode has no failed subtitle to try again', async () => {
+                const { call, subtitles, refreshMetadata } = setup();
+                expect(await call(IPC.animeSubtitleGenerateRetry, 4)).toEqual({ ok: false, reason: 'missing' });
+                expect(subtitles.retryGeneration).toHaveBeenCalledWith(4);
+                expect(refreshMetadata).not.toHaveBeenCalled();
+            });
+
+            it.each([['4'], [0], [-1], [1.5], [null], [undefined]])('tries nothing again for the invalid episode %s', async (episodeId) => {
+                const { call, subtitles } = setup();
+                expect(await call(IPC.animeSubtitleGenerateRetry, episodeId)).toEqual({ ok: false, reason: 'missing' });
+                expect(subtitles.retryGeneration).not.toHaveBeenCalled();
+            });
+
+            it('forgets the failed subtitle of an episode', () => {
+                const { call, subtitles } = setup();
+                expect(call(IPC.animeSubtitleGenerateDismiss, 4)).toBeUndefined();
+                expect(subtitles.dismissGeneration).toHaveBeenCalledTimes(1);
+                expect(subtitles.dismissGeneration).toHaveBeenCalledWith(4);
+            });
+
+            it.each([['4'], [0], [-1], [1.5], [null], [undefined]])('forgets nothing for the invalid episode %s', (episodeId) => {
+                const { call, subtitles } = setup();
+                call(IPC.animeSubtitleGenerateDismiss, episodeId);
+                expect(subtitles.dismissGeneration).not.toHaveBeenCalled();
             });
         });
 
@@ -1383,10 +1593,12 @@ describe('registerAnimeHandlers', () => {
         }
 
         it('forgets the job, removes the record and always deletes the video and its subtitles', () => {
-            const { call, db, episode, queue, removeFiles, removeFolders, onLibraryChanged } = withEpisode();
+            const { call, db, episode, queue, removeFiles, removeFolders, onLibraryChanged, subtitles } = withEpisode();
             call(IPC.animeRemoveEpisode, episode.id);
 
             expect(queue.forget).toHaveBeenCalledWith([episode.id]);
+            expect(subtitles.forgetGenerations).toHaveBeenCalledTimes(1);
+            expect(subtitles.forgetGenerations).toHaveBeenCalledWith([episode.id]);
             expect(db.getEpisode(episode.id)).toBeNull();
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Naruto/Naruto Episode 1.mp4',
@@ -1481,7 +1693,7 @@ describe('registerAnimeHandlers', () => {
         });
 
         it('forgets the jobs, removes the anime, deletes every video and subtitle and then its folder', () => {
-            const { call, db, queue, removeFiles, removeFolders, onLibraryChanged } = setup();
+            const { call, db, queue, removeFiles, removeFolders, onLibraryChanged, subtitles } = setup();
             const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 });
             const first = db.ensureEpisode(anime.id, '1');
             const second = db.ensureEpisode(anime.id, '2');
@@ -1492,6 +1704,8 @@ describe('registerAnimeHandlers', () => {
             call(IPC.animeRemoveAnime, anime.id);
 
             expect(queue.forget).toHaveBeenCalledWith([first.id, second.id, 3]);
+            expect(subtitles.forgetGenerations).toHaveBeenCalledTimes(1);
+            expect(subtitles.forgetGenerations).toHaveBeenCalledWith([first.id, second.id, 3]);
             expect(db.getAnime(anime.id)).toBeNull();
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Naruto/1.mp4',
@@ -2185,7 +2399,11 @@ describe('registerAnimeHandlers where the section does not exist', () => {
         expect(ipc.call(IPC.animeSubtitleTranslatable, [1])).toEqual({ language: 'Portuguese (Brazil)', episodeIds: [] });
         expect(ipc.call(IPC.animeSubtitleGenerate, { episodeId: 1, audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'missing' });
         expect(ipc.call(IPC.animeSubtitleGenerateEstimate, 1)).toEqual({ ok: false, reason: 'missing' });
-        [IPC.animeSubtitleGenerateCancel, IPC.animeSubtitleTranslateCancel, IPC.animeCancel, IPC.animeRetry, IPC.animeStopAutoRetry, IPC.animeRedownload, IPC.animeRedownloadMany, IPC.animePause, IPC.animeResume, IPC.animeClearFinished, IPC.animePauseAll, IPC.animeResumeAll, IPC.animePauseAnimes, IPC.animeResumeAnimes, IPC.animeCancelAnimes, IPC.animeRemoveEpisode, IPC.animeRemoveAnime, IPC.animeOpenFolder, IPC.animeOpenSeriesFolder, IPC.animeDownloadMissing, IPC.animeProgress, IPC.animeStreamClose, IPC.animeHistoryRecord, IPC.animeHistoryRemove, IPC.animeHistoryClear].forEach((channel) => {
+        expect(ipc.call(IPC.animeSubtitleGenerateMany, { episodeIds: [1], audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'missing' });
+        expect(ipc.call(IPC.animeSubtitleGeneratable, [1])).toEqual([]);
+        expect(ipc.call(IPC.animeSubtitleGenerateSetup, { audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: false, reason: 'missing' });
+        expect(ipc.call(IPC.animeSubtitleGenerateRetry, 1)).toEqual({ ok: false, reason: 'missing' });
+        [IPC.animeSubtitleGenerateCancel, IPC.animeSubtitleGenerateResume, IPC.animeSubtitleGenerateDismiss, IPC.animeSubtitleTranslateCancel, IPC.animeCancel, IPC.animeRetry, IPC.animeStopAutoRetry, IPC.animeRedownload, IPC.animeRedownloadMany, IPC.animePause, IPC.animeResume, IPC.animeClearFinished, IPC.animePauseAll, IPC.animeResumeAll, IPC.animePauseAnimes, IPC.animeResumeAnimes, IPC.animeCancelAnimes, IPC.animeRemoveEpisode, IPC.animeRemoveAnime, IPC.animeOpenFolder, IPC.animeOpenSeriesFolder, IPC.animeDownloadMissing, IPC.animeProgress, IPC.animeStreamClose, IPC.animeHistoryRecord, IPC.animeHistoryRemove, IPC.animeHistoryClear].forEach((channel) => {
             expect(ipc.call(channel, 1)).toBeUndefined();
         });
     });

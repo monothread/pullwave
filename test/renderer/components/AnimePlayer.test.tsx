@@ -727,7 +727,8 @@ describe('AnimePlayer', () => {
             ['unsupported', 'This file is not a subtitle the player understands. Use a .vtt or .srt file.'],
             ['too-large', 'This subtitle file is too large.'],
             ['unreadable', 'The subtitle file could not be read.'],
-            ['missing', 'This episode is no longer in the library.']
+            ['missing', 'This episode is no longer in the library.'],
+            ['busy', 'The subtitle of this episode is being created. Wait for it to end to load another one.']
         ] as const)('says why it could not load the file (%s)', async (reason, message) => {
             mock.api.importAnimeSubtitle.mockResolvedValue({ ok: false, reason });
             const user = userEvent.setup();
@@ -735,6 +736,75 @@ describe('AnimePlayer', () => {
             await openManager();
             await user.click(screen.getByRole('button', { name: 'LOAD SUBTITLE' }));
             expect(screen.getByRole('alert')).toHaveTextContent(message);
+        });
+
+        it.each(['queued', 'running', 'paused'] as const)('turns off loading a file while the subtitle of this episode is %s in the line of creation', async (status) => {
+            useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status, done: 0, total: 0, reason: null } } });
+            const user = userEvent.setup();
+            render(<AnimePlayer />);
+            await openManager();
+            const load = screen.getByRole('button', { name: 'LOAD SUBTITLE' });
+            expect(load).toBeDisabled();
+            expect(screen.getByTestId('subtitle-load-blocked')).toHaveTextContent('The subtitle of this episode is being created. Wait for it to end to load another one.');
+            await user.click(load);
+            expect(mock.api.importAnimeSubtitle).not.toHaveBeenCalled();
+        });
+
+        it.each(['done', 'error', 'cancelled'] as const)('lets a file be loaded when the subtitle of this episode is %s', async (status) => {
+            useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status, done: 0, total: 0, reason: null } } });
+            render(<AnimePlayer />);
+            await openManager();
+            expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeEnabled();
+            expect(screen.queryByTestId('subtitle-load-blocked')).not.toBeInTheDocument();
+        });
+
+        it('lets a file be loaded while the subtitle of another episode is being created', async () => {
+            useAnimeStore.setState({ generationUpdates: { 2: { episodeId: 2, language: 'Japanese', status: 'running', done: 0, total: 0, reason: null } } });
+            render(<AnimePlayer />);
+            await openManager();
+            expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeEnabled();
+        });
+
+        it('offers the subtitle created for this episode once its creation ends, without closing the player', async () => {
+            const created: AnimeSubtitleTrack = { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' };
+            mock.api.listAnimeSubtitles.mockResolvedValueOnce([]).mockResolvedValueOnce([created]);
+            useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'running', done: 0, total: 0, reason: null } } });
+            render(<AnimePlayer />);
+            await vi.waitFor(() => {
+                expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'done', done: 1, total: 1, reason: null } } });
+            });
+            await vi.waitFor(() => {
+                expect(document.querySelector('track[id="generated-Japanese"]')).toHaveAttribute('src', 'pullwave-media://subtitle/1/generated-Japanese');
+            });
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(2);
+            expect(mock.api.listAnimeSubtitles).toHaveBeenLastCalledWith(1);
+        });
+
+        it('does not read the subtitles again when the creation of this episode ends without one', async () => {
+            useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'running', done: 0, total: 0, reason: null } } });
+            render(<AnimePlayer />);
+            await vi.waitFor(() => {
+                expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'error', done: 0, total: 0, reason: 'no-audio' } } });
+            });
+            await Promise.resolve();
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(1);
+        });
+
+        it('turns loading a file on again once the creation of this episode ends', async () => {
+            useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'running', done: 0, total: 0, reason: null } } });
+            render(<AnimePlayer />);
+            await openManager();
+            expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeDisabled();
+            act(() => {
+                useAnimeStore.setState({ generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'done', done: 1, total: 1, reason: null } } });
+            });
+            expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeEnabled();
         });
 
         it('forgets the message after a file loads', async () => {

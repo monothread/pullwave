@@ -5,6 +5,7 @@ import type { Translator } from '@shared/i18n';
 import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import type { LanguageCode } from '@shared/types';
 import { useAnimeStore } from '../store/animeStore';
+import { isGenerationInQueue } from '../store/subtitleActivity';
 import { useAppStore, type Notice } from '../store/appStore';
 import {
     DEFAULT_OPTION_ID,
@@ -60,6 +61,13 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const closePlayer = useAnimeStore((state) => {
         return state.closePlayer;
     });
+    const subtitleCreated = useAnimeStore((state) => {
+        return state.generationUpdates[episode.id]?.status === 'done';
+    });
+    const creatingSubtitle = useAnimeStore((state) => {
+        const job = state.generationUpdates[episode.id];
+        return job !== undefined && isGenerationInQueue(job);
+    });
     const saveProgress = useAnimeStore((state) => {
         return state.saveProgress;
     });
@@ -103,7 +111,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         return () => {
             current = false;
         };
-    }, [episode.id]);
+    }, [episode.id, subtitleCreated]);
 
     function chooseSubtitle(choice: string | null): void {
         setSubtitle(choice);
@@ -316,6 +324,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     loaded: tracksLoaded,
                     hasSubtitles: tracks.length > 0,
                     checking,
+                    loadBlocked: creatingSubtitle,
                     failure: importFailure === null ? null : t(importFailureKey(importFailure)),
                     translatedSubtitles: tracks
                         .filter((track) => {

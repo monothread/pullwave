@@ -60,8 +60,13 @@ export function SubtitleManagerDialog({ manager, onClose }: SubtitleManagerDialo
                         })}
                     </div>
                 )}
+                {manager.loadBlocked === true && (
+                    <p className="field__hint" role="status" data-testid="subtitle-load-blocked">
+                        {t('anime.player.subtitleError.busy')}
+                    </p>
+                )}
                 <div className="modal__actions">
-                    <button type="button" className="btn btn--small" onClick={manager.onLoad}>
+                    <button type="button" className="btn btn--small" disabled={manager.loadBlocked === true} onClick={manager.onLoad}>
                         {t('anime.player.loadSubtitle')}
                     </button>
                     {manager.loaded && manager.hasSubtitles && (

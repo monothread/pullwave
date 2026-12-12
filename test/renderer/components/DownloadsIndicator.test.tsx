@@ -132,6 +132,31 @@ describe('DownloadsIndicator', () => {
         expect(screen.getByRole('button', { name: 'TRANSLATING: 1 going on' })).toBeInTheDocument();
     });
 
+    it('does not count the subtitles that are paused or failed, which do not go on', () => {
+        useAppStore.setState({ jobs: [] });
+        useAnimeStore.setState({
+            jobs: [],
+            subtitleJobs: [
+                TRANSLATING,
+                { kind: 'generation', job: { ...MAKING.job, status: 'paused' } },
+                { kind: 'generation', job: { ...MAKING.job, episodeId: 6, status: 'error', reason: 'no-audio' } }
+            ]
+        });
+        render(<DownloadsIndicator />);
+        const button = screen.getByRole('button', { name: 'Downloads going on: 1' });
+        expect(button.querySelector('.downloads-indicator__count')).toHaveTextContent('1');
+        fireEvent.click(button);
+        expect(screen.getByRole('button', { name: 'TRANSLATING: 1 going on' })).toBeInTheDocument();
+    });
+
+    it('has no count and no light when the only subtitles are paused or failed', () => {
+        useAppStore.setState({ jobs: [] });
+        useAnimeStore.setState({ jobs: [], subtitleJobs: [{ kind: 'generation', job: { ...MAKING.job, status: 'paused' } }] });
+        render(<DownloadsIndicator />);
+        const button = screen.getByRole('button', { name: 'Downloads going on: 0' });
+        expect(button).not.toHaveClass('downloads-indicator__button--busy');
+    });
+
     it('shows the line of the subtitles with nothing in it', () => {
         render(<DownloadsIndicator />);
         fireEvent.click(screen.getByRole('button', { name: 'Downloads going on: 3' }));

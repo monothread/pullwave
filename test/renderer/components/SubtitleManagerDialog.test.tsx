@@ -106,6 +106,37 @@ describe('SubtitleManagerDialog', () => {
         });
     });
 
+    describe('while the subtitle of the episode is being made from the audio', () => {
+        it('turns off the button that loads a file and says why, as a hint in the window', async () => {
+            const user = userEvent.setup();
+            const { onLoad } = setup({ loadBlocked: true });
+            const load = screen.getByRole('button', { name: 'LOAD SUBTITLE' });
+            expect(load).toBeDisabled();
+            const hint = screen.getByTestId('subtitle-load-blocked');
+            expect(hint).toHaveTextContent('The subtitle of this episode is being created. Wait for it to end to load another one.');
+            expect(hint).toHaveClass('field__hint');
+            expect(hint).toHaveAttribute('role', 'status');
+            expect(screen.getByRole('dialog', { name: 'Manage subtitles' })).toContainElement(hint);
+            await user.click(load);
+            expect(onLoad).not.toHaveBeenCalled();
+        });
+
+        it('leaves the other buttons on', () => {
+            setup({ loadBlocked: true });
+            expect(screen.getByRole('button', { name: 'CREATE SUBTITLE' })).toBeEnabled();
+            expect(screen.getByRole('button', { name: 'CHECK SUBTITLES' })).toBeEnabled();
+        });
+
+        it.each([
+            ['is not told', {}],
+            ['is told nothing blocks it', { loadBlocked: false }]
+        ])('keeps the button on and says nothing when it %s', (_name, overrides) => {
+            setup(overrides);
+            expect(screen.getByRole('button', { name: 'LOAD SUBTITLE' })).toBeEnabled();
+            expect(screen.queryByTestId('subtitle-load-blocked')).not.toBeInTheDocument();
+        });
+    });
+
     describe('when a file could not be loaded', () => {
         it('says why, as an alert in the window, above the buttons', () => {
             setup({ failure: 'The subtitle file could not be read.' });

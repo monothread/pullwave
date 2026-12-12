@@ -3,13 +3,24 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AnimeSubtitleTrack, SubtitleGenerateEstimateResponse, SubtitleGenerateResponse } from '@shared/anime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
+import type { SubtitleGenerationJob } from '@shared/anime';
 import { SubtitleGenerateDialog } from '@renderer/components/SubtitleGenerateDialog';
+import { useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
 import { answerDialog, confirmDialog } from '../../helpers/confirmDialog';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 
 let mock: MockApiHandle;
 const initialApp = useAppStore.getState();
+const initialAnime = useAnimeStore.getState();
+
+afterEach(() => {
+    useAnimeStore.setState(initialAnime, true);
+});
+
+function queuedJob(status: SubtitleGenerationJob['status'], episodeId = 7): SubtitleGenerationJob {
+    return { episodeId, language: 'Japanese', status, done: 0, total: 0, reason: null };
+}
 
 const ESTIMATE: SubtitleGenerateEstimateResponse = { ok: true, seconds: 24 * 60 + 3.52, parts: 3, approxBytes: 5_774_080 };
 const AUDIO_TEXT = '24 min · about 5.5 MiB · 3 requests';
@@ -318,7 +329,8 @@ describe('SubtitleGenerateDialog: the choices', () => {
         it.each([
             ['missing', 'The video of this episode is not on the disk, so its subtitle cannot be created.'],
             ['no-audio', 'This video has no audio to transcribe.'],
-            ['extract-failed', 'The audio could not be taken out of the video.']
+            ['extract-failed', 'The audio could not be taken out of the video.'],
+            ['no-ffmpeg', 'ffmpeg could not be started. Look at the programs in the downloads settings.']
         ] as const)('says why it could not be measured ("%s") and keeps CREATE off', async (reason, text) => {
             mock.api.estimateAnimeSubtitleGeneration.mockResolvedValue({ ok: false, reason });
             renderDialog();
@@ -417,6 +429,38 @@ describe('SubtitleGenerateDialog: creating', () => {
             });
             expect(within(panel()).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '95');
             expect(within(panel()).getAllByText(/\(Done\)/)).toHaveLength(3);
+        });
+
+        it('says the job is paused because a service refused the account, offers CONTINUE next to CANCEL, and continues this episode', async () => {
+            const { user } = await started();
+            act(() => {
+                mock.emitSubtitleGeneration({ episodeId: 7, language: 'Spanish', status: 'paused', done: 0, total: 0, reason: null });
+            });
+            const notice = screen.getByTestId('generate-paused');
+            expect(notice).toHaveTextContent('Paused because a service refused the account. Fix it in the anime settings and continue.');
+            expect(notice).toHaveClass('field__warning');
+            expect(notice).toHaveAttribute('role', 'status');
+            expect(within(screen.getByRole('region', { name: 'Progress' })).getByText('Waiting for its turn…')).toBeInTheDocument();
+            const resume = screen.getByRole('button', { name: 'CONTINUE' });
+            expect(resume).toHaveClass('btn', 'btn--small', 'btn--primary');
+            expect(screen.getByRole('button', { name: 'CANCEL' })).toBeEnabled();
+            expect(screen.getByRole('button', { name: 'CLOSE' })).toBeDisabled();
+
+            await user.click(resume);
+
+            expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+            expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledWith(7);
+            act(() => {
+                mock.emitSubtitleGeneration({ episodeId: 7, language: 'Spanish', status: 'running', done: 0, total: 1, reason: null, phase: 'extracting', plan: 'transcribe-translate' });
+            });
+            expect(screen.queryByTestId('generate-paused')).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'CONTINUE' })).not.toBeInTheDocument();
+        });
+
+        it('has no CONTINUE while the job is not paused', async () => {
+            await started();
+            expect(screen.queryByRole('button', { name: 'CONTINUE' })).not.toBeInTheDocument();
+            expect(screen.queryByTestId('generate-paused')).not.toBeInTheDocument();
         });
 
         it('ignores the progress of other episodes', async () => {
@@ -539,6 +583,52 @@ describe('SubtitleGenerateDialog: creating', () => {
         await screen.findByRole('alert');
         await user.click(screen.getByRole('button', { name: 'CREATE' }));
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+});
+
+describe('SubtitleGenerateDialog: when the episode is already in the queue of creation', () => {
+    it.each(['queued', 'running', 'paused'] as const)('turns CREATE off and says so while its subtitle is %s there', async (status) => {
+        useAnimeStore.setState({ generationUpdates: { 7: queuedJob(status) } });
+        await ready();
+        expect(screen.getByRole('button', { name: 'CREATE' })).toBeDisabled();
+        const hint = screen.getByTestId('generate-queued');
+        expect(hint).toHaveTextContent('This episode is already in the queue of subtitle creation.');
+        expect(hint).toHaveClass('field__hint');
+        expect(hint).toHaveAttribute('role', 'status');
+        expect(screen.getByRole('button', { name: 'SEE PROGRESS' })).toHaveClass('btn', 'btn--small', 'btn--primary');
+    });
+
+    it('leaves the player for the list of the subtitles with SEE PROGRESS', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ generationUpdates: { 7: queuedJob('paused') }, playing: { animeId: 5, episodeId: 7 }, view: 'library', returnView: 'library' });
+        await ready();
+        await user.click(screen.getByRole('button', { name: 'SEE PROGRESS' }));
+        expect(useAnimeStore.getState()).toMatchObject({ playing: null, view: 'subtitles', returnView: 'library' });
+    });
+
+    it.each(['done', 'error', 'cancelled'] as const)('offers CREATE as usual when its last subtitle job is %s', async (status) => {
+        useAnimeStore.setState({ generationUpdates: { 7: queuedJob(status) } });
+        await ready();
+        expect(screen.getByRole('button', { name: 'CREATE' })).toBeEnabled();
+        expect(screen.queryByTestId('generate-queued')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'SEE PROGRESS' })).not.toBeInTheDocument();
+    });
+
+    it('does not mind another episode being in the queue', async () => {
+        useAnimeStore.setState({ generationUpdates: { 8: queuedJob('running', 8) } });
+        await ready();
+        expect(screen.getByRole('button', { name: 'CREATE' })).toBeEnabled();
+        expect(screen.queryByTestId('generate-queued')).not.toBeInTheDocument();
+    });
+
+    it('does not take the plan of a job it did not start for what it will send', async () => {
+        useAnimeStore.setState({ generationUpdates: { 7: queuedJob('running') } });
+        await ready();
+        act(() => {
+            mock.emitSubtitleGeneration({ episodeId: 7, language: 'Spanish', status: 'running', done: 0, total: 1, reason: null, phase: 'sending', plan: 'transcribe' });
+        });
+        expect(within(facts()).getByText('Translation (the text only)')).toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Progress' })).not.toBeInTheDocument();
     });
 });
 

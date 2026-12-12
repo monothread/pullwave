@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '@shared/constants';
-import type { AnimeAddResponse, AnimeAudioCheckResponse, AnimeRepairResponse, AnimeCheckResponse, AnimeCheckState, AnimeNewEpisodes, AutoTranslateOffReason, AnimeUpdateEntry, AnimeRenameSeriesResponse, AnimeCoverUpdate, AnimeHistoryEntry, AnimeImportResponse, AnimeSubtitleCheckResponse, AnimeSubtitleDeleteResponse, AnimeMigrationProgress, AnimeMigrationResponse, AnimeSeriesResponse, AnimeJob, AnimeScheduleResponse, AnimeSubtitleImportResponse, AnimeSubtitleTrack, LibraryAnime, SubtitleEstimateResponse, SubtitleGenerateEstimateResponse, SubtitleGenerateResponse, SubtitleGenerationJob, SubtitleJobs, SubtitleTranslatableResponse, SubtitleTranslateResponse, SubtitleTranslationJob } from '@shared/anime';
+import type { AnimeAddResponse, AnimeAudioCheckResponse, AnimeRepairResponse, AnimeCheckResponse, AnimeCheckState, AnimeNewEpisodes, AutoTranslateOffReason, AnimeUpdateEntry, AnimeRenameSeriesResponse, AnimeCoverUpdate, AnimeHistoryEntry, AnimeImportResponse, AnimeSubtitleCheckResponse, AnimeSubtitleDeleteResponse, AnimeMigrationProgress, AnimeMigrationResponse, AnimeSeriesResponse, AnimeJob, AnimeScheduleResponse, AnimeSubtitleImportResponse, AnimeSubtitleTrack, LibraryAnime, SubtitleEstimateResponse, SubtitleGenerateEstimateResponse, SubtitleGenerateManyResponse, SubtitleGenerateResponse, SubtitleGenerateSetupResponse, SubtitleGenerationJob, SubtitleJobs, SubtitleTranslatableResponse, SubtitleTranslateResponse, SubtitleTranslationJob } from '@shared/anime';
 import type { ConvertChooseResponse, ConvertProbeResponse, ConvertRun, ConvertStartResponse } from '@shared/convert';
 import type { CutChooseResponse, CutPreviewResponse, CutRun, CutStartResponse } from '@shared/cut';
 import type {
@@ -736,6 +736,24 @@ export function createMockApi(): MockApiHandle {
             return { ok: false, reason: 'missing' };
         }),
         cancelAnimeSubtitleGeneration: vi.fn(async () => {
+            return undefined;
+        }),
+        generateAnimeSubtitles: vi.fn(async (): Promise<SubtitleGenerateManyResponse> => {
+            return { ok: true, count: 0 };
+        }),
+        listGeneratableEpisodes: vi.fn(async (): Promise<number[]> => {
+            return [];
+        }),
+        checkSubtitleGenerationSetup: vi.fn(async (): Promise<SubtitleGenerateSetupResponse> => {
+            return { ok: true };
+        }),
+        resumeAnimeSubtitleGeneration: vi.fn(async () => {
+            return undefined;
+        }),
+        retryAnimeSubtitleGeneration: vi.fn(async (): Promise<SubtitleGenerateResponse> => {
+            return { ok: false, reason: 'missing' };
+        }),
+        dismissAnimeSubtitleGeneration: vi.fn(async () => {
             return undefined;
         }),
         listSubtitleJobs: vi.fn(async (): Promise<SubtitleJobs> => {

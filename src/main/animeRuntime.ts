@@ -19,7 +19,7 @@ import { AnimeDownloadQueue, START_GAP_MS } from './services/animeDownloadQueue'
 import { AnimeAiringService } from './services/animeAiring';
 import { AnimeSubtitleContextService, type AnimeSubtitleContext } from './services/animeSubtitleContext';
 import { AnimeUpdateChecker } from './services/animeUpdateChecker';
-import { AutoSubtitleTranslator } from './services/autoSubtitles';
+import { AutoSubtitleTranslator, isAccountRefusal } from './services/autoSubtitles';
 import { translationTargetOf } from '@shared/subtitleTarget';
 import { JsonStore } from './services/jsonStore';
 import { animeBaseDirectory, isInsideDirectory, removeDirectories, removeEmptyDirectories } from './services/animeFiles';
@@ -40,14 +40,14 @@ import { repairImageHeader } from './services/imageHeaderRepair';
 import { completeWithLlm, type LlmFetch } from './services/llmProviders';
 import { transcribeWithGeminiTranscribe } from './services/geminiTranscribe';
 import { transcribeTextWithSpeechService, transcribeWithSpeechService } from './services/speechProviders';
-import { estimateSubtitleGeneration, generateEpisodeSubtitle, type SpeechAccess } from './services/subtitleGeneration';
+import { estimateSubtitleGeneration, generateEpisodeSubtitle, generationSetupGap, type SpeechAccess } from './services/subtitleGeneration';
 import { SubtitleGenerationQueue } from './services/subtitleGenerationQueue';
 import { decodeSubtitle, readLimited } from './services/subtitleText';
 import { checkSubtitles } from './services/subtitleCheck';
 import { canBeTranslated, estimateSubtitleTranslation, translateEpisodeSubtitle, type LlmAccess } from './services/subtitleTranslation';
 import { createTranslatedBatches } from './services/subtitleTranslator';
 import { SubtitleTranslationQueue } from './services/subtitleTranslationQueue';
-import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleTracks, nameDownloadedSubtitles, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
+import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleFiles, listSubtitleTracks, nameDownloadedSubtitles, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
 
 export const REMOVE_RETRY_MS = 500;
 export const CLEARANCE_FILE = 'site-clearance.json';
@@ -453,6 +453,10 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
     const runFfmpeg: FfmpegRunner = (args, signal) => {
         return (options.runFfmpeg ?? createFfmpegRunner(options.resolver.ffmpeg(options.getSettings()).path))(args, signal);
     };
+    const ffmpegStarts = async (): Promise<boolean> => {
+        const result = await runFfmpeg(['-hide_banner', '-version']);
+        return result.code !== null;
+    };
     const generations = new SubtitleGenerationQueue({
         run: (request, onProgress, signal): Promise<SubtitleGenerateResponse> => {
             const filePath = downloadedFile(request.episodeId);
@@ -478,7 +482,11 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         },
         onJobUpdate: (job) => {
             options.send(IPC.eventSubtitleGeneration, job);
-        }
+        },
+        stopsQueue: (response) => {
+            return !response.ok && response.reason === 'failed' && isAccountRefusal(response.error.code);
+        },
+        keepsFailures: true
     });
     const media: MediaSource = {
         resolve: (kind, episodeId, trackId) => {
@@ -719,6 +727,19 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 generate: (request) => {
                     return generations.enqueue(request);
                 },
+                generatable: (episodeIds) => {
+                    return episodeIds.filter((episodeId) => {
+                        const filePath = downloadedFile(episodeId);
+                        return filePath !== null && !generations.has(episodeId) && fileSize(filePath) !== null && listSubtitleFiles(filePath, options.subtitleFiles).length === 0;
+                    });
+                },
+                generationSetup: async (request) => {
+                    const gap = generationSetupGap(request, { speech: speechAccess, translation: llmAccess });
+                    if (gap !== null) {
+                        return { ok: false, reason: gap };
+                    }
+                    return (await ffmpegStarts()) ? { ok: true } : { ok: false, reason: 'no-ffmpeg' };
+                },
                 estimateGeneration: async (episodeId) => {
                     const filePath = downloadedFile(episodeId);
                     if (filePath === null) {
@@ -733,6 +754,18 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 },
                 cancelGeneration: (episodeId) => {
                     generations.cancel(episodeId);
+                },
+                resumeGeneration: (episodeId) => {
+                    generations.resume(episodeId);
+                },
+                retryGeneration: (episodeId) => {
+                    return generations.retry(episodeId);
+                },
+                dismissGeneration: (episodeId) => {
+                    generations.dismiss(episodeId);
+                },
+                forgetGenerations: (episodeIds) => {
+                    generations.forget(episodeIds);
                 },
                 jobs: () => {
                     return { translations: translations.list(), generations: generations.list() };
@@ -762,6 +795,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     return filePath === null ? [] : listSubtitleTracks(filePath, options.subtitleFiles);
                 },
                 import: async (episodeId) => {
+                    if (generations.has(episodeId)) {
+                        return { ok: false, reason: 'busy' };
+                    }
                     const filePath = downloadedFile(episodeId);
                     if (filePath === null) {
                         return { ok: false, reason: 'missing' };

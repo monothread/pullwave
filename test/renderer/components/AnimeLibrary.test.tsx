@@ -2253,6 +2253,52 @@ describe('AnimeLibrary translating the subtitles of a season', () => {
     });
 });
 
+describe('AnimeLibrary creating the subtitles of a season', () => {
+    async function openSeason(library: ReturnType<typeof makeAnime>[]) {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ library });
+        render(<AnimeLibrary />);
+        await user.click(screen.getByRole('button', { name: 'OPEN SERIES: Naruto' }));
+        await user.click(screen.getByRole('button', { name: 'SHOW EPISODES: Naruto' }));
+        return user;
+    }
+
+    const DOWNLOADED = makeAnime([makeEpisode({ id: 1, number: '1' }), makeEpisode({ id: 2, number: '2' }), makeEpisode({ id: 3, number: '3', status: 'queued', filePath: null })], { id: 10, title: 'Naruto' });
+
+    it('is in the actions of the season, right after the button that translates them, while an episode has no subtitle', async () => {
+        mock.api.listGeneratableEpisodes.mockResolvedValue([2]);
+        await openSeason([DOWNLOADED]);
+        const view = screen.getByTestId('season-view');
+        const create = await within(view).findByRole('button', { name: 'CREATE SUBTITLES: Naruto' });
+        const translate = within(view).getByRole('button', { name: 'TRANSLATE SUBTITLES: Naruto' });
+        expect(view.querySelector('.job__actions')).toContainElement(create);
+        expect(translate.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(mock.api.listGeneratableEpisodes).toHaveBeenCalledWith([1, 2]);
+    });
+
+    it('is not there when every downloaded episode of the season has a subtitle', async () => {
+        await openSeason([DOWNLOADED]);
+        await vi.waitFor(() => {
+            expect(mock.api.listGeneratableEpisodes).toHaveBeenCalledWith([1, 2]);
+        });
+        expect(screen.queryByRole('button', { name: 'CREATE SUBTITLES: Naruto' })).not.toBeInTheDocument();
+    });
+
+    it('queues the episodes without a subtitle with the languages chosen in its window', async () => {
+        mock.api.listGeneratableEpisodes.mockResolvedValue([1, 2]);
+        const user = await openSeason([DOWNLOADED]);
+        await user.click(await screen.findByRole('button', { name: 'CREATE SUBTITLES: Naruto' }));
+        const dialog = screen.getByRole('dialog', { name: 'Create the subtitles of the season' });
+        await user.selectOptions(within(dialog).getByLabelText('Language of the audio'), 'English');
+        await vi.waitFor(() => {
+            expect(within(dialog).getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'CONFIRM' }));
+        expect(mock.api.generateAnimeSubtitles).toHaveBeenCalledTimes(1);
+        expect(mock.api.generateAnimeSubtitles).toHaveBeenCalledWith({ episodeIds: [1, 2], audioLanguage: 'English', language: 'English' });
+    });
+});
+
 describe('AnimeLibrary episodes that the check for new episodes put in the library', () => {
     const NOON = new Date(2026, 9, 7, 12, 0, 0).getTime();
     const DAY = 24 * 60 * 60 * 1000;

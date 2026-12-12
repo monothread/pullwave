@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { TRANSLATION_LANGUAGES, type AnimeSubtitleTrack, type AutoTranslateOffReason, type SubtitleTranslateRequest, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import type { LlmErrorCode, TranslationSetupGap } from '@shared/llm';
-import { AutoSubtitleTranslator, offReasonOf, type AutoSubtitleDependencies } from '@main/services/autoSubtitles';
+import { AutoSubtitleTranslator, isAccountRefusal, offReasonOf, type AutoSubtitleDependencies } from '@main/services/autoSubtitles';
 import { hasSubtitleIn } from '@main/services/subtitleLanguage';
 import { listSubtitleTracks, type SubtitleFileSystem } from '@main/services/subtitleFiles';
 import { translateEpisodeSubtitle } from '@main/services/subtitleTranslation';
@@ -118,6 +118,16 @@ describe('offReasonOf', () => {
 
     it.each(['missing', 'no-source', 'unreadable', 'too-large', 'empty', 'busy', 'exists', 'cancelled'] as const)('does not turn it off for %s, which is of that episode only', (reason) => {
         expect(offReasonOf({ ok: false, reason })).toBeNull();
+    });
+});
+
+describe('isAccountRefusal', () => {
+    it.each(['QUOTA_EXCEEDED', 'INVALID_TOKEN', 'MODEL_NOT_FOUND'] as const)('is a refusal of the account for %s', (code) => {
+        expect(isAccountRefusal(code)).toBe(true);
+    });
+
+    it.each(['RATE_LIMITED', 'NETWORK', 'BAD_RESPONSE', 'CANCELLED', 'NO_TIMESTAMPS', 'THINKING_LEVEL'] as const)('is not a refusal of the account for %s', (code) => {
+        expect(isAccountRefusal(code)).toBe(false);
     });
 });
 

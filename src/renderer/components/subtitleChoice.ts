@@ -14,7 +14,8 @@ const IMPORT_FAILURE_KEYS: Record<SubtitleImportFailure, MessageKey> = {
     unsupported: 'anime.player.subtitleError.unsupported',
     'too-large': 'anime.player.subtitleError.too-large',
     unreadable: 'anime.player.subtitleError.unreadable',
-    missing: 'anime.player.subtitleError.missing'
+    missing: 'anime.player.subtitleError.missing',
+    busy: 'anime.player.subtitleError.busy'
 };
 
 const ORIGIN_KEYS: Partial<Record<AnimeSubtitleKind, MessageKey>> = {

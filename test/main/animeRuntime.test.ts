@@ -1054,6 +1054,222 @@ describe('createAnimeRuntime', () => {
                 expect(send.mock.calls.at(-1)).toEqual([IPC.eventSubtitleGeneration, { episodeId: episode.id, language: 'Japanese', status: 'cancelled', done: 0, total: 1, reason: 'cancelled', phase: 'sending', plan: 'transcribe', sentBytes: 0, totalBytes: 3 }]);
             });
 
+            function secondEpisode(started: ReturnType<typeof generating>, extraFiles: Record<string, string> = {}) {
+                const video = join(started.folder, 'Naruto Episode 2.mp4');
+                writeFileSync(video, 'v');
+                Object.entries(extraFiles).forEach(([name, text]) => {
+                    writeFileSync(join(started.folder, name), text);
+                });
+                return addEpisode(started.runtime, video, '2');
+            }
+
+            function answersInTurn(...responses: Array<() => Response>) {
+                return vi.fn(async () => {
+                    return (responses.shift() ?? speechAnswer)();
+                });
+            }
+
+            function refused(): Response {
+                return new Response('no credit', { status: 402 });
+            }
+
+            function generationsSent(send: ReturnType<typeof vi.fn>): unknown[] {
+                return send.mock.calls
+                    .filter(([channel]) => {
+                        return channel === IPC.eventSubtitleGeneration;
+                    })
+                    .map(([, job]) => {
+                        return job;
+                    });
+            }
+
+            it('lists for a season only the downloaded episodes that have no subtitle at all and no job in the line', async () => {
+                const speechFetch = pendingFetch();
+                const started = generating({}, 'sk-speech', speechFetch);
+                const withSubtitle = secondEpisode(started, { 'Naruto Episode 2.import-ja.vtt': 'WEBVTT\n' });
+                const db = started.runtime?.db as AnimeDb;
+                const waiting = db.ensureEpisode(db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 }).id, '3');
+                const subtitles = started.runtime?.handlers.subtitles;
+
+                expect(subtitles?.generatable([started.episode.id, withSubtitle.id, waiting.id, 99])).toEqual([started.episode.id]);
+                const answer = subtitles?.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                expect(subtitles?.generatable([started.episode.id])).toEqual([]);
+                subtitles?.cancelGeneration(started.episode.id);
+                expect(await answer).toEqual({ ok: false, reason: 'cancelled' });
+                expect(subtitles?.generatable([started.episode.id])).toEqual([started.episode.id]);
+            });
+
+            it('does not list for a season a downloaded episode whose video is no longer on the disk', () => {
+                const started = generating({}, 'sk-speech');
+                const second = secondEpisode(started);
+                rmSync(join(started.folder, 'Naruto Episode 2.mp4'));
+                expect(started.runtime?.handlers.subtitles.generatable([started.episode.id, second.id])).toEqual([started.episode.id]);
+            });
+
+            it('forgets the paused and the failed subtitles of episodes that leave the library, telling the screen', async () => {
+                const started = generating({}, 'sk-speech', answersInTurn(refused));
+                const second = secondEpisode(started);
+                const subtitles = started.runtime?.handlers.subtitles;
+                const first = subtitles?.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                const waiting = subtitles?.generate({ episodeId: second.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                await first;
+
+                subtitles?.forgetGenerations([started.episode.id, second.id]);
+
+                expect(await waiting).toEqual({ ok: false, reason: 'cancelled' });
+                expect(subtitles?.jobs().generations).toEqual([]);
+                expect(generationsSent(started.send).slice(-2)).toEqual([
+                    { episodeId: started.episode.id, language: 'Japanese', status: 'cancelled', done: 0, total: 1, reason: 'cancelled', phase: 'sending', plan: 'transcribe', sentBytes: 0, totalBytes: 3 },
+                    { episodeId: second.id, language: 'Japanese', status: 'cancelled', done: 0, total: 0, reason: 'cancelled' }
+                ]);
+            });
+
+            it.each([
+                ['is ready for a subtitle in the spoken language', {}, 'sk-speech', 'Japanese', { ok: true }],
+                ['has no token for the speech service', {}, null, 'Japanese', { ok: false, reason: 'no-token' }],
+                ['has no address for a speech service of its own', { transcribeBaseUrl: '' }, 'sk-speech', 'Japanese', { ok: false, reason: 'no-address' }],
+                ['has no model for the translation the plan needs', { translateModel: '' }, 'sk-speech', 'Spanish', { ok: false, reason: 'no-translation-model' }],
+                ['has a model for the translation the plan needs', { translateModel: 'chat-model' }, 'sk-speech', 'Spanish', { ok: true }]
+            ] as const)('checks the settings before a season starts when the setup %s, without taking audio out or sending it', async (_name, settings, token, language, answer) => {
+                const { runtime, ffmpeg, speechFetch } = generating(settings, token);
+                expect(await runtime?.handlers.subtitles.generationSetup({ audioLanguage: 'Japanese', language })).toEqual(answer);
+                expect(ffmpeg.mock.calls.filter(([args]) => {
+                    return !args.includes('-version');
+                })).toEqual([]);
+                expect(speechFetch).not.toHaveBeenCalled();
+            });
+
+            it('asks ffmpeg only for its version, once the other settings are ready', async () => {
+                const ready = generating({}, 'sk-speech');
+                await ready.runtime?.handlers.subtitles.generationSetup({ audioLanguage: 'Japanese', language: 'Japanese' });
+                expect(ready.ffmpeg).toHaveBeenCalledTimes(1);
+                expect(ready.ffmpeg).toHaveBeenCalledWith(['-hide_banner', '-version'], undefined);
+
+                const lacking = generating({}, null);
+                await lacking.runtime?.handlers.subtitles.generationSetup({ audioLanguage: 'Japanese', language: 'Japanese' });
+                expect(lacking.ffmpeg).not.toHaveBeenCalled();
+            });
+
+            it('says ffmpeg is missing before a season starts when it cannot be started', async () => {
+                const missing = vi.fn<FfmpegRunner>(async () => {
+                    return { code: null, stderr: 'spawn ffmpeg ENOENT' };
+                });
+                const { runtime, speechFetch } = generating({}, 'sk-speech', undefined, missing);
+                expect(await runtime?.handlers.subtitles.generationSetup({ audioLanguage: 'Japanese', language: 'Japanese' })).toEqual({ ok: false, reason: 'no-ffmpeg' });
+                expect(speechFetch).not.toHaveBeenCalled();
+            });
+
+            it('says ffmpeg is missing when the audio of an episode is measured and it cannot be started', async () => {
+                const missing = vi.fn<FfmpegRunner>(async () => {
+                    return { code: null, stderr: 'spawn ffmpeg ENOENT' };
+                });
+                const { runtime, episode } = generating({}, 'sk-speech', undefined, missing);
+                expect(await runtime?.handlers.subtitles.estimateGeneration(episode.id)).toEqual({ ok: false, reason: 'no-ffmpeg' });
+            });
+
+            it('pauses the episodes that wait when the account is refused, keeps the failure, and lets each of them go on again', async () => {
+                const speechFetch = answersInTurn(refused);
+                const started = generating({}, 'sk-speech', speechFetch);
+                const second = secondEpisode(started);
+                const subtitles = started.runtime?.handlers.subtitles;
+                const first = subtitles?.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                const waiting = subtitles?.generate({ episodeId: second.id, audioLanguage: 'Japanese', language: 'Japanese' });
+
+                expect(await first).toEqual({ ok: false, reason: 'failed', error: { code: 'QUOTA_EXCEEDED', raw: 'no credit' } });
+                expect(speechFetch).toHaveBeenCalledTimes(1);
+                expect(subtitles?.jobs().generations).toEqual([
+                    { episodeId: second.id, language: 'Japanese', status: 'paused', done: 0, total: 0, reason: null },
+                    { episodeId: started.episode.id, language: 'Japanese', status: 'error', done: 0, total: 1, reason: 'QUOTA_EXCEEDED: no credit', phase: 'sending', plan: 'transcribe', sentBytes: 0, totalBytes: 3 }
+                ]);
+                expect(generationsSent(started.send).at(-1)).toEqual({ episodeId: second.id, language: 'Japanese', status: 'paused', done: 0, total: 0, reason: null });
+                expect(subtitles?.generatable([started.episode.id, second.id])).toEqual([started.episode.id]);
+
+                subtitles?.resumeGeneration(second.id);
+                expect(await waiting).toEqual({ ok: true, tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }], generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' } });
+                expect(existsSync(join(started.folder, 'Naruto Episode 2.generated-Japanese.vtt'))).toBe(true);
+
+                expect(await subtitles?.retryGeneration(started.episode.id)).toEqual({ ok: true, tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }], generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' } });
+                expect(readFileSync(join(started.folder, 'Naruto Episode 1.generated-Japanese.vtt'), 'utf-8')).toBe(GENERATED);
+                expect(subtitles?.jobs().generations).toEqual([]);
+                expect(subtitles?.retryGeneration(started.episode.id)).toBeNull();
+            });
+
+            it('goes on with the next episode after a failure that is not of the account, and keeps that failure until it is dismissed', async () => {
+                const serverError = (): Response => {
+                    return new Response('broken', { status: 500 });
+                };
+                const speechFetch = answersInTurn(serverError);
+                const started = generating({}, 'sk-speech', speechFetch);
+                const second = secondEpisode(started);
+                const subtitles = started.runtime?.handlers.subtitles;
+                const first = subtitles?.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                const next = subtitles?.generate({ episodeId: second.id, audioLanguage: 'Japanese', language: 'Japanese' });
+
+                expect(await first).toEqual({ ok: false, reason: 'failed', error: { code: 'BAD_RESPONSE', raw: 'HTTP 500: broken' } });
+                expect(await next).toEqual({ ok: true, tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }], generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' } });
+                expect(speechFetch).toHaveBeenCalledTimes(2);
+                expect(subtitles?.jobs().generations).toEqual([
+                    { episodeId: started.episode.id, language: 'Japanese', status: 'error', done: 0, total: 1, reason: 'BAD_RESPONSE: HTTP 500: broken', phase: 'sending', plan: 'transcribe', sentBytes: 0, totalBytes: 3 }
+                ]);
+                subtitles?.dismissGeneration(started.episode.id);
+                expect(subtitles?.jobs().generations).toEqual([]);
+                expect(subtitles?.retryGeneration(started.episode.id)).toBeNull();
+            });
+
+            it('goes on with the next episode after a failure of that episode only, which is not of the service', async () => {
+                const started = generating({}, 'sk-speech');
+                const second = secondEpisode(started);
+                const subtitles = started.runtime?.handlers.subtitles;
+                const first = subtitles?.generate({ episodeId: 99, audioLanguage: 'Japanese', language: 'Japanese' });
+                const next = subtitles?.generate({ episodeId: second.id, audioLanguage: 'Japanese', language: 'Japanese' });
+
+                expect(await first).toEqual({ ok: false, reason: 'missing' });
+                expect(await next).toEqual({ ok: true, tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }], generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' } });
+                expect(subtitles?.jobs().generations).toEqual([{ episodeId: 99, language: 'Japanese', status: 'error', done: 0, total: 0, reason: 'missing' }]);
+            });
+
+            it('cancels the paused episodes with the rest', async () => {
+                const started = generating({}, 'sk-speech', answersInTurn(refused));
+                const second = secondEpisode(started);
+                const subtitles = started.runtime?.handlers.subtitles;
+                const first = subtitles?.generate({ episodeId: started.episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                const waiting = subtitles?.generate({ episodeId: second.id, audioLanguage: 'Japanese', language: 'Japanese' });
+                await first;
+                subtitles?.cancelGeneration(second.id);
+                expect(await waiting).toEqual({ ok: false, reason: 'cancelled' });
+                expect(existsSync(join(started.folder, 'Naruto Episode 2.generated-Japanese.vtt'))).toBe(false);
+            });
+
+            it('refuses to load a subtitle into an episode whose subtitle is being made, without opening the picker', async () => {
+                const speechFetch = pendingFetch();
+                const downloadedFiles = downloaded();
+                const chooseSubtitleFile = vi.fn(async () => {
+                    return null;
+                });
+                const runtime = open({
+                    ...downloadedFiles.given,
+                    getSettings: () => {
+                        return { ...DEFAULT_SETTINGS, ...OTHER_SERVICE };
+                    },
+                    getLlmToken: () => {
+                        return 'sk-speech';
+                    },
+                    speechFetch,
+                    runFfmpeg: fakeFfmpeg(),
+                    audioFiles: fakeAudio(),
+                    chooseSubtitleFile
+                });
+                const episode = addEpisode(runtime, downloadedFiles.video);
+                const answer = runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language: 'Japanese' });
+
+                expect(await runtime?.handlers.subtitles.import(episode.id)).toEqual({ ok: false, reason: 'busy' });
+                expect(chooseSubtitleFile).not.toHaveBeenCalled();
+                runtime?.handlers.subtitles.cancelGeneration(episode.id);
+                await answer;
+                expect(await runtime?.handlers.subtitles.import(episode.id)).toEqual({ ok: false, reason: 'cancelled' });
+                expect(chooseSubtitleFile).toHaveBeenCalledTimes(1);
+            });
+
             it('says how long the audio is and in how many parts it goes, without asking the service', async () => {
                 const speechFetch = vi.fn(async () => {
                     return speechAnswer();

@@ -75,6 +75,7 @@ const GENERATE_FAILURE_KEYS: Record<Exclude<SubtitleGenerateFailure, 'failed'>, 
     'no-audio': 'anime.generate.error.no-audio',
     'no-speech': 'anime.generate.error.no-speech',
     'extract-failed': 'anime.generate.error.extract-failed',
+    'no-ffmpeg': 'anime.generate.error.no-ffmpeg',
     unreadable: 'anime.generate.error.unreadable',
     busy: 'anime.generate.error.busy',
     cancelled: 'anime.generate.error.cancelled'
@@ -97,6 +98,21 @@ export function generateFailureText(response: Extract<SubtitleGenerateResponse, 
     return t(GENERATE_FAILURE_KEYS[response.reason]);
 }
 
-export function generateEstimateFailureText(reason: Extract<SubtitleGenerateFailure, 'missing' | 'no-audio' | 'extract-failed'>, t: Translator): string {
+function isKeyOf<Key extends string>(keys: Record<Key, MessageKey>, value: string): value is Key {
+    return Object.hasOwn(keys, value);
+}
+
+export function generateReasonText(reason: string, t: Translator): string {
+    const code = reason.split(':', 1)[0] ?? reason;
+    if (isKeyOf(LLM_ERROR_KEYS, code)) {
+        return t('anime.generate.error.failed', { reason: t(LLM_ERROR_KEYS[code]) });
+    }
+    if (isKeyOf(GENERATE_FAILURE_KEYS, reason)) {
+        return t(GENERATE_FAILURE_KEYS[reason]);
+    }
+    return t('anime.generate.error.failed', { reason });
+}
+
+export function generateEstimateFailureText(reason: Extract<SubtitleGenerateFailure, 'missing' | 'no-audio' | 'extract-failed' | 'no-ffmpeg'>, t: Translator): string {
     return t(GENERATE_FAILURE_KEYS[reason]);
 }

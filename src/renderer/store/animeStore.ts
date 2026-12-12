@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useFxStore } from '../fx/fxStore';
 import { batchNavigation } from '../navigation/navigationBatch';
-import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeStreamRequest, AnimeUpdateEntry, LibraryAnime, SubtitleTranslationJob } from '@shared/anime';
+import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeStreamRequest, AnimeUpdateEntry, LibraryAnime, SubtitleGenerationJob, SubtitleTranslationJob } from '@shared/anime';
 import { IDLE_CHECK_STATE } from '@shared/anime';
 import { cleanSeasonName, cleanSeriesName, isValidSeason, type SeriesChoice } from '@shared/series';
 import { resolveTimeZone, zonedDayLimits } from '@shared/timezone';
@@ -13,7 +13,7 @@ import { useAppStore } from './appStore';
 import { libraryEntryRefresh, withEntry } from './libraryEntryRefresh';
 import { createDoneLinger } from './doneLinger';
 import { animeListKey, useSortPrefsStore } from './sortPrefsStore';
-import { activitiesOf, updatesOf, upsertSubtitleActivity, type SubtitleActivity } from './subtitleActivity';
+import { activitiesOf, isGenerationInQueue, removeGeneration, updatesOf, upsertSubtitleActivity, withoutEpisodes, type SubtitleActivity } from './subtitleActivity';
 
 export type AnimeView = 'schedule' | 'search' | 'library' | 'updates' | 'history' | 'settings' | 'downloads' | 'subtitles';
 export type AnimeOverlayView = Extract<AnimeView, 'downloads' | 'subtitles'>;
@@ -81,6 +81,7 @@ export interface AnimeState {
     jobs: AnimeJob[];
     subtitleJobs: SubtitleActivity[];
     translationUpdates: Record<number, SubtitleTranslationJob>;
+    generationUpdates: Record<number, SubtitleGenerationJob>;
     queueHeld: boolean;
     library: LibraryAnime[];
     history: AnimeHistoryEntry[];
@@ -105,6 +106,10 @@ export interface AnimeState {
     closeSubtitleJobs: () => void;
     cancelSubtitleJob: (activity: SubtitleActivity) => Promise<void>;
     cancelAllSubtitleJobs: () => Promise<void>;
+    resumeSubtitleJob: (episodeId: number) => Promise<void>;
+    resumeAllSubtitleJobs: () => Promise<void>;
+    retrySubtitleJob: (episodeId: number) => Promise<void>;
+    dismissSubtitleJob: (episodeId: number) => Promise<void>;
     forgetTranslationUpdates: (episodeIds: readonly number[]) => void;
     openSeries: (key: string) => void;
     closeSeries: () => void;
@@ -292,6 +297,7 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
         returnView: 'schedule',
         subtitleJobs: [],
         translationUpdates: {},
+        generationUpdates: {},
         jobs: [],
         queueHeld: false,
         library: [],
@@ -326,7 +332,7 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 api.animeQueueHeld(),
                 api.listSubtitleJobs()
             ]);
-            set({ library, jobs, history, checkState, queueHeld, subtitleJobs: activitiesOf(subtitleJobs), translationUpdates: updatesOf(subtitleJobs.translations) });
+            set({ library, jobs, history, checkState, queueHeld, subtitleJobs: activitiesOf(subtitleJobs), translationUpdates: updatesOf(subtitleJobs.translations), generationUpdates: updatesOf(subtitleJobs.generations) });
             const unsubscribers = [
                 api.onSubtitleTranslationUpdate((job) => {
                     set((state) => {
@@ -338,7 +344,10 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 }),
                 api.onSubtitleGenerationUpdate((job) => {
                     set((state) => {
-                        return { subtitleJobs: upsertSubtitleActivity(state.subtitleJobs, { kind: 'generation', job }) };
+                        return {
+                            subtitleJobs: upsertSubtitleActivity(state.subtitleJobs, { kind: 'generation', job }),
+                            generationUpdates: { ...state.generationUpdates, [job.episodeId]: job }
+                        };
                     });
                 }),
                 api.onAnimeJobUpdate((job) => {
@@ -440,17 +449,32 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
 
         forgetTranslationUpdates: (episodeIds) => {
             set((state) => {
-                const kept = { ...state.translationUpdates };
-                episodeIds.forEach((episodeId) => {
-                    delete kept[episodeId];
-                });
-                return { translationUpdates: kept };
+                return { translationUpdates: withoutEpisodes(state.translationUpdates, episodeIds) };
+            });
+        },
+
+        resumeSubtitleJob: async (episodeId) => {
+            await window.api.resumeAnimeSubtitleGeneration(episodeId);
+        },
+
+        resumeAllSubtitleJobs: async () => {
+            await window.api.resumeAnimeSubtitleGeneration(null);
+        },
+
+        retrySubtitleJob: async (episodeId) => {
+            await window.api.retryAnimeSubtitleGeneration(episodeId);
+        },
+
+        dismissSubtitleJob: async (episodeId) => {
+            await window.api.dismissAnimeSubtitleGeneration(episodeId);
+            set((state) => {
+                return { subtitleJobs: removeGeneration(state.subtitleJobs, episodeId), generationUpdates: withoutEpisodes(state.generationUpdates, [episodeId]) };
             });
         },
 
         cancelAllSubtitleJobs: async () => {
             const generations = get().subtitleJobs.filter((activity) => {
-                return activity.kind === 'generation';
+                return activity.kind === 'generation' && isGenerationInQueue(activity.job);
             });
             await Promise.all([
                 window.api.cancelAnimeSubtitleTranslation(null),

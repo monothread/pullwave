@@ -1,7 +1,7 @@
 import type { SubtitleGenerateFailure, SubtitleTranslateFailure } from '@shared/anime';
 import { createTranslator } from '@shared/i18n';
 import { LLM_PROVIDER_IDS, THINKING_LEVELS, type LlmErrorCode, type ThinkingLevel } from '@shared/llm';
-import { estimateFailureText, generateEstimateFailureText, generateFailureText, providerName, speechProviderName, thinkingLevelName, translateFailureText } from '@renderer/components/translateText';
+import { estimateFailureText, generateEstimateFailureText, generateFailureText, generateReasonText, providerName, speechProviderName, thinkingLevelName, translateFailureText } from '@renderer/components/translateText';
 
 const t = createTranslator('en');
 
@@ -99,6 +99,7 @@ const GENERATE_FAILURE_TEXTS: Record<Exclude<SubtitleGenerateFailure, 'failed'>,
     'no-audio': 'This video has no audio to transcribe.',
     'no-speech': 'No speech was recognized in the audio, so no subtitle was created.',
     'extract-failed': 'The audio could not be taken out of the video.',
+    'no-ffmpeg': 'ffmpeg could not be started. Look at the programs in the downloads settings.',
     unreadable: 'The subtitle file could not be saved.',
     busy: 'This episode is being worked on already.',
     cancelled: 'The subtitle was cancelled.'
@@ -114,8 +115,23 @@ describe('generateFailureText', () => {
     });
 });
 
+describe('generateReasonText', () => {
+    it.each(Object.entries(GENERATE_FAILURE_TEXTS))('says what the reason "%s" kept by a job means', (reason, text) => {
+        expect(generateReasonText(reason, t)).toBe(text);
+    });
+
+    it.each(Object.entries(LLM_TEXTS))('reads the code %s at the start of what the provider said', (code, text) => {
+        expect(generateReasonText(`${code}: what the provider said: more`, t)).toBe(`The subtitle could not be created. ${text}`);
+    });
+
+    it('gives a reason it does not know as it came', () => {
+        expect(generateReasonText('odd thing', t)).toBe('The subtitle could not be created. odd thing');
+        expect(generateReasonText('toString', t)).toBe('The subtitle could not be created. toString');
+    });
+});
+
 describe('generateEstimateFailureText', () => {
-    it.each(['missing', 'no-audio', 'extract-failed'] as const)('says what "%s" means', (reason) => {
+    it.each(['missing', 'no-audio', 'extract-failed', 'no-ffmpeg'] as const)('says what "%s" means', (reason) => {
         expect(generateEstimateFailureText(reason, t)).toBe(GENERATE_FAILURE_TEXTS[reason]);
     });
 });

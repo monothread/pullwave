@@ -5,7 +5,7 @@ import { leaveHome } from './startScreen';
 import { expectNoticesAtBottomRight, expectNoticesHidden, showNotice } from './notices';
 import { expectNoSiblingInRing, expectSiblingAfterFolder, makeFolderOnAnotherDisk } from './diskChart';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -4816,7 +4816,7 @@ test.describe('translating subtitles with a language model', () => {
         writeFileSync(translatedFile(1), OLD_SPANISH_SUBTITLE);
         await showEpisodes(page);
         await page.getByRole('button', { name: 'TRANSLATE SUBTITLES: Fake Anime' }).click();
-        await expect(page.getByRole('dialog', { name: 'Translate the subtitles?' })).toContainText('Translate the subtitles of 1 episodes into Spanish with your account? Each episode is a request to the provider, and the cost is yours.');
+        await expect(page.getByRole('dialog', { name: 'Translate the subtitles?' })).toContainText('Translate the subtitles of 1 episode into Spanish with your account? It is a request to the provider, and the cost is yours.');
         await answerConfirm(page, 'Translate the subtitles?', 'CONFIRM');
 
         await expect.poll(() => {
@@ -4953,6 +4953,14 @@ test.describe('creating the subtitle of an episode from its audio', () => {
     let noTimestamps: boolean;
     let hold: boolean;
     let holdChat: boolean;
+    let held: Array<() => void> = [];
+
+    function releaseHeld(): void {
+        hold = false;
+        held.splice(0).forEach((answer) => {
+            answer();
+        });
+    }
 
     test.beforeAll(async () => {
         received = [];
@@ -5010,31 +5018,37 @@ test.describe('creating the subtitle of an episode from its audio', () => {
                     fileStart: fileStart === -1 ? [] : [...body.subarray(fileStart + marker.length, fileStart + marker.length + 3)]
                 });
                 if (hold) {
+                    held.push(() => {
+                        answerSpeech(response, path, form);
+                    });
                     return;
                 }
-                const piece = /name="response_format"\r\n\r\njson/.test(form) ? /filename="piece-(\d+)\.mp3"/.exec(form) : null;
-                if (piece !== null) {
-                    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: `Line ${piece[1]}`, usage: { type: 'duration', seconds: 3 } }));
-                    return;
-                }
-                if (noTimestamps) {
-                    const translations = path === '/v1/audio/translations';
-                    const message = translations
-                        ? { error: { message: 'Invalid URL (POST /v1/audio/translations)', type: 'invalid_request_error' } }
-                        : { error: { message: "response_format 'vtt' is not compatible with model 'gpt-transcribe-api-ev3'. Use 'json' or 'text' instead.", type: 'invalid_request_error', param: 'response_format', code: 'unsupported_value' } };
-                    response.writeHead(translations ? 404 : 400, { 'Content-Type': 'application/json' }).end(JSON.stringify(message));
-                    return;
-                }
-                if (answerWith !== 200 || (refuseTranslations && path === '/v1/audio/translations')) {
-                    response.writeHead(answerWith === 200 ? 400 : answerWith, { 'Content-Type': 'text/plain' }).end('the service says no');
-                    return;
-                }
-                const answered = received.filter((entry) => {
-                    return entry.path === path;
-                }).length;
-                response.writeHead(200, { 'Content-Type': 'text/vtt' }).end(answered === 1 ? FIRST_PART : SECOND_PART);
+                answerSpeech(response, path, form);
             });
         });
+        function answerSpeech(response: ServerResponse, path: string, form: string): void {
+            const piece = /name="response_format"\r\n\r\njson/.test(form) ? /filename="piece-(\d+)\.mp3"/.exec(form) : null;
+            if (piece !== null) {
+                response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: `Line ${piece[1]}`, usage: { type: 'duration', seconds: 3 } }));
+                return;
+            }
+            if (noTimestamps) {
+                const translations = path === '/v1/audio/translations';
+                const message = translations
+                    ? { error: { message: 'Invalid URL (POST /v1/audio/translations)', type: 'invalid_request_error' } }
+                    : { error: { message: "response_format 'vtt' is not compatible with model 'gpt-transcribe-api-ev3'. Use 'json' or 'text' instead.", type: 'invalid_request_error', param: 'response_format', code: 'unsupported_value' } };
+                response.writeHead(translations ? 404 : 400, { 'Content-Type': 'application/json' }).end(JSON.stringify(message));
+                return;
+            }
+            if (answerWith !== 200 || (refuseTranslations && path === '/v1/audio/translations')) {
+                response.writeHead(answerWith === 200 ? 400 : answerWith, { 'Content-Type': 'text/plain' }).end('the service says no');
+                return;
+            }
+            const answered = received.filter((entry) => {
+                return entry.path === path;
+            }).length;
+            response.writeHead(200, { 'Content-Type': 'text/vtt' }).end(answered === 1 ? FIRST_PART : SECOND_PART);
+        }
         await new Promise<void>((resolveListening) => {
             server.listen(0, '127.0.0.1', resolveListening);
         });
@@ -5059,6 +5073,11 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         noTimestamps = false;
         hold = false;
         holdChat = false;
+        held = [];
+        await relaunch();
+    });
+
+    async function relaunch(extra: Record<string, string> = {}): Promise<void> {
         const { userData } = session;
         await session.app.close();
         session = await launch(
@@ -5070,18 +5089,19 @@ test.describe('creating the subtitle of an episode from its audio', () => {
                 translateProvider: 'custom',
                 translateModel: 'fake-model',
                 translateBaseUrl: `${baseUrl}/v1`,
-                animeSubtitles: 'Spanish'
+                animeSubtitles: 'Spanish',
+                ...extra
             },
             { PULLWAVE_FAKE_SECRETS: '1' }
         );
-    });
-
-    function episodeFolder(): string {
-        return join(session.animeDir, 'Fake Anime', 'Season 1', 'Episode 1');
     }
 
-    function generatedFile(language: string): string {
-        return join(episodeFolder(), `Fake Anime Episode 1.generated-${language}.vtt`);
+    function episodeFolder(episode = 1): string {
+        return join(session.animeDir, 'Fake Anime', 'Season 1', `Episode ${episode}`);
+    }
+
+    function generatedFile(language: string, episode = 1): string {
+        return join(episodeFolder(episode), `Fake Anime Episode ${episode}.generated-${language}.vtt`);
     }
 
     function writeSpokenPcm(filePath: string): void {
@@ -5101,10 +5121,29 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         await openFirstResult(page);
         await downloadFromLibrary(page, [1]);
         await waitForDownloaded(page);
-        const video = readdirSync(episodeFolder()).find((name) => {
+        encodeWithoutSubtitle(1, withAudio, lines);
+    }
+
+    async function downloadSeasonWithoutSubtitles(page: Page, episodes: number[]): Promise<void> {
+        await openAnimeTab(page);
+        await openFirstResult(page);
+        await downloadFromLibrary(page, episodes);
+        await expect(page.getByRole('button', { name: 'DOWNLOADS (0)' })).toBeVisible({ timeout: 20000 });
+        await expect.poll(() => {
+            return episodes.every((episode) => {
+                return existsSync(episodeFolder(episode));
+            });
+        }, { timeout: 20000 }).toBe(true);
+        episodes.forEach((episode) => {
+            encodeWithoutSubtitle(episode, true, false);
+        });
+    }
+
+    function encodeWithoutSubtitle(episode: number, withAudio: boolean, lines: boolean): void {
+        const video = readdirSync(episodeFolder(episode)).find((name) => {
             return name.endsWith('.mp4');
         }) as string;
-        const target = join(episodeFolder(), video);
+        const target = join(episodeFolder(episode), video);
         const silent = ['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '650', '-c:a', 'aac'];
         const pcmPath = join(workDir, 'spoken.pcm');
         try {
@@ -5129,10 +5168,10 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         } finally {
             rmSync(pcmPath, { force: true });
         }
-        readdirSync(episodeFolder()).filter((name) => {
+        readdirSync(episodeFolder(episode)).filter((name) => {
             return name.endsWith('.vtt');
         }).forEach((name) => {
-            rmSync(join(episodeFolder(), name));
+            rmSync(join(episodeFolder(episode), name));
         });
     }
 
@@ -5608,6 +5647,251 @@ test.describe('creating the subtitle of an episode from its audio', () => {
         expect(existsSync(generatedFile('Japanese'))).toBe(false);
         await create.getByRole('button', { name: 'CLOSE' }).click();
         await expect(create).toBeHidden();
+    });
+
+    async function showSeason(page: Page): Promise<Locator> {
+        await page.getByRole('button', { name: 'LIBRARY', exact: true }).click();
+        await page.getByRole('button', { name: 'OPEN SERIES: Fake Anime' }).click();
+        await page.getByRole('button', { name: 'SHOW EPISODES: Fake Anime', exact: true }).click();
+        return page.getByTestId('season-view');
+    }
+
+    async function openSeasonWindow(page: Page): Promise<Locator> {
+        const season = await showSeason(page);
+        await season.getByRole('button', { name: 'CREATE SUBTITLES: Fake Anime', exact: true }).click();
+        const window = page.getByRole('dialog', { name: 'Create the subtitles of the season' });
+        await expect(window).toBeVisible();
+        return window;
+    }
+
+    async function startSeason(page: Page): Promise<void> {
+        const window = await openSeasonWindow(page);
+        await window.getByLabel('Language of the audio', { exact: true }).selectOption('Japanese');
+        await window.getByLabel('Language of the subtitle', { exact: true }).selectOption('Japanese');
+        await window.getByRole('button', { name: 'CONFIRM', exact: true }).click();
+        await expect(window).toBeHidden();
+    }
+
+    function card(page: Page, episode: number): Locator {
+        return page.getByTestId('anime-subtitle-job').filter({ has: page.getByRole('heading', { name: `Fake Anime · EP ${episode}`, exact: true }) });
+    }
+
+    test('creates the subtitles of every episode of a season that has none, with the languages chosen once, and offers nothing once all have one', async () => {
+        const { page } = session;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1, 2]);
+        const window = await openSeasonWindow(page);
+        await expect(window).toContainText('Choose the language spoken in the episodes and the language you want to read. The choice is used for every episode of this season that has no subtitle.');
+        await expect(window.getByTestId('generate-estimate')).toHaveText('2 episodes, one at a time');
+        await expect(window).toContainText('Each service charges your account for every episode. A whole season can cost a lot.');
+        await expect(window.getByLabel('Language of the subtitle', { exact: true })).toHaveValue('Spanish');
+        await window.getByRole('button', { name: 'CANCEL', exact: true }).click();
+        await expect(window).toBeHidden();
+        expect(received).toEqual([]);
+
+        await startSeason(page);
+        await expect.poll(() => {
+            return existsSync(generatedFile('Japanese', 1)) && existsSync(generatedFile('Japanese', 2));
+        }, { timeout: 20000 }).toBe(true);
+        expect(readFileSync(generatedFile('Japanese', 1), 'utf-8')).toMatch(TRANSCRIBED);
+        expect(readFileSync(generatedFile('Japanese', 2), 'utf-8')).toMatch(/^WEBVTT\n\n00:00:02\.000 --> 00:00:04\.000\nPart two\n\n00:10:02\.\d{3} --> 00:10:04\.\d{3}\nPart two\n$/);
+        expect(received.map((request) => {
+            return [request.method, request.path, request.authorization];
+        })).toEqual([
+            ['POST', '/v1/audio/transcriptions', `Bearer ${SPEECH_TOKEN}`],
+            ['POST', '/v1/audio/transcriptions', `Bearer ${SPEECH_TOKEN}`],
+            ['POST', '/v1/audio/transcriptions', `Bearer ${SPEECH_TOKEN}`],
+            ['POST', '/v1/audio/transcriptions', `Bearer ${SPEECH_TOKEN}`]
+        ]);
+        expect(chats).toEqual([]);
+        const season = page.getByTestId('season-view');
+        await expect(season.getByRole('button', { name: 'CREATE SUBTITLES: Fake Anime', exact: true })).toHaveCount(0);
+        await expect(season.getByRole('button', { name: 'SEE PROGRESS', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('alert')).toHaveCount(0);
+    });
+
+    test('does not let a season start while the settings lack the token, says what is missing, and sends nothing', async () => {
+        const { page } = session;
+        await downloadSeasonWithoutSubtitles(page, [1, 2]);
+        const window = await openSeasonWindow(page);
+        await expect(window.getByRole('alert')).toHaveText('There is no token for this service. Add one in the anime settings.');
+        await expect(window.getByRole('button', { name: 'CONFIRM', exact: true })).toBeDisabled();
+        await window.getByLabel('Language of the subtitle', { exact: true }).selectOption('Japanese');
+        await expect(window.getByRole('alert')).toHaveText('There is no token for this service. Add one in the anime settings.');
+        await expect(window.getByRole('button', { name: 'CONFIRM', exact: true })).toBeDisabled();
+        expect(received).toEqual([]);
+        expect(existsSync(generatedFile('Japanese', 1))).toBe(false);
+    });
+
+    test('pauses the rest of the season when the account has no credit, leaves the card as failed with the reason, and continues and tries again from the list', async () => {
+        const { page } = session;
+        answerWith = 402;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1, 2]);
+        await startSeason(page);
+
+        const seeProgress = page.getByTestId('season-view').getByRole('button', { name: 'SEE PROGRESS', exact: true });
+        await expect(seeProgress).toBeVisible();
+        await expect(card(page, 2).getByText('PAUSED', { exact: true })).toHaveCount(0);
+        await seeProgress.click();
+        const failed = card(page, 1);
+        const paused = card(page, 2);
+        await expect(failed).toHaveClass(/job--error/);
+        await expect(failed.getByText('FAILED', { exact: true })).toBeVisible();
+        await expect(failed).toContainText('The subtitle could not be created. The account has no credit or quota left.');
+        await expect(paused).toHaveClass(/job--paused/);
+        await expect(paused).toContainText('Paused because a service refused the account. Fix it in the anime settings and continue.');
+        await expect(page.getByRole('button', { name: 'CONTINUE ALL', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Downloads going on: 0' })).toBeVisible();
+        expect(received).toHaveLength(1);
+        expect(existsSync(generatedFile('Japanese', 1))).toBe(false);
+        expect(existsSync(generatedFile('Japanese', 2))).toBe(false);
+
+        answerWith = 200;
+        await paused.getByRole('button', { name: 'Continue the subtitle of Fake Anime · EP 2', exact: true }).click();
+        await expect.poll(() => {
+            return existsSync(generatedFile('Japanese', 2));
+        }, { timeout: 20000 }).toBe(true);
+        await expect(paused).toHaveCount(0);
+        await expect(failed).toBeVisible();
+        await expect(page.getByRole('button', { name: 'CONTINUE ALL', exact: true })).toHaveCount(0);
+
+        await failed.getByRole('button', { name: 'Try the subtitle of Fake Anime · EP 1 again', exact: true }).click();
+        await expect.poll(() => {
+            return existsSync(generatedFile('Japanese', 1));
+        }, { timeout: 20000 }).toBe(true);
+        await expect(page.getByText('// NO SUBTITLE IS BEING TRANSLATED OR CREATED.')).toBeVisible();
+        expect(received).toHaveLength(5);
+    });
+
+    test('removes a failed card from the list, and the season offers the episode again', async () => {
+        const { page } = session;
+        answerWith = 401;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1]);
+        await startSeason(page);
+        const season = page.getByTestId('season-view');
+        await expect(season.getByRole('alert')).toHaveText('1 episode did not get a subtitle.');
+        await expect(season.getByRole('button', { name: 'CREATE SUBTITLES: Fake Anime', exact: true })).toBeVisible();
+        await season.getByRole('button', { name: 'SEE WHY', exact: true }).click();
+        const failed = card(page, 1);
+        await expect(failed).toContainText('The subtitle could not be created.');
+        await failed.getByRole('button', { name: 'Remove the failed subtitle of Fake Anime · EP 1', exact: true }).click();
+        await expect(page.getByText('// NO SUBTITLE IS BEING TRANSLATED OR CREATED.')).toBeVisible();
+        await page.getByRole('button', { name: 'BACK', exact: true }).click();
+        await expect(page.getByTestId('season-view').getByRole('alert')).toHaveCount(0);
+        await expect(page.getByTestId('season-view').getByRole('button', { name: 'CREATE SUBTITLES: Fake Anime', exact: true })).toBeVisible();
+        expect(received).toHaveLength(1);
+    });
+
+    test('does not let a subtitle be loaded into an episode whose subtitle is being created, and lets it again after STOP ALL', async () => {
+        const { page } = session;
+        hold = true;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1]);
+        await startSeason(page);
+        await expect(page.getByTestId('season-view').getByRole('button', { name: 'SEE PROGRESS', exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        const player = page.getByRole('dialog', { name: 'Fake Anime · EP 1' });
+        const manager = await openSubtitleManager(player);
+        await expect(manager.getByRole('button', { name: 'LOAD SUBTITLE', exact: true })).toBeDisabled();
+        await expect(manager.getByTestId('subtitle-load-blocked')).toHaveText('The subtitle of this episode is being created. Wait for it to end to load another one.');
+        await manager.getByRole('button', { name: 'CLOSE', exact: true }).click();
+        await expect(manager).toBeHidden();
+        await player.getByRole('button', { name: 'CLOSE', exact: true }).click();
+        await expect(player).toBeHidden();
+
+        await page.getByTestId('season-view').getByRole('button', { name: 'SEE PROGRESS', exact: true }).click();
+        await page.getByRole('button', { name: 'STOP ALL', exact: true }).click();
+        await answerConfirm(page, 'Stop all the subtitles?', 'STOP ALL');
+        await expect(page.getByText('// NO SUBTITLE IS BEING TRANSLATED OR CREATED.')).toBeVisible();
+        await page.getByRole('button', { name: 'BACK', exact: true }).click();
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        const reopened = await openSubtitleManager(page.getByRole('dialog', { name: 'Fake Anime · EP 1' }));
+        await expect(reopened.getByRole('button', { name: 'LOAD SUBTITLE', exact: true })).toBeEnabled();
+        await expect(reopened.getByTestId('subtitle-load-blocked')).toHaveCount(0);
+    });
+
+    test('does not let a season, nor one episode, start while ffmpeg cannot be started, says so, and sends nothing', async () => {
+        await saveTokens(session.page);
+        await downloadSeasonWithoutSubtitles(session.page, [1, 2]);
+        await relaunch({ ffmpegPath: join(workDir, 'no-ffmpeg', `ffmpeg${EXE}`) });
+        const { page } = session;
+        await openAnimeTab(page);
+        const window = await openSeasonWindow(page);
+        await expect(window.getByRole('alert')).toHaveText('There is no token for the translation. Add one in the anime settings.');
+        await window.getByLabel('Language of the subtitle', { exact: true }).selectOption('Japanese');
+        await expect(window.getByRole('alert')).toHaveText('ffmpeg could not be started. Look at the programs in the downloads settings.');
+        await expect(window.getByRole('button', { name: 'CONFIRM', exact: true })).toBeDisabled();
+        await window.getByRole('button', { name: 'CANCEL', exact: true }).click();
+
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        const manager = await openSubtitleManager(page.getByRole('dialog', { name: 'Fake Anime · EP 1' }));
+        await manager.getByRole('button', { name: 'CREATE SUBTITLE' }).click();
+        const create = page.getByRole('dialog', { name: 'Create a subtitle' });
+        await expect(create.getByTestId('generate-estimate')).toHaveText('ffmpeg could not be started. Look at the programs in the downloads settings.');
+        await expect(create.getByRole('button', { name: 'CREATE', exact: true })).toBeDisabled();
+        expect(received).toEqual([]);
+        expect(existsSync(generatedFile('Japanese', 1))).toBe(false);
+    });
+
+    test('turns CREATE off in the window of one episode whose subtitle waits in the queue of the season, and leads to the list of the subtitles', async () => {
+        const { page } = session;
+        hold = true;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1, 2]);
+        await startSeason(page);
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 2' }).click();
+        const player = page.getByRole('dialog', { name: 'Fake Anime · EP 2' });
+        await (await openSubtitleManager(player)).getByRole('button', { name: 'CREATE SUBTITLE' }).click();
+        const create = page.getByRole('dialog', { name: 'Create a subtitle' });
+        await expect(create.getByTestId('generate-queued')).toHaveText('This episode is already in the queue of subtitle creation.');
+        await expect(create.getByRole('button', { name: 'CREATE', exact: true })).toBeDisabled();
+
+        await create.getByRole('button', { name: 'SEE PROGRESS', exact: true }).click();
+        await expect(player).toBeHidden();
+        await expect(card(page, 1)).toHaveClass(/job--running/);
+        await expect(card(page, 2)).toHaveClass(/job--queued/);
+        expect(received).toHaveLength(1);
+    });
+
+    test('says in the window of one episode that its subtitle is paused when the account was refused for another one, and continues it there', async () => {
+        const { page } = session;
+        hold = true;
+        await saveTokens(page);
+        await downloadSeasonWithoutSubtitles(page, [1, 2]);
+        writeFileSync(join(episodeFolder(2), 'Fake Anime Episode 2.vtt'), 'WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n');
+        const window = await openSeasonWindow(page);
+        await expect(window.getByTestId('generate-estimate')).toHaveText('1 episode');
+        await window.getByLabel('Language of the subtitle', { exact: true }).selectOption('Japanese');
+        await window.getByRole('button', { name: 'CONFIRM', exact: true }).click();
+        await expect(window).toBeHidden();
+        await expect.poll(() => {
+            return received.length;
+        }).toBe(1);
+
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 2' }).click();
+        const player = page.getByRole('dialog', { name: 'Fake Anime · EP 2' });
+        await (await openSubtitleManager(player)).getByRole('button', { name: 'CREATE SUBTITLE' }).click();
+        const create = page.getByRole('dialog', { name: 'Create a subtitle' });
+        await create.getByLabel('Language of the audio', { exact: true }).selectOption('Japanese');
+        await create.getByLabel('Language of the subtitle', { exact: true }).selectOption('Japanese');
+        await create.getByRole('button', { name: 'CREATE', exact: true }).click();
+        await expect(create.getByText('Waiting for its turn…')).toBeVisible();
+
+        answerWith = 402;
+        releaseHeld();
+        await expect(create.getByTestId('generate-paused')).toHaveText('Paused because a service refused the account. Fix it in the anime settings and continue.');
+        await expect(create.getByRole('button', { name: 'CANCEL', exact: true })).toBeEnabled();
+
+        answerWith = 200;
+        await create.getByRole('button', { name: 'CONTINUE', exact: true }).click();
+        await expect.poll(() => {
+            return existsSync(generatedFile('Japanese', 2));
+        }, { timeout: 20000 }).toBe(true);
+        await expect(create).toBeHidden();
+        expect(existsSync(generatedFile('Japanese', 1))).toBe(false);
+        expect(received).toHaveLength(3);
     });
 
     test('says the video has no audio, and keeps CREATE off', async () => {

@@ -11,12 +11,15 @@ const STATE_KEYS: Record<GenerateStepState, MessageKey> = {
     done: 'anime.generate.state.done'
 };
 
-interface PanelProps {
-    plan: SubtitleGeneratePlan;
+interface StepFacts {
     job: SubtitleGenerationJob | null;
-    language: TranslationLanguage;
     parts: number;
     approxBytes: number;
+}
+
+interface PanelProps extends StepFacts {
+    plan: SubtitleGeneratePlan;
+    language: TranslationLanguage;
 }
 
 export function stepLabel(id: GenerateStepId, plan: SubtitleGeneratePlan, language: TranslationLanguage, t: Translator): string {
@@ -32,8 +35,8 @@ export function stepLabel(id: GenerateStepId, plan: SubtitleGeneratePlan, langua
     }
 }
 
-function stepDetail(id: GenerateStepId, state: GenerateStepState, props: PanelProps, t: Translator): string | null {
-    const { job, parts, approxBytes } = props;
+export function stepDetail(id: GenerateStepId, state: GenerateStepState, facts: StepFacts, t: Translator): string | null {
+    const { job, parts, approxBytes } = facts;
     const totalBytes = job?.totalBytes ?? approxBytes;
     if (id === 'extract') {
         if (state === 'active') {
@@ -58,7 +61,7 @@ export function GenerateProgressPanel(props: PanelProps) {
     const elapsed = useElapsedSeconds(true);
     const { plan, job, language } = props;
     const percent = overallPercent(plan, { phase: job?.phase, done: job?.done ?? 0, total: job?.total ?? 0 });
-    const waiting = job === null || job.status === 'queued';
+    const waiting = job === null || job.status === 'queued' || job.status === 'paused';
 
     return (
         <section className="generate__progress" aria-label={t('anime.generate.progress.title')}>

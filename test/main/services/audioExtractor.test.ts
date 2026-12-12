@@ -49,8 +49,8 @@ describe('probeAudio', () => {
         expect(await probeAudio(VIDEO, runner({ code: 1, stderr }))).toEqual({ ok: false, reason: 'no-audio' });
     });
 
-    it('says it failed when ffmpeg could not be run', async () => {
-        expect(await probeAudio(VIDEO, runner({ code: null, stderr: 'spawn ffmpeg ENOENT' }))).toEqual({ ok: false, reason: 'extract-failed' });
+    it('says ffmpeg is missing when it could not be run', async () => {
+        expect(await probeAudio(VIDEO, runner({ code: null, stderr: 'spawn ffmpeg ENOENT' }))).toEqual({ ok: false, reason: 'no-ffmpeg' });
     });
 
     it.each([

@@ -95,12 +95,12 @@ export const defaultAudioFiles: AudioFiles = {
 
 export const AUDIO_BYTES_PER_SECOND = 4000;
 
-export type AudioProbe = { ok: true; seconds: number } | { ok: false; reason: 'no-audio' | 'extract-failed' };
+export type AudioProbe = { ok: true; seconds: number } | { ok: false; reason: 'no-audio' | 'extract-failed' | 'no-ffmpeg' };
 
 export async function probeAudio(videoPath: string, run: FfmpegRunner): Promise<AudioProbe> {
     const result = await run(['-hide_banner', '-nostdin', '-i', videoPath]);
     if (result.code === null) {
-        return { ok: false, reason: 'extract-failed' };
+        return { ok: false, reason: 'no-ffmpeg' };
     }
     const duration = DURATION.exec(result.stderr);
     if (!duration) {

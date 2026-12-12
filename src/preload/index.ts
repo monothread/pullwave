@@ -641,6 +641,24 @@ const api: CyberApi = {
     cancelAnimeSubtitleGeneration: (episodeId) => {
         return ipcRenderer.invoke(IPC.animeSubtitleGenerateCancel, episodeId);
     },
+    generateAnimeSubtitles: (request) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGenerateMany, request);
+    },
+    listGeneratableEpisodes: (episodeIds) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGeneratable, episodeIds);
+    },
+    checkSubtitleGenerationSetup: (request) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGenerateSetup, request);
+    },
+    resumeAnimeSubtitleGeneration: (episodeId) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGenerateResume, episodeId);
+    },
+    retryAnimeSubtitleGeneration: (episodeId) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGenerateRetry, episodeId);
+    },
+    dismissAnimeSubtitleGeneration: (episodeId) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGenerateDismiss, episodeId);
+    },
     listSubtitleJobs: () => {
         return ipcRenderer.invoke(IPC.animeSubtitleJobs);
     },

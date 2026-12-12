@@ -8,19 +8,31 @@ export function isActiveSubtitleJob(job: Pick<SubtitleTranslationJob, 'status'>)
     return job.status === 'queued' || job.status === 'running';
 }
 
+export function isGenerationInQueue(job: Pick<SubtitleGenerationJob, 'status'>): boolean {
+    return isActiveSubtitleJob(job) || job.status === 'paused';
+}
+
+export function isHeldGeneration(activity: SubtitleActivity): boolean {
+    return activity.kind === 'generation' && (activity.job.status === 'paused' || activity.job.status === 'error');
+}
+
+export function isShownSubtitleActivity(activity: SubtitleActivity): boolean {
+    return isActiveSubtitleJob(activity.job) || isHeldGeneration(activity);
+}
+
 function sameActivity(first: SubtitleActivity, second: SubtitleActivity): boolean {
     return first.kind === second.kind && first.job.episodeId === second.job.episodeId;
 }
 
 export function upsertSubtitleActivity(list: readonly SubtitleActivity[], activity: SubtitleActivity): SubtitleActivity[] {
-    const active = isActiveSubtitleJob(activity.job);
+    const shown = isShownSubtitleActivity(activity);
     const known = list.some((candidate) => {
         return sameActivity(candidate, activity);
     });
     if (!known) {
-        return active ? [...list, activity] : [...list];
+        return shown ? [...list, activity] : [...list];
     }
-    if (!active) {
+    if (!shown) {
         return list.filter((candidate) => {
             return !sameActivity(candidate, activity);
         });
@@ -37,15 +49,27 @@ export function activitiesOf(jobs: SubtitleJobs): SubtitleActivity[] {
     const generations = jobs.generations.map((job): SubtitleActivity => {
         return { kind: 'generation', job };
     });
-    return [...translations, ...generations].filter((activity) => {
-        return isActiveSubtitleJob(activity.job);
+    return [...translations, ...generations].filter(isShownSubtitleActivity);
+}
+
+export function removeGeneration(list: readonly SubtitleActivity[], episodeId: number): SubtitleActivity[] {
+    return list.filter((activity) => {
+        return activity.kind !== 'generation' || activity.job.episodeId !== episodeId;
     });
 }
 
-export function updatesOf(translations: readonly SubtitleTranslationJob[]): Record<number, SubtitleTranslationJob> {
+export function updatesOf<Job extends SubtitleActivity['job']>(jobs: readonly Job[]): Record<number, Job> {
     return Object.fromEntries(
-        translations.map((job) => {
+        jobs.map((job) => {
             return [job.episodeId, job];
         })
     );
+}
+
+export function withoutEpisodes<Job>(updates: Readonly<Record<number, Job>>, episodeIds: readonly number[]): Record<number, Job> {
+    const kept = { ...updates };
+    episodeIds.forEach((episodeId) => {
+        delete kept[episodeId];
+    });
+    return kept;
 }

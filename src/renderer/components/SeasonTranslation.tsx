@@ -1,25 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { LibraryAnime, SubtitleTranslatableResponse, SubtitleTranslationJob } from '@shared/anime';
+import { useDownloadedEpisodeIds } from '../hooks/useDownloadedEpisodeIds';
 import { useTranslationTarget } from '../hooks/useTranslationTarget';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { useAppStore } from '../store/appStore';
 import { ConfirmButton } from './ConfirmButton';
+import { countText, type CountKeys } from './countText';
+import { seasonJobsOf } from './seasonJobs';
 
 interface SeasonTranslationProps {
     anime: LibraryAnime;
 }
 
+const CONFIRM_KEYS: CountKeys = { one: 'anime.translateSeason.confirmOne', many: 'anime.translateSeason.confirm' };
+const FAILED_KEYS: CountKeys = { one: 'anime.translateSeason.failedOne', many: 'anime.translateSeason.failed' };
+const SKIPPED_KEYS: CountKeys = { one: 'anime.translateSeason.skippedOne', many: 'anime.translateSeason.skipped' };
+
 const ACTIVE = new Set<SubtitleTranslationJob['status']>(['queued', 'running']);
 
-function downloadedIdsOf(anime: LibraryAnime): number[] {
-    return anime.episodes
-        .filter((episode) => {
-            return episode.status === 'done';
-        })
-        .map((episode) => {
-            return episode.id;
-        });
+function isActive(job: SubtitleTranslationJob): boolean {
+    return ACTIVE.has(job.status);
 }
 
 export function SeasonTranslation({ anime }: SeasonTranslationProps) {
@@ -41,24 +42,8 @@ export function SeasonTranslation({ anime }: SeasonTranslationProps) {
         return state.openSubtitleJobs;
     });
     const [translatable, setTranslatable] = useState<SubtitleTranslatableResponse | null>(null);
-    const episodeKey = downloadedIdsOf(anime).join(',');
-    const episodeIds = useMemo(() => {
-        return episodeKey.length === 0 ? [] : episodeKey.split(',').map(Number);
-    }, [episodeKey]);
-
-    const all = episodeIds.flatMap((episodeId) => {
-        const update = updates[episodeId];
-        return update === undefined ? [] : [update];
-    });
-    const active = all.some((job) => {
-        return ACTIVE.has(job.status);
-    });
-    const finished = all.filter((job) => {
-        return !ACTIVE.has(job.status);
-    });
-    const failedCount = finished.filter((job) => {
-        return job.status === 'error';
-    }).length;
+    const episodeIds = useDownloadedEpisodeIds(anime);
+    const { active, finished, failedCount } = seasonJobsOf(episodeIds, updates, isActive);
     const skipped = finished.filter((job) => {
         return job.status === 'skipped';
     });
@@ -105,7 +90,7 @@ export function SeasonTranslation({ anime }: SeasonTranslationProps) {
                     ariaLabel={`${t('anime.translateSeason')}: ${anime.title}`}
                     dialog={{
                         title: t('confirm.translateSeason.title'),
-                        message: t('anime.translateSeason.confirm', { count: translatable.episodeIds.length, language: translatable.language }),
+                        message: countText(t, translatable.episodeIds.length, CONFIRM_KEYS, { language: translatable.language }),
                         confirmLabel: t('anime.translateSeason.start'),
                         cancelLabel: t('anime.translateSeason.cancel')
                     }}
@@ -118,12 +103,12 @@ export function SeasonTranslation({ anime }: SeasonTranslationProps) {
             )}
             {failedCount > 0 && (
                 <span className="field__warning" role="alert">
-                    {t('anime.translateSeason.failed', { count: failedCount })}
+                    {countText(t, failedCount, FAILED_KEYS)}
                 </span>
             )}
             {skipped.length > 0 && (
                 <span className="field__hint" role="status" data-testid="season-translation-skipped">
-                    {t('anime.translateSeason.skipped', { count: skipped.length, language: skippedLanguage })}
+                    {countText(t, skipped.length, SKIPPED_KEYS, { language: skippedLanguage })}
                 </span>
             )}
         </>

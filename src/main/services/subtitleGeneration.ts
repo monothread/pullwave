@@ -3,9 +3,10 @@ import {
     SPEECH_PART_SECONDS,
     TRANSCRIPTION_LANGUAGE_CODES,
     type SubtitleGenerateEstimateResponse,
-    type SubtitleGenerateFailure,
     type SubtitleGeneratePlan,
     type SubtitleGenerateResponse,
+    type SubtitleGenerateSetupGap,
+    type SubtitleGenerateSetupRequest,
     type SubtitleGenerationPhase,
     type TranscriptionLanguage,
     type TranslationLanguage
@@ -71,7 +72,7 @@ function isAborted(signal?: AbortSignal): boolean {
     return signal?.aborted === true;
 }
 
-const TRANSLATION_FAILURES: Record<'no-token' | 'no-model' | 'no-address', SubtitleGenerateFailure> = {
+const TRANSLATION_FAILURES: Record<'no-token' | 'no-model' | 'no-address', SubtitleGenerateSetupGap> = {
     'no-token': 'no-translation-token',
     'no-model': 'no-translation-model',
     'no-address': 'no-translation-address'
@@ -323,9 +324,11 @@ async function translateCues(
     };
 }
 
-type Access = { ok: true; speech: Extract<SpeechAccess, { ok: true }>; translation: LlmAccess | null } | { ok: false; reason: SubtitleGenerateFailure };
+type Access = { ok: true; speech: Extract<SpeechAccess, { ok: true }>; translation: LlmAccess | null } | { ok: false; reason: SubtitleGenerateSetupGap };
 
-function accessFor(request: GenerationRequest, dependencies: SubtitleGenerationDependencies): Access & { plan: SubtitleGeneratePlan } {
+export type GenerationSetupDependencies = Pick<SubtitleGenerationDependencies, 'speech' | 'translation'>;
+
+function accessFor(request: SubtitleGenerateSetupRequest, dependencies: GenerationSetupDependencies): Access & { plan: SubtitleGeneratePlan } {
     const speech = dependencies.speech();
     if (!speech.ok) {
         return { ok: false, reason: speech.reason, plan: 'transcribe' };
@@ -336,6 +339,11 @@ function accessFor(request: GenerationRequest, dependencies: SubtitleGenerationD
     }
     const translation = dependencies.translation();
     return translation.ok ? { ok: true, speech, translation, plan } : { ok: false, reason: TRANSLATION_FAILURES[translation.reason], plan };
+}
+
+export function generationSetupGap(request: SubtitleGenerateSetupRequest, dependencies: GenerationSetupDependencies): SubtitleGenerateSetupGap | null {
+    const access = accessFor(request, dependencies);
+    return access.ok ? null : access.reason;
 }
 
 type Transcribed =

@@ -6,6 +6,7 @@ import { createTranslator } from '@shared/i18n';
 import { activityDetail, activityPercent, AnimeSubtitleJobs, episodeOf } from '@renderer/components/AnimeSubtitleJobs';
 import { useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
+import type { SubtitleGenerationJob } from '@shared/anime';
 import type { SubtitleActivity } from '@renderer/store/subtitleActivity';
 import { makeAnime, makeEpisode } from '../../helpers/animeFixtures';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
@@ -24,7 +25,12 @@ const TRANSLATING: SubtitleActivity = { kind: 'translation', job: { episodeId: 4
 const WAITING: SubtitleActivity = { kind: 'translation', job: { episodeId: 5, language: 'Korean', status: 'queued', done: 0, total: 0, reason: null } };
 const MAKING: SubtitleActivity = {
     kind: 'generation',
-    job: { episodeId: 9, language: 'Portuguese (Brazil)', status: 'running', done: 1, total: 2, reason: null, phase: 'sending', plan: 'transcribe-translate' }
+    job: { episodeId: 9, language: 'Portuguese (Brazil)', status: 'running', done: 1, total: 2, reason: null, phase: 'sending', plan: 'transcribe-translate', sentBytes: 1048576, totalBytes: 2097152 }
+};
+const PAUSED: SubtitleActivity = { kind: 'generation', job: { episodeId: 5, language: 'Korean', status: 'paused', done: 0, total: 0, reason: null } };
+const FAILED: SubtitleActivity = {
+    kind: 'generation',
+    job: { episodeId: 4, language: 'Spanish', status: 'error', done: 1, total: 2, reason: 'QUOTA_EXCEEDED: no credit', phase: 'sending', plan: 'transcribe' }
 };
 
 beforeEach(() => {
@@ -78,12 +84,38 @@ describe('activityDetail', () => {
         expect(activityDetail(TRANSLATING, t)).toBe('Into Spanish');
     });
 
-    it('says the step a subtitle made from the audio is in', () => {
-        expect(activityDetail(MAKING, t)).toBe('Sending the audio and receiving the text');
-        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'translating' } as SubtitleActivity['job'] }, t)).toBe('Translating the text into Portuguese (Brazil)');
-        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'sending', plan: 'direct', language: 'English' } as SubtitleActivity['job'] }, t)).toBe(
-            'Sending the audio and receiving the subtitle in English'
+    it('says the step a subtitle made from the audio is in, followed by how far that step went', () => {
+        expect(activityDetail(MAKING, t)).toBe('Sending the audio and receiving the text · Part 1 of 2 · 1.0 MiB of 2.0 MiB sent');
+        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'translating', done: 40, total: 120 } as SubtitleActivity['job'] }, t)).toBe(
+            'Translating the text into Portuguese (Brazil) · Line 40 of 120'
         );
+        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'sending', plan: 'direct', language: 'English' } as SubtitleActivity['job'] }, t)).toBe(
+            'Sending the audio and receiving the subtitle in English · Part 1 of 2 · 1.0 MiB of 2.0 MiB sent'
+        );
+        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'extracting', done: 0, total: 1 } as SubtitleActivity['job'] }, t)).toBe(
+            'Taking the audio out of the video · This happens on your computer.'
+        );
+    });
+
+    it('says only the step when the step has nothing to count', () => {
+        expect(activityDetail({ kind: 'generation', job: { ...MAKING.job, phase: 'saving', done: 0, total: 1 } as SubtitleActivity['job'] }, t)).toBe('Saving the subtitle next to the video');
+    });
+
+    it('counts the bytes as zero while the job does not know them yet', () => {
+        expect(activityDetail({ kind: 'generation', job: { episodeId: 9, language: 'Korean', status: 'running', done: 0, total: 3, reason: null, phase: 'sending', plan: 'transcribe' } }, t)).toBe(
+            'Sending the audio and receiving the text · Part 0 of 3 · 0 B of 0 B sent'
+        );
+    });
+
+    it('says why a subtitle made from the audio is paused', () => {
+        expect(activityDetail(PAUSED, t)).toBe('Paused because a service refused the account. Fix it in the anime settings and continue.');
+    });
+
+    it('says why a subtitle made from the audio failed, from the error of the provider or from the reason of the app', () => {
+        expect(activityDetail(FAILED, t)).toBe('The subtitle could not be created. The account has no credit or quota left.');
+        expect(activityDetail({ kind: 'generation', job: { ...FAILED.job, reason: 'no-audio' } }, t)).toBe('This video has no audio to transcribe.');
+        expect(activityDetail({ kind: 'generation', job: { ...FAILED.job, reason: 'odd' } }, t)).toBe('The subtitle could not be created. odd');
+        expect(activityDetail({ kind: 'generation', job: { ...FAILED.job, reason: null } }, t)).toBe('The subtitle could not be created. ');
     });
 
     it('says the language of a subtitle made from the audio before its first step', () => {
@@ -132,7 +164,111 @@ describe('AnimeSubtitleJobs', () => {
         expect(within(cards[2] as HTMLElement).getByRole('heading', { level: 3 })).toHaveTextContent('Bleach · EP 1');
         expect(within(cards[2] as HTMLElement).getByText('CREATION')).toHaveClass('badge');
         expect(within(cards[2] as HTMLElement).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30');
-        expect(within(cards[2] as HTMLElement).getByText('Sending the audio and receiving the text')).toBeInTheDocument();
+        expect(within(cards[2] as HTMLElement).getByText('Sending the audio and receiving the text · Part 1 of 2 · 1.0 MiB of 2.0 MiB sent')).toBeInTheDocument();
+    });
+
+    it('shows a paused subtitle with its state, why it stopped, and the buttons to continue or cancel it', () => {
+        useAnimeStore.setState({ subtitleJobs: [PAUSED] });
+        render(<AnimeSubtitleJobs />);
+
+        const card = screen.getByTestId('anime-subtitle-job');
+        expect(card).toHaveClass('job', 'job--paused');
+        expect(
+            within(card)
+                .getAllByText(/./, { selector: '.badge' })
+                .map((badge) => {
+                    return badge.textContent;
+                })
+        ).toEqual(['CREATION', 'PAUSED']);
+        expect(within(card).getByText('PAUSED')).toHaveClass('badge', 'badge--paused');
+        expect(within(card).getByText('Paused because a service refused the account. Fix it in the anime settings and continue.')).toBeInTheDocument();
+        expect(within(card).getByRole('button', { name: 'Continue the subtitle of Naruto · EP 8' })).toHaveTextContent('CONTINUE');
+        expect(within(card).getByRole('button', { name: 'Continue the subtitle of Naruto · EP 8' })).toHaveClass('btn', 'btn--small', 'btn--primary');
+        expect(within(card).getByRole('button', { name: 'Cancel the subtitle of Naruto · EP 8' })).toBeInTheDocument();
+        expect(within(card).queryByRole('button', { name: 'Try the subtitle of Naruto · EP 8 again' })).not.toBeInTheDocument();
+    });
+
+    it('continues a paused subtitle of the episode the user picks', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [PAUSED] });
+        render(<AnimeSubtitleJobs />);
+
+        await user.click(screen.getByRole('button', { name: 'Continue the subtitle of Naruto · EP 8' }));
+
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledWith(5);
+    });
+
+    it('cancels a paused subtitle after the user confirms', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [PAUSED] });
+        render(<AnimeSubtitleJobs />);
+
+        await user.click(screen.getByRole('button', { name: 'Cancel the subtitle of Naruto · EP 8' }));
+        await user.click(within(screen.getByRole('dialog', { name: 'Cancel this subtitle?' })).getByRole('button', { name: 'CANCEL' }));
+
+        expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledWith(5);
+        expect(mock.api.resumeAnimeSubtitleGeneration).not.toHaveBeenCalled();
+    });
+
+    it('continues every paused subtitle from the toolbar, which only shows while one is paused', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [MAKING] });
+        const view = render(<AnimeSubtitleJobs />);
+        expect(screen.queryByRole('button', { name: 'CONTINUE ALL' })).not.toBeInTheDocument();
+
+        useAnimeStore.setState({ subtitleJobs: [MAKING, PAUSED] });
+        view.rerender(<AnimeSubtitleJobs />);
+        const resumeAll = screen.getByRole('button', { name: 'CONTINUE ALL' });
+        expect(resumeAll).toHaveClass('btn', 'btn--small', 'btn--primary');
+        expect(view.container.querySelector('.queue__toolbar')).toContainElement(resumeAll);
+        await user.click(resumeAll);
+
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.resumeAnimeSubtitleGeneration).toHaveBeenCalledWith(null);
+    });
+
+    it('shows a failed subtitle with its state, the reason, and the buttons to try again or remove it, without a cancel', () => {
+        useAnimeStore.setState({ subtitleJobs: [FAILED] });
+        render(<AnimeSubtitleJobs />);
+
+        const card = screen.getByTestId('anime-subtitle-job');
+        expect(card).toHaveClass('job', 'job--error');
+        expect(within(card).getByText('FAILED')).toHaveClass('badge', 'badge--error');
+        expect(within(card).getByText('The subtitle could not be created. The account has no credit or quota left.')).toBeInTheDocument();
+        expect(within(card).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+        expect(within(card).getByRole('button', { name: 'Try the subtitle of Naruto · EP 7 again' })).toHaveTextContent('TRY AGAIN');
+        expect(within(card).getByRole('button', { name: 'Try the subtitle of Naruto · EP 7 again' })).toHaveClass('btn', 'btn--small', 'btn--primary');
+        expect(within(card).getByRole('button', { name: 'Remove the failed subtitle of Naruto · EP 7' })).toHaveTextContent('REMOVE');
+        expect(within(card).getByRole('button', { name: 'Remove the failed subtitle of Naruto · EP 7' })).toHaveClass('btn', 'btn--small', 'btn--ghost');
+        expect(within(card).queryByRole('button', { name: 'Cancel the subtitle of Naruto · EP 7' })).not.toBeInTheDocument();
+    });
+
+    it('tries a failed subtitle again', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [FAILED] });
+        render(<AnimeSubtitleJobs />);
+
+        await user.click(screen.getByRole('button', { name: 'Try the subtitle of Naruto · EP 7 again' }));
+
+        expect(mock.api.retryAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.retryAnimeSubtitleGeneration).toHaveBeenCalledWith(4);
+        expect(mock.api.dismissAnimeSubtitleGeneration).not.toHaveBeenCalled();
+    });
+
+    it('removes a failed subtitle from the list', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [FAILED, MAKING], generationUpdates: { 4: FAILED.job, 9: MAKING.job } as Record<number, SubtitleGenerationJob> });
+        render(<AnimeSubtitleJobs />);
+
+        await user.click(screen.getByRole('button', { name: 'Remove the failed subtitle of Naruto · EP 7' }));
+
+        expect(mock.api.dismissAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
+        expect(mock.api.dismissAnimeSubtitleGeneration).toHaveBeenCalledWith(4);
+        expect(await screen.findAllByTestId('anime-subtitle-job')).toHaveLength(1);
+        expect(useAnimeStore.getState().subtitleJobs).toEqual([MAKING]);
+        expect(useAnimeStore.getState().generationUpdates).toEqual({ 9: MAKING.job });
     });
 
     it('names an episode that is not in the library any more', () => {
@@ -161,6 +297,32 @@ describe('AnimeSubtitleJobs', () => {
         expect(mock.api.cancelAnimeSubtitleTranslation).toHaveBeenCalledWith(null);
         expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledTimes(1);
         expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledWith(9);
+    });
+
+    it('stops the paused subtitles too, but not the failed ones, which have nothing left to stop', async () => {
+        const user = userEvent.setup();
+        useAnimeStore.setState({ subtitleJobs: [MAKING, PAUSED, FAILED] });
+        render(<AnimeSubtitleJobs />);
+
+        await user.click(screen.getByRole('button', { name: 'STOP ALL' }));
+        await user.click(within(screen.getByRole('dialog', { name: 'Stop all the subtitles?' })).getByRole('button', { name: 'STOP ALL' }));
+
+        expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenCalledTimes(2);
+        expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenNthCalledWith(1, 9);
+        expect(mock.api.cancelAnimeSubtitleGeneration).toHaveBeenNthCalledWith(2, 5);
+    });
+
+    it('has no button to stop all when the only cards are failed ones, which have nothing to stop', () => {
+        useAnimeStore.setState({ subtitleJobs: [FAILED] });
+        render(<AnimeSubtitleJobs />);
+        expect(screen.getByTestId('anime-subtitle-job')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'STOP ALL' })).not.toBeInTheDocument();
+    });
+
+    it('has the button to stop all when a card is only paused', () => {
+        useAnimeStore.setState({ subtitleJobs: [FAILED, PAUSED] });
+        render(<AnimeSubtitleJobs />);
+        expect(screen.getByRole('button', { name: 'STOP ALL' })).toBeInTheDocument();
     });
 
     it('has no button to stop all when nothing goes on', () => {
