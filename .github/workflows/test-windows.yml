@@ -55,8 +55,18 @@ jobs:
           path: resources/bin
           key: binaries-${{ runner.os }}-${{ hashFiles('scripts/fetch-binaries.mjs') }}
 
+      - name: DIAGNOSTIC first run of a fresh yt-dlp copy, before the unit tests
+        shell: pwsh
+        run: |
+          foreach ($i in 1..3) { $dir = Join-Path $env:RUNNER_TEMP ("ytdlp-before-" + $i); New-Item -ItemType Directory -Force $dir | Out-Null; Copy-Item resources\bin\yt-dlp.exe $dir; $t = Measure-Command { & (Join-Path $dir 'yt-dlp.exe') --version | Out-Null }; "FRESH-before run=$i seconds=$($t.TotalSeconds)" }
+
       - name: Unit tests of the anime section
         run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
+
+      - name: DIAGNOSTIC first run of a fresh yt-dlp copy, after the unit tests
+        shell: pwsh
+        run: |
+          foreach ($i in 1..3) { $dir = Join-Path $env:RUNNER_TEMP ("ytdlp-after-" + $i); New-Item -ItemType Directory -Force $dir | Out-Null; Copy-Item resources\bin\yt-dlp.exe $dir; $t = Measure-Command { & (Join-Path $dir 'yt-dlp.exe') --version | Out-Null }; "FRESH-after run=$i seconds=$($t.TotalSeconds)" }
 
       - name: DIAGNOSTIC processes left after the unit tests
         shell: pwsh
