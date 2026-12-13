@@ -33,8 +33,9 @@ async function probeBinary(
     try {
         const output = await exec(binary.path, versionArgs);
         return { found: true, path: binary.path, version: parseVersion(output), source: binary.source };
-    } catch {
-        return { found: false, path: binary.path, version: null, source: binary.source };
+    } catch (error) {
+        const detail = error instanceof Error ? `${error.name}: ${error.message} code=${String((error as NodeJS.ErrnoException).code)} killed=${String((error as { killed?: boolean }).killed)} signal=${String((error as { signal?: string }).signal)}` : String(error);
+        return { found: false, path: `${binary.path} DIAGNOSTIC ${detail}`, version: null, source: binary.source };
     }
 }
 
