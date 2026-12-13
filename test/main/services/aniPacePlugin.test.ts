@@ -55,6 +55,7 @@ type DriverResult = number[] | PaceEntry | null;
 interface DriverOutput {
     start: number;
     results: DriverResult[];
+    problems: string[];
 }
 
 function makeCertificate(directory: string): Certificate {
@@ -575,5 +576,10 @@ describe.skipIf(PYTHON === undefined && !IN_CI)('the pace the plugin shares, wit
         });
         expect(turns).toHaveLength(PROCESSES * TURNS);
         expect(Math.min(...gaps)).toBeGreaterThan(GAP_SECONDS * 0.9);
+        expect(
+            outputs.map((output) => {
+                return output.problems;
+            })
+        ).toEqual([[], [], []]);
     }, 20_000);
 });
