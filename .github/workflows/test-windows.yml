@@ -58,6 +58,12 @@ jobs:
       - name: Unit tests of the anime section
         run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
 
+      - name: DIAGNOSTIC processes left after the unit tests
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'yt-dlp|python|openssl|node' } | ForEach-Object { $cmd = if ($_.CommandLine) { $_.CommandLine.Substring(0, [Math]::Min(220, $_.CommandLine.Length)) } else { '' }; "LEFT $($_.ProcessId) parent=$($_.ParentProcessId) $($_.Name) since=$($_.CreationDate) :: $cmd" }
+          Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 | ForEach-Object { "TOPCPU $($_.Id) $($_.ProcessName) cpu=$($_.CPU)" }
+
       - name: Build
         run: npm run build
 
