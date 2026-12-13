@@ -16,6 +16,10 @@ linux:
   extraResources:
     - from: resources/ani-scripts
       to: ani-scripts
+      filter:
+        - "**/*"
+        - "!**/__pycache__/**"
+        - "!**/*.pyc"
     - from: resources/THIRD_PARTY_NOTICES.md
       to: THIRD_PARTY_NOTICES.md
   target:
@@ -26,6 +30,10 @@ win:
   extraResources:
     - from: resources/ani-scripts
       to: ani-scripts
+      filter:
+        - "**/*"
+        - "!**/__pycache__/**"
+        - "!**/*.pyc"
     - from: resources/THIRD_PARTY_NOTICES.md
       to: THIRD_PARTY_NOTICES.md
   target:

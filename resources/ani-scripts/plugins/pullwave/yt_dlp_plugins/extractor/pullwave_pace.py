@@ -8,8 +8,13 @@ from urllib.parse import urlsplit
 GAP_SECONDS = 0.1
 DEFAULT_PAUSE_SECONDS = 10
 LONGEST_WAIT_SECONDS = 60
-MEMORY_SECONDS = 6 * 3600
+CALM_SECONDS = 60
 TOO_MANY_REQUESTS = 429
+
+
+def is_remembered(entry, now):
+    since_pause_ended = now - entry['closed']
+    return entry['since'] <= now and -LONGEST_WAIT_SECONDS <= since_pause_ended < CALM_SECONDS
 
 
 class Pace:
@@ -22,11 +27,11 @@ class Pace:
         try:
             with open(self.path, encoding='utf-8') as file:
                 hosts = json.load(file)
-            return {
+            entries = {
                 host: {name: float(entry[name]) for name in ('since', 'next', 'closed')}
                 for host, entry in hosts.items()
-                if 0 <= now - entry['since'] < MEMORY_SECONDS
             }
+            return {host: entry for host, entry in entries.items() if is_remembered(entry, now)}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return {}
 
@@ -46,8 +51,8 @@ class Pace:
             entry = hosts.get(host)
             if entry is None:
                 return 0
-            turns = [turn for turn in (entry['next'], entry['closed']) if turn - now <= LONGEST_WAIT_SECONDS]
-            turn = max(now, *turns)
+            opens = max(now, entry['closed'])
+            turn = entry['next'] if opens <= entry['next'] <= opens + CALM_SECONDS else opens
             entry['next'] = turn + GAP_SECONDS
             self.write(hosts)
             return turn - now
@@ -72,16 +77,32 @@ class Pace:
             now = time.time()
             hosts = self.read(now)
             entry = hosts.setdefault(host, {'since': now, 'next': now, 'closed': 0})
-            entry['closed'] = now + seconds
-            entry['next'] = entry['closed']
+            entry['closed'] = max(entry['closed'], now + seconds)
+            entry['next'] = max(entry['next'], entry['closed'])
             self.write(hosts)
 
 
-def host_of(info_dict, frag_url):
+def playlist_of(info_dict):
     try:
-        return urlsplit(info_dict['url']).hostname or ''
-    except (KeyError, TypeError, ValueError):
-        return urlsplit(frag_url).hostname or ''
+        return urlsplit(info_dict['url'])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def host_of(info_dict, frag_url):
+    playlist = playlist_of(info_dict)
+    if playlist is not None and playlist.hostname:
+        return playlist.hostname
+    return urlsplit(frag_url).hostname or ''
+
+
+def with_scheme_of_playlist(frag_url, info_dict):
+    if not isinstance(frag_url, str) or not frag_url.startswith('//'):
+        return frag_url
+    playlist = playlist_of(info_dict)
+    if playlist is None or not playlist.scheme:
+        return frag_url
+    return f'{playlist.scheme}:{frag_url}'
 
 
 def pause_of(error):
@@ -91,15 +112,25 @@ def pause_of(error):
         return DEFAULT_PAUSE_SECONDS
 
 
-def install(path):
-    from yt_dlp.downloader.fragment import FragmentFD
-    from yt_dlp.networking.exceptions import HTTPError
+def pace_from_environment():
+    path = os.environ.get('PULLWAVE_PACE_FILE')
+    if not path:
+        return None
     from yt_dlp.utils import locked_file
 
-    pace = Pace(path, locked_file)
+    return Pace(path, locked_file)
+
+
+def install(pace):
+    from yt_dlp.downloader.fragment import FragmentFD
+    from yt_dlp.networking.exceptions import HTTPError
+
     download = FragmentFD._download_fragment
 
     def paced_download(self, ctx, frag_url, info_dict, *args, **kwargs):
+        frag_url = with_scheme_of_playlist(frag_url, info_dict)
+        if pace is None:
+            return download(self, ctx, frag_url, info_dict, *args, **kwargs)
         host = host_of(info_dict, frag_url)
         with contextlib.suppress(Exception):
             pace.wait(host)
@@ -114,6 +145,5 @@ def install(path):
     FragmentFD._download_fragment = paced_download
 
 
-if os.environ.get('PULLWAVE_PACE_FILE'):
-    with contextlib.suppress(Exception):
-        install(os.environ['PULLWAVE_PACE_FILE'])
+with contextlib.suppress(Exception):
+    install(pace_from_environment())

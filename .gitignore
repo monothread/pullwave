@@ -6,3 +6,5 @@ playwright-report/
 *.log
 resources/bin/
 resources/lib/
+__pycache__/
+*.pyc
