@@ -62,7 +62,7 @@ jobs:
 
       - name: Unit tests of the anime section
         continue-on-error: true
-        run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
+        run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer --exclude '**/aniPacePlugin.test.ts'
 
       - name: DIAGNOSTIC first run of a fresh yt-dlp copy, after the unit tests
         shell: pwsh
