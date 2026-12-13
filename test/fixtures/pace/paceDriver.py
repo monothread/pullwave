@@ -14,12 +14,26 @@ EXCLUSIVE_LOCK = 0x2
 class FakeClock:
     def __init__(self, start):
         self.now = start
+        self.last = start
 
     def time(self):
+        self.last = self.now
         return self.now
 
     def sleep(self, seconds):
         self.now += seconds
+
+
+class RealClock:
+    def __init__(self):
+        self.last = time.time()
+
+    def time(self):
+        self.last = time.time()
+        return self.last
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
 
 
 def windows_lock_functions():
@@ -91,27 +105,6 @@ class LockedFile:
             os.close(self.descriptor)
 
 
-class ByteLockedFile:
-    def __init__(self, path, mode):
-        self.path = path
-        self.mode = mode
-        self.file = None
-
-    def __enter__(self):
-        import msvcrt
-
-        self.file = open(self.path, self.mode)
-        msvcrt.locking(self.file.fileno(), msvcrt.LK_LOCK, 1)
-        return self.file
-
-    def __exit__(self, *details):
-        import msvcrt
-
-        self.file.seek(0)
-        msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
-        self.file.close()
-
-
 class Problems:
     def __init__(self):
         self.seen = []
@@ -155,10 +148,9 @@ def run(request):
     plugin.open = problems.traced_open
     plugin.json = TracedJson(problems)
     start = time.time()
-    if request.get('clock') == 'fake':
-        plugin.time = FakeClock(start)
-    clock = plugin.time
-    pace = plugin.Pace(request['paceFile'], ByteLockedFile if request.get('lock') == 'byte' else LockedFile)
+    clock = FakeClock(start) if request.get('clock') == 'fake' else RealClock()
+    plugin.time = clock
+    pace = plugin.Pace(request['paceFile'], LockedFile)
     results = []
     for step in request['steps']:
         if 'advance' in step:
@@ -168,7 +160,10 @@ def run(request):
             pace.close(step['close'], step['seconds'])
             results.append(None)
         elif 'reserve' in step:
-            turns = [relative(clock.time() + pace.reserve(step['reserve']), start) for _ in range(step['times'])]
+            turns = []
+            for _ in range(step['times']):
+                seconds = pace.reserve(step['reserve'])
+                turns.append(relative(clock.last + seconds, start))
             results.append(turns)
         elif 'entry' in step:
             entry = pace.read(clock.time()).get(step['entry'])
