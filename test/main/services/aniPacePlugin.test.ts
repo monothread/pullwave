@@ -55,6 +55,7 @@ type DriverResult = number[] | PaceEntry | null;
 interface DriverOutput {
     start: number;
     results: DriverResult[];
+    problems: string[];
 }
 
 function makeCertificate(directory: string): Certificate {
@@ -469,7 +470,7 @@ describe.skipIf(PYTHON === undefined && !IN_CI)('the pace the plugin shares, wit
         cleanTempDirs();
     });
 
-    function drive(steps: DriverStep[], clock: 'fake' | 'real' = 'fake'): Promise<DriverOutput> {
+    function drive(steps: DriverStep[], clock: 'fake' | 'real' = 'fake', lock: 'whole' | 'byte' = 'whole'): Promise<DriverOutput> {
         return new Promise((resolve, reject) => {
             const child = spawn(PYTHON ?? 'python3', ['-I', '-B', DRIVER]);
             let output = '';
@@ -488,7 +489,7 @@ describe.skipIf(PYTHON === undefined && !IN_CI)('the pace the plugin shares, wit
                 }
                 resolve(JSON.parse(output) as DriverOutput);
             });
-            child.stdin.end(JSON.stringify({ plugin: PLUGIN_FILE, paceFile, clock, steps }));
+            child.stdin.end(JSON.stringify({ plugin: PLUGIN_FILE, paceFile, clock, lock, steps }));
         });
     }
 
@@ -547,6 +548,36 @@ describe.skipIf(PYTHON === undefined && !IN_CI)('the pace the plugin shares, wit
         ]);
         expect(output.results).toEqual([null, null, { since: 0, closed: 10, next: 10 }, null, null, [70.1, 70.1]]);
     });
+
+    it.each(process.platform === 'win32' ? ['whole', 'byte', 'whole', 'byte', 'whole', 'byte'] : ['whole'])('DIAGNOSTIC race with the %s lock', async (lock) => {
+        writeFileSync(paceFile, JSON.stringify({ [SERVER]: freshEntry() }));
+        const outputs = await Promise.all(
+            Array.from({ length: 3 }, () => {
+                return drive([{ reserve: SERVER, times: 150 }], 'real', lock as 'whole' | 'byte');
+            })
+        );
+        const turns = outputs
+            .flatMap((output) => {
+                const given = output.results[0];
+                return Array.isArray(given)
+                    ? given.map((turn) => {
+                          return { at: output.start + turn, from: output.start };
+                      })
+                    : [];
+            })
+            .sort((first, second) => {
+                return first.at - second.at;
+            });
+        const close = turns.slice(1).flatMap((turn, position) => {
+            const previous = turns[position];
+            return previous !== undefined && turn.at - previous.at < 0.09 ? [{ gap: turn.at - previous.at, at: turn.at - Math.min(...outputs.map((output) => {
+                return output.start;
+            })), sameProcess: turn.from === previous.from }] : [];
+        });
+        expect(`PACE-DIAGNOSTIC ${JSON.stringify({ lock, close, problems: outputs.map((output) => {
+            return output.problems;
+        }) })}`).toBe('');
+    }, 30_000);
 
     it('never gives two downloads that run together the same turn', async () => {
         const PROCESSES = 3;
