@@ -3,10 +3,16 @@ export interface FakeTextTrackCue {
     endTime: number;
 }
 
+export interface FakeActiveCue {
+    line: number | 'auto';
+    snapToLines: boolean;
+}
+
 export interface FakeTextTrack {
     id: string;
     mode: TextTrackMode;
     cues?: FakeTextTrackCue[] | null;
+    activeCues?: FakeActiveCue[] | null;
 }
 
 export function fakeCue(startTime: number, endTime: number): FakeTextTrackCue {

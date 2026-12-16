@@ -582,6 +582,24 @@ describe('VideoControls', () => {
             expect(screen.queryByRole('combobox', { name: 'Subtitles' })).not.toBeInTheDocument();
         });
 
+        it('says in the bar whether a line of the selected track is at the top of the video', () => {
+            const { video } = setup(OPTIONS, 120, 'subtitle-Japanese');
+            const element = document.createElement('track');
+            video.append(element);
+            const track: FakeTextTrack = { id: 'subtitle-Japanese', mode: 'showing', activeCues: [{ line: 'auto', snapToLines: true }] };
+            Object.defineProperty(video, 'textTracks', { value: fakeTextTrackList([track]), configurable: true });
+            const bar = document.querySelector('.player__controls');
+            act(() => {
+                element.dispatchEvent(new Event('cuechange'));
+            });
+            expect(bar).toHaveAttribute('data-high-subtitle', 'false');
+            track.activeCues = [{ line: 5, snapToLines: false }];
+            act(() => {
+                element.dispatchEvent(new Event('cuechange'));
+            });
+            expect(bar).toHaveAttribute('data-high-subtitle', 'true');
+        });
+
         it('shows the selected track and hides the others', () => {
             const { video, ref, unmount } = setup(OPTIONS, 120, 'subtitle-Japanese');
             const tracks: FakeTextTrack[] = [{ id: 'default', mode: 'showing' }, { id: 'subtitle-Japanese', mode: 'disabled' }, { id: 'other', mode: 'showing' }];
@@ -1057,7 +1075,7 @@ describe('VideoControls', () => {
         expect(remove.mock.calls.map((call) => {
             return call[0];
         })).toEqual([
-            'load',
+            'load', 'cuechange',
             'seeking', 'waiting', 'playing', 'seeked', 'canplay', 'emptied', 'error',
             'progress', 'timeupdate', 'seeked', 'loadedmetadata', 'durationchange', 'emptied',
             'play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked', 'ended', 'play', 'pause', 'click', 'dblclick'

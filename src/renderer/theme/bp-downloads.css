@@ -48,6 +48,20 @@
     object-fit: cover;
 }
 
+.download-hero__art .tile__generated {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+}
+
+.download-hero__art .tile__generated svg {
+    width: 40%;
+    height: auto;
+}
+
 .download-hero__body {
     display: flex;
     flex-direction: column;

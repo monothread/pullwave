@@ -176,13 +176,23 @@ test('keeps the picture of the section when the picture of the video cannot be f
     })).toEqual(['/missing.png']);
 });
 
-test('shows the picture of the section when the site gives no picture (NA), and asks nothing', async () => {
+test('shows the picture of the section, big and in the middle of the box, when the site gives no picture (NA), and asks nothing', async () => {
     session = await launch('NA');
     const { page } = session;
     const job = await startDownload(page);
     const hero = page.getByTestId('download-hero');
     await expect(hero).toHaveAttribute('class', 'download-hero');
     await expect(hero.locator('.download-hero__art .tile__generated svg')).toHaveClass(/section-icon--downloads/);
+    const place = await hero.locator('.download-hero__art').evaluate((art) => {
+        const box = art.getBoundingClientRect();
+        const icon = (art.querySelector('svg') as SVGElement).getBoundingClientRect();
+        return {
+            fromMiddleX: Math.round(icon.left + icon.width / 2 - (box.left + box.width / 2)),
+            fromMiddleY: Math.round(icon.top + icon.height / 2 - (box.top + box.height / 2)),
+            widthRatio: Math.round((icon.width / box.width) * 100)
+        };
+    });
+    expect(place).toEqual({ fromMiddleX: 0, fromMiddleY: 0, widthRatio: 40 });
     await page.waitForTimeout(1000);
     expect((await jobs(page)).map((entry) => {
         return [entry.id, entry.thumbnail];

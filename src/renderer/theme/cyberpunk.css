@@ -894,9 +894,12 @@ body::after {
         0 0.08em 0.14em rgba(0, 0, 0, 0.7);
 }
 
+.player__video::-webkit-media-text-track-container { transition: transform 0.25s ease; }
+.player__stage:fullscreen:has(.player__controls[data-hidden='false'][data-high-subtitle='false']) .player__video::-webkit-media-text-track-container { transform: translateY(calc(-1 * var(--player-controls-height))); }
+
 .player__slot { display: contents; }
 .player__stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #000; border: 1px solid var(--line); }
-.player__stage:fullscreen { justify-content: center; }
+.player__stage:fullscreen { --player-controls-height: 46px; justify-content: center; }
 
 .player__controls {
     display: flex;

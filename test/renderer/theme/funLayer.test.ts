@@ -319,6 +319,14 @@ describe('bp-fun.css: the player', () => {
         expect(styleOf(sheet, ".player__controls[data-hidden='true']")).toEqual({ transform: 'translateY(16px)' });
     });
 
+    it('lifts the subtitle over the controls only in fullscreen, while they show and no line is at the top, by a transform only', () => {
+        const cyberpunk = readStylesheet('cyberpunk.css');
+        expect(styleOf(cyberpunk, '.player__video::-webkit-media-text-track-container')).toEqual({ transition: 'transform 0.25s ease' });
+        expect(styleOf(cyberpunk, ".player__stage:fullscreen:has(.player__controls[data-hidden='false'][data-high-subtitle='false']) .player__video::-webkit-media-text-track-container")).toEqual({
+            transform: 'translateY(calc(-1 * var(--player-controls-height)))'
+        });
+    });
+
     it('pops a round mark in the middle of the video, over it and out of the way of the mouse', () => {
         expect(styleOf(sheet, '.player__center')).toMatchObject({ position: 'absolute', top: '50%', left: '50%', 'border-radius': '50%', 'pointer-events': 'none', animation: 'bp-center 0.6s var(--bp-ease-out) forwards' });
     });

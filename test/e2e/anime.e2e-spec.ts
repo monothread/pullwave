@@ -825,6 +825,95 @@ test(`in fullscreen, in the ${theme} theme, the controls float over the video an
 });
 }
 
+test('in fullscreen, keeps the subtitle above the controls while they show, back at the bottom when they go, and whole when it is at the top @resize', async () => {
+    const FFMPEG = join(ROOT, 'resources', 'bin', `ffmpeg${EXE}`);
+    test.skip(!existsSync(FFMPEG), 'needs the bundled ffmpeg to make a video: run `npm run fetch-binaries`');
+    const { page, animeDir } = session;
+    await downloadFirstEpisode(page);
+    const base = join(animeDir, 'Fake Anime', 'Season 1', 'Episode 1', 'Fake Anime Episode 1');
+    execFileSync(FFMPEG, ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x226688:s=1280x720:r=10:d=20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', `${base}.mp4`], { stdio: 'pipe' });
+    writeFileSync(`${base}.vtt`, 'WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nMMMMMMMM\n\n00:00:10.000 --> 00:00:20.000 line:5%\nMMMMMMMM\n');
+    await page.getByRole('button', { name: 'LIBRARY', exact: true }).click();
+    await page.getByRole('button', { name: 'OPEN SERIES: Fake Anime' }).click();
+    await page.getByRole('button', { name: 'SHOW EPISODES: Fake Anime', exact: true }).click();
+    await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Fake Anime · EP 1' });
+    const controls = dialog.locator('.player__controls');
+    await dialog.getByRole('button', { name: 'Fullscreen' }).click();
+    await expect.poll(() => {
+        return page.evaluate(() => {
+            return document.fullscreenElement !== null;
+        });
+    }).toBe(true);
+    const controlsTop = await controls.evaluate((element) => {
+        return window.innerHeight - element.getBoundingClientRect().height;
+    });
+    await page.addStyleTag({ content: '.player__controls > *, .player__center, .player__loading { visibility: hidden !important; }' });
+
+    const subtitleRows = async (): Promise<{ top: number; bottom: number }> => {
+        const picture = (await page.screenshot()).toString('base64');
+        return page.evaluate(async (encoded) => {
+            const bytes = Uint8Array.from(atob(encoded), (letter) => {
+                return letter.charCodeAt(0);
+            });
+            const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+            context.drawImage(bitmap, 0, 0);
+            const { data, width, height } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+            const rows: number[] = [];
+            for (let row = 0; row < height; row += 1) {
+                for (let column = 0; column < width; column += 1) {
+                    const at = (row * width + column) * 4;
+                    if (data[at] === 0xf6 && data[at + 1] === 0xe9 && data[at + 2] === 0xff) {
+                        rows.push(row);
+                        break;
+                    }
+                }
+            }
+            const scale = height / window.innerHeight;
+            return { top: (rows[0] ?? -1) / scale, bottom: (rows.at(-1) ?? -1) / scale };
+        }, picture);
+    };
+    const pauseAt = async (seconds: number): Promise<void> => {
+        await dialog.locator('video').evaluate(async (video: HTMLVideoElement, second) => {
+            video.pause();
+            const moved = new Promise<void>((done) => {
+                video.addEventListener('seeked', () => {
+                    done();
+                }, { once: true });
+            });
+            video.currentTime = second;
+            await moved;
+        }, seconds);
+    };
+    const wakeControls = async (): Promise<void> => {
+        await page.mouse.move(300, 300);
+        await page.mouse.move(320, 320);
+        await expect(controls).toHaveAttribute('data-hidden', 'false');
+        await page.waitForTimeout(500);
+    };
+
+    await pauseAt(5);
+    await wakeControls();
+    const raised = await subtitleRows();
+    expect(raised.top).toBeGreaterThan(controlsTop / 2);
+    expect(raised.bottom).toBeLessThanOrEqual(controlsTop);
+
+    await expect(controls).toHaveAttribute('data-hidden', 'true', { timeout: 6000 });
+    await page.waitForTimeout(500);
+    const resting = await subtitleRows();
+    expect(resting.bottom).toBeGreaterThan(controlsTop);
+    expect(resting.bottom - resting.top).toBeCloseTo(raised.bottom - raised.top, 0);
+
+    await pauseAt(15);
+    await wakeControls();
+    const high = await subtitleRows();
+    expect(high.top).toBeGreaterThan(0);
+    expect(high.bottom).toBeLessThan(controlsTop / 2);
+    expect(high.bottom - high.top).toBeCloseTo(resting.bottom - resting.top, 0);
+});
+
 test('shows the title of the anime the source picked on its own, not the words searched, when the script lists it', async () => {
     const { page } = session;
     await openAnimeTab(page);

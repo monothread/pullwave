@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useFullscreenIdle } from '../hooks/useFullscreenIdle';
+import { useHighSubtitle } from '../hooks/useHighSubtitle';
 import { useSubtitleOffset } from '../hooks/useSubtitleOffset';
 import { useSubtitleStyle } from '../hooks/useSubtitleStyle';
 import { useSeekPreview } from '../hooks/useSeekPreview';
@@ -206,6 +207,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
     const subtitleOffset = useSubtitleOffset(video, selectedSubtitle);
+    const highSubtitle = useHighSubtitle(video, selectedSubtitle);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [managerOpen, setManagerOpen] = useState(false);
     const [hover, setHover] = useState<SeekHover | null>(null);
@@ -475,7 +477,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                     {t('anime.player.subtitleOffsetOsd', { offset: formatSubtitleOffset(offsetBubble.offset) })}
                 </span>
             )}
-            <div className="player__controls" data-playing={!state.paused} data-hidden={hidden}>
+            <div className="player__controls" data-playing={!state.paused} data-hidden={hidden} data-high-subtitle={highSubtitle}>
                 <button
                     type="button"
                     className="player__button"

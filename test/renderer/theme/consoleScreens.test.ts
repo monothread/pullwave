@@ -462,6 +462,15 @@ describe('bp-downloads.css', () => {
         expect(styleOf(downloads, '.download-hero--wide')).toEqual({ 'grid-template-columns': '196px minmax(0, 1fr) minmax(200px, 320px)' });
         expect(styleOf(downloads, '.download-hero--wide .download-hero__art')).toEqual({ width: '196px', 'aspect-ratio': '16 / 9' });
         expect(styleOf(downloads, '.download-hero__thumbnail')).toEqual({ display: 'block', 'object-fit': 'cover' });
+        expect(styleOf(downloads, '.download-hero__art .tile__generated')).toEqual({
+            display: 'flex',
+            'align-items': 'center',
+            'justify-content': 'center',
+            height: '100%',
+            color: 'var(--cyan)',
+            background: 'color-mix(in srgb, var(--cyan) 12%, var(--panel))'
+        });
+        expect(styleOf(downloads, '.download-hero__art .tile__generated svg')).toEqual({ width: '40%', height: 'auto' });
         expect(mediaStyleOf(downloads, '(max-width: 1000px)', '.download-hero--wide')).toEqual({ 'grid-template-columns': '160px minmax(0, 1fr)' });
         expect(mediaStyleOf(downloads, '(max-width: 1000px)', '.download-hero--wide .download-hero__art')).toEqual({ width: '160px' });
         expect(mediaStyleOf(downloads, '(max-width: 520px)', '.download-hero--wide')).toEqual({ 'grid-template-columns': 'minmax(0, 1fr)', padding: '16px' });
