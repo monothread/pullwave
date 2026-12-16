@@ -347,3 +347,4 @@
 - Added light effects that play once, only with `opacity` and `transform`, in the style sheets only; the numbers are in `PERFORMANCE.md`.
 - The dot of the highlights no longer animates its `width` (21 layouts for each slide, now 2).
 - The black window of `npm run dev`, and the covers and updates lost when the container of FlareSolverr starts (D-228).
+- Released 0.35.1 (tag `v0.35.1` = `4b57e8b`): the entrances and lights (D-227) and the covers, the updates and the development window kept when the network changes (D-228). Type check, lint, 7,735 unit tests of the interface and of what changed, and the affected e2e in `xvfb`; Release Linux (`49871746216`, with the whole unit suite) and Release Windows (`49872588422`) passed. Test Windows was not run, as asked.
