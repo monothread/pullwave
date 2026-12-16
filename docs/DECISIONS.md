@@ -1407,7 +1407,7 @@ New setting `jsRuntime` → `--js-runtimes <value>` (YouTube needs a JS runtime 
   - **Rule for all future design work:** every future UI/design feature, visual style, animation, or effect must be implemented for **both modes** — **Normal mode** (all visual features on) and **Performance mode** (faithful layout/palette without heavy GPU/CPU effects or decorative loops) — and verified in both modes including runtime toggling (`docs/CONVENTIONS.md`, `docs/DESIGN.md`, `docs/WORKFLOW.md`).
 - **Checked:** real Electron benchmark at 1920×1080 in `cyberpunk` theme (Home idle CPU `133.1% → 1.6%`, active infinite loops `11 → 0`; 6 finished progress bars CPU `284.6% → 1.6%`, loops `23 → 0`), `tsc --noEmit`, `eslint src/ test/ --max-warnings=0`, 26 Vitest suites (1,127 tests), `npm run build`, Playwright Electron E2E (`performance-mode.e2e-spec.ts`, `playful.e2e-spec.ts`, plus `progress`, `spotlight`, `buttons`, `settings-layout`, `design`), four parallel code review passes (all proven findings fixed before release), and Linux + Windows release CI runs (`46019544302`, `46019588714`) for `v0.29.11`.
 
-## D-214 · 2026-11-29 — One light interface: Normal mode removed, performance first for every change
+## D-214 · 2026-11-29 — One light interface: Normal mode removed, performance first for every change (the light over the main button and the covers came back, played once, in D-227)
 - **Why:** the owner asked to keep only the Performance mode, as the default and with no switch, to make it clear that every implementation must put performance and low use of hardware first, and to give it back some of the lost effects with light CSS only.
 - **What:**
   - Removed the switch and the setting (`Settings.performanceMode`, its default, sanitizer field, toggle and texts in 5 languages); a `settings.json` that still carries it is cleaned on the next save by `sanitizeSettings`. Removed `performance.css`, `performanceMode.ts`, `usePerformanceMode` and every JS/React guard, keeping only the light branch of each.
@@ -1529,3 +1529,11 @@ Six reviews before the release (data, security, pictures, interface, providers a
 - **21 compared paths:** `MangaDownloadQueue` takes the system as a dependency, but joined two paths with the rules of the machine it ran on. It uses `pathFor(platform)` now. The two are the same in the app, so nothing changes for the user.
 - **Workflow:** a step with the unit tests of the manga section, and four end-to-end tests of the translation tagged `@windows`, the ones that close the hidden window, delete, move and serve files.
 - **Checked on Linux with the rules of Windows imitated** (paths of `win32`, and an error when a folder to delete has an open file): the old tests failed 110 and 22 times, the new ones 0 and 1; that one writes to the disk with a Windows path, which Linux cannot do, and passed on the real Windows.
+
+## D-227 · 2026-12-16 — Entrances and lights in CSS only, measured before they were kept
+- **Why:** the owner asked for interesting animations, in CSS only, with no cost for the app.
+- **What:** the effects listed under **Entrances and lights** in `DESIGN.md`. Each plays once, moves only `opacity` and `transform`, and is in the style sheets only: no component changed. The order of an entrance comes from `sibling-index()`.
+- **Two bans of D-214 were narrowed, with the owner's approval:** the main button and the covers had no light at all, since the old ones animated `background-position` (forever on the button). The new ones exist only while the mouse is over them. The ring of an empty screen, still until now, grows in once.
+- **The dot of the highlights** animated its `width`, which laid the page out at every frame, every 5 s on the home. It stretches by a transform now.
+- **Left out after measuring:** covers that come in when a grid is drawn or with the scroll, an aurora or a wave that moves forever, and a shimmer on the covers that load (numbers in `PERFORMANCE.md`).
+- **Limit:** what React takes off the page (windows, toasts) goes at once, since CSS alone cannot animate it out.

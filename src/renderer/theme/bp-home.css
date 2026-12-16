@@ -5,6 +5,19 @@
     padding-bottom: 12px;
 }
 
+.home > :not(.section-cards),
+.section-cards > * {
+    animation: bp-enter 0.42s var(--bp-ease-out) backwards;
+}
+
+.home > :not(.section-cards) {
+    animation-delay: calc((sibling-index() - 1) * 60ms);
+}
+
+.section-cards > * {
+    animation-delay: calc((sibling-index() + 1) * 60ms);
+}
+
 .hero {
     position: relative;
     isolation: isolate;
@@ -127,6 +140,15 @@
     animation: bp-fade-in 0.3s ease-out backwards;
 }
 
+.spotlight__slide .hero__art,
+.spotlight__slide .hero__body {
+    animation: bp-enter 0.4s var(--bp-ease-out) backwards;
+}
+
+.spotlight__slide .hero__body {
+    animation-delay: 80ms;
+}
+
 .spotlight__controls {
     display: flex;
     align-items: center;
@@ -171,13 +193,19 @@
     border-radius: var(--bp-radius-pill);
     background: color-mix(in srgb, var(--text) 25%, transparent);
     cursor: pointer;
-    transition: width 0.3s var(--bp-ease-spring), background 0.2s;
+    transition: background 0.2s;
 }
 
 .spotlight__dot--current {
     width: 28px;
     background: var(--bp-accent-gradient);
     box-shadow: var(--glow);
+    animation: bp-dot-stretch 0.3s var(--bp-ease-spring);
+}
+
+@keyframes bp-dot-stretch {
+    from { transform: scaleX(0.36); }
+    to { transform: none; }
 }
 
 .spotlight__arrow:focus-visible,

@@ -115,10 +115,10 @@ async function freezeFadeAt(milliseconds: number): Promise<FadeSnapshot> {
 }
 
 test.describe('when the carousel shows a new slide', () => {
-    test('fades only the new slide in, by its opacity, with no transform and the slide in its place the whole time', async () => {
+    test('fades only the new slide in, by its opacity, with no transform and the slide in its place the whole time, while its cover and words come in inside it', async () => {
         await drawSlide();
         const start = await freezeFadeAt(0);
-        expect(start.animations).toEqual(['bp-fade-in']);
+        expect(start.animations).toEqual(['bp-fade-in', 'bp-enter', 'bp-enter']);
         expect(start.slides).toBe(1);
         expect(start.opacity).toBe(0);
         const middle = await freezeFadeAt(MIDDLE_OF_THE_FADE_MS);

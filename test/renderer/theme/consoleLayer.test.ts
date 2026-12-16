@@ -204,11 +204,20 @@ describe('the console layer: what it must not do', () => {
         expect(sheet.text).not.toContain('--control-height');
     });
 
-    it('positions only the main button, and gives it no light that sweeps over it', () => {
+    it('positions only the main button, and sweeps a light over it once, by a transform, only while it is pointed at and can be pressed', () => {
         expect(styleOf(sheet, '.btn').position).toBeUndefined();
         expect(styleOf(sheet, '.btn--primary')).toMatchObject({ position: 'relative', overflow: 'hidden' });
         expect(styleOf(sheet, '.btn--primary::after')).toEqual({});
         expect(styleOf(sheet, '.btn--primary:disabled::after')).toEqual({});
+        expect(styleOf(sheet, '.btn--primary:hover:not(:disabled)::after')).toEqual({
+            content: "''",
+            position: 'absolute',
+            inset: '0',
+            'pointer-events': 'none',
+            background: 'linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.45) 50%, transparent 65%)',
+            opacity: '0',
+            animation: 'bp-sweep 0.6s var(--bp-ease-out)'
+        });
     });
 
     it('puts the ring of an empty screen only on the screens, not inside a player, the reader or a window', () => {
@@ -220,7 +229,11 @@ describe('the console layer: what it must not do', () => {
         })).toEqual(['.empty:not(:is(.player, .reader, .modal) .empty)::before']);
     });
 
-    it('puts no light over a tile, and keeps the tile rounded', () => {
+    it('grows the ring of an empty screen in once', () => {
+        expect(styleOf(sheet, '.empty:not(:is(.player, .reader, .modal) .empty)::before').animation).toBe('bp-grow 0.4s var(--bp-ease-spring) backwards');
+    });
+
+    it('puts no light of its own over a tile, which has one only while a cover of a grid is pointed at (bp-library.css), and keeps the tile rounded', () => {
         expect(styleOf(sheet, '.cover-card::before')).toEqual({});
         expect(styleOf(sheet, '.cover-card:hover::before')).toEqual({});
         expect(styleOf(sheet, '.cover-card')).toEqual({ position: 'relative', 'border-radius': 'var(--bp-radius)' });
@@ -256,6 +269,8 @@ describe('the console layer: movement', () => {
     it('has only short animations that play once, and the spinner of the disk as its only loop', () => {
         expect(animated).toEqual([
             ['.app__main > *', 'bp-fade-in 0.2s ease-out backwards'],
+            ['.btn--primary:hover:not(:disabled)::after', 'bp-sweep 0.6s var(--bp-ease-out)'],
+            ['.empty:not(:is(.player, .reader, .modal) .empty)::before', 'bp-grow 0.4s var(--bp-ease-spring) backwards'],
             ['.toast', 'bp-toast-in 0.3s var(--bp-ease-out) backwards'],
             ['.modal-backdrop', 'bp-fade-in 0.15s ease-out backwards'],
             ['.modal', 'bp-pop 0.22s var(--bp-ease-out) backwards'],
@@ -294,7 +309,15 @@ describe('the console layer: movement', () => {
         names.forEach((name) => {
             expect(name).toMatch(/^bp-/);
         });
-        expect(names.sort()).toEqual(['bp-disk-spin', 'bp-fade-in', 'bp-pop', 'bp-toast-in']);
+        expect(names.sort()).toEqual(['bp-disk-spin', 'bp-enter', 'bp-fade-in', 'bp-grow', 'bp-pop', 'bp-sweep', 'bp-toast-in']);
+    });
+
+    it.each([
+        ['bp-enter', 'from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; }'],
+        ['bp-grow', 'from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: none; }'],
+        ['bp-sweep', 'from { opacity: 1; transform: translateX(-100%); } to { opacity: 1; transform: translateX(100%); }']
+    ])('moves %s, shared by the screens, only by its opacity and its transform', (name, body) => {
+        expect(keyframesOf(sheet, name)?.body.replace(/\s+/g, ' ').trim()).toBe(body);
     });
 });
 

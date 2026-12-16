@@ -342,3 +342,7 @@
 - Released 0.35.0 (tag `v0.35.0` = `cddfd9d`): the translation of downloaded manga chapters, the text over the drawing, the pages on the covers, the mouse coming back to the reader (D-222 to D-225) and semver moved to 6.3.2 and 7.8.6 with overrides, as its advisory blocked the push (`78e29e8`). Type check, lint, 9,412 unit tests of main and shared, 7,562 of the interface, and 19 e2e on the packaged app; Release Linux (`49789450954`) and Release Windows (`49790227445`) passed. Test Windows (`49790914770`, asked for): the first run failed only in "pausing a download ends the process", which had failed once on 2026-12-13 with the code of 0.34.1 too, and the second run of the same code passed (12,699 unit, 40 e2e).
 - The manga tests ran on Windows for the first time, on a temporary branch (`49791911072`): the 19 e2e of the translation passed. 125 unit tests fail there because of the tests: 104 delete the temporary folder with the database still open, 21 compare paths written with `/`. They are not part of the workflows yet.
 - The manga tests are ready for Windows and part of the Test Windows workflow (D-226).
+
+## 2026-12-16 · Entrances and lights in CSS only (D-227)
+- Added light effects that play once, only with `opacity` and `transform`, in the style sheets only; the numbers are in `PERFORMANCE.md`.
+- The dot of the highlights no longer animates its `width` (21 layouts for each slide, now 2).

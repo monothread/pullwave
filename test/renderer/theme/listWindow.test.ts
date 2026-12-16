@@ -3,6 +3,7 @@ import { readStylesheet, styleOf } from '../../helpers/cssRules';
 const cyberpunk = readStylesheet('cyberpunk.css');
 const consoleLayer = readStylesheet('console.css');
 const funLayer = readStylesheet('bp-fun.css');
+const library = readStylesheet('bp-library.css');
 
 describe('the end of a list drawn a part at a time', () => {
     it('takes a line of the grid of its own, with no mark of a list item', () => {
@@ -25,6 +26,14 @@ describe('a card of a long list drawn again after its block left the screen', ()
                 return rule.selector;
             })).toEqual([]);
         });
+    });
+
+    it('is animated by the sheet of the library only while it is pointed at, so a card that comes back does not play', () => {
+        expect(library.rules.filter((rule) => {
+            return rule.declarations.animation !== undefined;
+        }).map((rule) => {
+            return rule.selector;
+        })).toEqual(['.cover-grid > .cover-card:hover::before']);
     });
 
     it('needs no rule of its own, since a card drawn again looks the same as one drawn for the first time', () => {

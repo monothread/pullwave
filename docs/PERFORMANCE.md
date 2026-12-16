@@ -107,3 +107,22 @@ Normal mode was removed and the light interface became the only one: the Perform
 - **Checked in Electron (`xvfb-run`, 6 themes × 5 sections):** the computed styles of every element and pseudo-element of the new build were compared with the ones of the old build with Performance mode on; the only differences are the light effects added on purpose (a fade of a new section, the short trick of the icon of the active section) and the removed counter wrapper. No section has an infinite animation, a `filter` or a `backdrop-filter` (`test/e2e/lightweight-ui.e2e-spec.ts`).
 - **Rule:** every implementation must put performance and low use of hardware first (see **Performance first** in `CONVENTIONS.md`).
 
+
+## Entrances and lights (2026-12-16, D-227)
+Measured in Electron (1600×900, `cyberpunk`, `xvfb-run`, 120 covers), the style sheets before and after, median of 5 runs. Time of the main thread from the start of the effect to its end. Runs of the same code differ by up to about 35 ms.
+
+| Moment | Before | After |
+|---|---|---|
+| Nothing happening, 1.5 s | 62 ms, 0 style, 0 layout, 0 paint | 54 ms, 0 style, 0 layout, 0 paint |
+| The home opens | 133 ms | 143 ms |
+| A new slide of the highlights | 46–55 ms | 67–69 ms |
+| The dot of the slide | 56 ms, 21 layouts | 40 ms, 2 layouts |
+| The menu opens | 107 ms | 134 ms |
+| A cover is pointed at | 63–66 ms | 79–82 ms |
+| The main button is pointed at | 50 ms | 67 ms |
+| A download ends | 3 ms | 15 ms |
+| The count of the downloads shows up | 4 ms | 13 ms |
+| An empty screen shows up | 9 ms | 18 ms |
+
+- **Left out:** covers that come in when the grid is drawn (108 → 187 ms), covers moved by the scroll (211 → 350 ms), and, for 1.5 s of an idle window (69 ms), an aurora that drifts (176 ms), a wave of the name that moves (152 ms) and a shimmer on the covers (591 ms), all of them for as long as the window is open.
+- **Not measured:** the GPU, since `xvfb` has none.

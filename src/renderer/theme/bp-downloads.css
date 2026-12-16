@@ -171,6 +171,16 @@
     font-weight: 700;
 }
 
+.download-hero--done::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--green) 35%, transparent) 50%, transparent 70%);
+    opacity: 0;
+    animation: bp-sweep 0.9s var(--bp-ease-out);
+}
+
 @media (max-width: 1000px) {
     .download-hero {
         grid-template-columns: 90px minmax(0, 1fr);

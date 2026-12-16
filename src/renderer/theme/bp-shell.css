@@ -1,3 +1,10 @@
+@property --bp-tab-order { syntax: '<integer>'; inherits: true; initial-value: 0; }
+
+@keyframes bp-label-in {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: none; }
+}
+
 :root {
     --rail: 84px;
     --rail-open: 340px;
@@ -221,6 +228,7 @@
     color: var(--on-accent);
     font-size: 12px;
     font-weight: 800;
+    animation: bp-grow 0.35s var(--bp-ease-spring) backwards;
 }
 
 .downloads-indicator__panel {
@@ -364,10 +372,16 @@
     box-shadow: 18px 0 48px -18px rgba(0, 0, 0, 0.7);
 }
 
+.sidenav--open .tab {
+    --bp-tab-order: sibling-index();
+}
+
 .sidenav--open .tab__label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    animation: bp-label-in 0.3s var(--bp-ease-out) backwards;
+    animation-delay: calc(var(--bp-tab-order) * 30ms);
 }
 
 .sidenav__scrim {

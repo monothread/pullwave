@@ -125,6 +125,29 @@ describe.each(SHEETS)('%s', (file) => {
             expect(name).toMatch(/^bp-/);
         });
     });
+
+    it('moves its keyframes only by their opacity and their transform', () => {
+        sheet.atRules
+            .filter((block) => {
+                return block.prelude.startsWith('@keyframes');
+            })
+            .forEach((block) => {
+                const properties = [...block.body.matchAll(/([a-z-]+)\s*:/g)].map((match) => {
+                    return match[1];
+                });
+                expect(properties.length, block.prelude).toBeGreaterThan(0);
+                expect(properties.filter((property) => {
+                    return property !== 'opacity' && property !== 'transform';
+                }), block.prelude).toEqual([]);
+            });
+    });
+
+    it('plays every animation once: none of them runs forever', () => {
+        sheet.rules.forEach((rule) => {
+            expect(rule.declarations.animation ?? '', rule.selector).not.toContain('infinite');
+            expect(rule.declarations['animation-iteration-count'], rule.selector).toBeUndefined();
+        });
+    });
 });
 
 describe('bp-shell.css', () => {
@@ -139,8 +162,26 @@ describe('bp-shell.css', () => {
     it('opens the menu over the page, never wider than the window', () => {
         expect(styleOf(shell, '.sidenav--open')).toMatchObject({ width: 'min(var(--rail-open), calc(100vw / var(--ui-zoom) - 40px))' });
         expect(styleOf(shell, '.sidenav:not(.sidenav--open) .tab__label')).toMatchObject({ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', 'clip-path': 'inset(50%)' });
-        expect(styleOf(shell, '.sidenav--open .tab__label')).toEqual({ 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis' });
+        expect(styleOf(shell, '.sidenav--open .tab__label')).toMatchObject({ 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis' });
         expect(styleOf(shell, '.sidenav--open .tab--icon::after')).toEqual({});
+    });
+
+    it('slides the names of the sections in one after the other when the menu opens, and none when it is closed', () => {
+        expect(styleOf(shell, '.sidenav--open .tab')).toEqual({ '--bp-tab-order': 'sibling-index()' });
+        expect(styleOf(shell, '.sidenav--open .tab__label')).toEqual({
+            'min-width': '0',
+            overflow: 'hidden',
+            'text-overflow': 'ellipsis',
+            animation: 'bp-label-in 0.3s var(--bp-ease-out) backwards',
+            'animation-delay': 'calc(var(--bp-tab-order) * 30ms)'
+        });
+        expect(styleOf(shell, '.sidenav:not(.sidenav--open) .tab__label').animation).toBeUndefined();
+        expect(shell.atRules.find((block) => { return block.prelude === '@property --bp-tab-order'; })?.body.trim()).toBe("syntax: '<integer>'; inherits: true; initial-value: 0;");
+        expect(keyframesOf(shell, 'bp-label-in')?.body.replace(/\s+/g, ' ').trim()).toBe('from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; }');
+    });
+
+    it('grows the count of the downloads in when it shows up', () => {
+        expect(styleOf(shell, '.downloads-indicator__count').animation).toBe('bp-grow 0.35s var(--bp-ease-spring) backwards');
     });
 
     it('puts the drawn gear of the settings at the bottom of the menu, turning it when pointed at or chosen, and at its place in the dock', () => {
@@ -227,9 +268,21 @@ describe('bp-home.css', () => {
         expect(keyframesOf(base, 'bp-fade-in')?.body.replace(/\s+/g, ' ')).toContain('from { opacity: 0; }');
     });
 
-    it('draws the dot of the slide shown as a long pill', () => {
-        expect(styleOf(home, '.spotlight__dot--current')).toEqual({ width: '28px', background: 'var(--bp-accent-gradient)', 'box-shadow': 'var(--glow)' });
-        expect(styleOf(home, '.spotlight__dot')).toMatchObject({ width: '10px', height: '10px' });
+    it('brings the cover of a new slide in and then its words, as one block, inside a slide that stays in its place', () => {
+        expect(styleOf(home, '.spotlight__slide .hero__art')).toEqual({ animation: 'bp-enter 0.4s var(--bp-ease-out) backwards' });
+        expect(styleOf(home, '.spotlight__slide .hero__body')).toEqual({ animation: 'bp-enter 0.4s var(--bp-ease-out) backwards', 'animation-delay': '80ms' });
+        expect(styleOf(home, '.spotlight__slide .hero__body > *')).toEqual({});
+    });
+
+    it('brings the blocks of the home in one after the other, the blocks of the sections after the ones above them', () => {
+        expect(styleOf(home, '.home > :not(.section-cards)')).toEqual({ animation: 'bp-enter 0.42s var(--bp-ease-out) backwards', 'animation-delay': 'calc((sibling-index() - 1) * 60ms)' });
+        expect(styleOf(home, '.section-cards > *')).toEqual({ animation: 'bp-enter 0.42s var(--bp-ease-out) backwards', 'animation-delay': 'calc((sibling-index() + 1) * 60ms)' });
+    });
+
+    it('draws the dot of the slide shown as a long pill, stretched by a transform and never by its width', () => {
+        expect(styleOf(home, '.spotlight__dot--current')).toEqual({ width: '28px', background: 'var(--bp-accent-gradient)', 'box-shadow': 'var(--glow)', animation: 'bp-dot-stretch 0.3s var(--bp-ease-spring)' });
+        expect(styleOf(home, '.spotlight__dot')).toMatchObject({ width: '10px', height: '10px', transition: 'background 0.2s' });
+        expect(keyframesOf(home, 'bp-dot-stretch')?.body.replace(/\s+/g, ' ').trim()).toBe('from { transform: scaleX(0.36); } to { transform: none; }');
     });
 
     it('lays the blocks of the sections out as a grid that wraps, the busy one lit on its edge', () => {
@@ -275,6 +328,26 @@ describe('bp-library.css', () => {
         expect(styleOf(library, '.cover-grid')).toEqual({ 'grid-template-columns': 'repeat(auto-fill, minmax(176px, 1fr))', gap: '26px 20px' });
         expect(mediaStyleOf(library, DOCK, '.cover-grid')).toEqual({ 'grid-template-columns': 'repeat(auto-fill, minmax(140px, 1fr))', gap: '20px 14px' });
         expect(styleOf(library, '.cover-grid > .cover-card')).toEqual({ padding: '0 0 4px', background: 'transparent', 'border-color': 'transparent', 'box-shadow': 'none' });
+    });
+
+    it('passes a glint once over the cover pointed at, as tall as the cover, that never leaves it and does not take the mouse', () => {
+        expect(styleOf(library, '.cover-grid > .cover-card:hover::before')).toEqual({
+            content: "''",
+            position: 'absolute',
+            top: '0',
+            left: '0',
+            'z-index': '1',
+            width: '30%',
+            'aspect-ratio': '1 / 5',
+            opacity: '0',
+            'pointer-events': 'none',
+            background: 'linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3) 50%, transparent)',
+            animation: 'bp-cover-glint 0.6s var(--bp-ease-out)'
+        });
+        expect(styleOf(library, '.cover-grid > .cover-card::before')).toEqual({});
+        expect(keyframesOf(library, 'bp-cover-glint')?.body.replace(/\s+/g, ' ').trim()).toBe(
+            'from { opacity: 0; transform: translate(0, -4px) scaleY(1.04); } 30% { opacity: 1; } to { opacity: 0; transform: translate(233%, -4px) scaleY(1.04); }'
+        );
     });
 
     it('gives the page of one title its cover on the left and the long lists the whole width', () => {
@@ -392,6 +465,20 @@ describe('bp-downloads.css', () => {
         expect(mediaStyleOf(downloads, '(max-width: 1000px)', '.download-hero--wide')).toEqual({ 'grid-template-columns': '160px minmax(0, 1fr)' });
         expect(mediaStyleOf(downloads, '(max-width: 1000px)', '.download-hero--wide .download-hero__art')).toEqual({ width: '160px' });
         expect(mediaStyleOf(downloads, '(max-width: 520px)', '.download-hero--wide')).toEqual({ 'grid-template-columns': 'minmax(0, 1fr)', padding: '16px' });
+    });
+
+    it('sweeps a green light once over the banner of a download that ended, and none over one going on', () => {
+        expect(styleOf(downloads, '.download-hero--done::after')).toEqual({
+            content: "''",
+            position: 'absolute',
+            inset: '0',
+            'pointer-events': 'none',
+            background: 'linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--green) 35%, transparent) 50%, transparent 70%)',
+            opacity: '0',
+            animation: 'bp-sweep 0.9s var(--bp-ease-out)'
+        });
+        expect(styleOf(downloads, '.download-hero')).toMatchObject({ position: 'relative', overflow: 'hidden' });
+        expect(styleOf(downloads, '.download-hero::after')).toEqual({});
     });
 
     it('draws the line of the graph in the colour of the theme, the same width at any size', () => {

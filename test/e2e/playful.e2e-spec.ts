@@ -216,7 +216,7 @@ test('the clock flips: every character of the time is its own element and they r
     expect(await clock.locator('.flip__char').first().evaluate((item) => { return getComputedStyle(item).animationName; })).toBe('none');
 });
 
-test('an empty screen of the anime section keeps a still ring above its message, with no picture in its place', async () => {
+test('an empty screen of the anime section grows a ring in once above its message, with no picture in its place', async () => {
     const { page } = session;
     await page.locator('#side-nav [data-section-id="anime"]').click();
     await page.locator('section.anime').waitFor({ state: 'visible' });
@@ -225,9 +225,9 @@ test('an empty screen of the anime section keeps a still ring above its message,
     await expect(empty).toBeVisible();
     const ring = await empty.evaluate((element) => {
         const style = getComputedStyle(element, '::before');
-        return { image: style.backgroundImage, width: style.width, height: style.height, border: style.borderTopWidth, radius: style.borderTopLeftRadius, animation: style.animationName };
+        return { image: style.backgroundImage, width: style.width, height: style.height, border: style.borderTopWidth, radius: style.borderTopLeftRadius, animation: style.animationName, times: style.animationIterationCount };
     });
-    expect(ring).toEqual({ image: 'none', width: '44px', height: '44px', border: '2px', radius: '50%', animation: 'none' });
+    expect(ring).toEqual({ image: 'none', width: '44px', height: '44px', border: '2px', radius: '50%', animation: 'bp-grow', times: '1' });
 });
 
 test('the home screen has the greeting of the hour with no picture beside it, and the wave of the name is forty pixels tall', async () => {
