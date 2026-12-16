@@ -86,6 +86,48 @@ describe('SeasonTranslation', () => {
         expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
+    describe('when the subtitles change in the player', () => {
+        function setPlaying(playing: { animeId: number; episodeId: number } | null): void {
+            act(() => {
+                useAnimeStore.setState({ playing });
+            });
+        }
+
+        async function closedPlayerAfter(before: number[], after: number[]): Promise<void> {
+            mock.api.listTranslatableEpisodes.mockResolvedValue({ language: 'German', episodeIds: before });
+            render(<SeasonTranslation anime={ANIME} />);
+            await act(async () => {
+                await Promise.resolve();
+            });
+            expect(screen.queryAllByRole('button', { name: BUTTON })).toHaveLength(before.length > 0 ? 1 : 0);
+            setPlaying({ animeId: 10, episodeId: 1 });
+            mock.api.listTranslatableEpisodes.mockResolvedValue({ language: 'German', episodeIds: after });
+            setPlaying(null);
+        }
+
+        it('offers the translation again once the player closes, when a subtitle was deleted in a season that had them all', async () => {
+            await closedPlayerAfter([], [1]);
+            expect(await screen.findByRole('button', { name: BUTTON })).toHaveTextContent('TRANSLATE SUBTITLES');
+            expect(mock.api.listTranslatableEpisodes).toHaveBeenLastCalledWith([1, 2]);
+        });
+
+        it('counts and translates also the episode whose subtitle was deleted, when another was waiting already', async () => {
+            await closedPlayerAfter([2], [1, 2]);
+            const user = userEvent.setup();
+            await user.click(await screen.findByRole('button', { name: BUTTON }));
+            expect(confirmDialog(WINDOW)).toHaveTextContent('Translate the subtitles of 2 episodes into German with your account?');
+            await answerDialog(user, WINDOW, 'CONFIRM');
+            expect(mock.api.translateAnimeSubtitles.mock.calls).toEqual([[{ episodeIds: [1, 2], language: 'German' }]]);
+        });
+
+        it('stops offering the translation once the player closes, when the subtitle that was missing was added there', async () => {
+            await closedPlayerAfter([1], []);
+            await vi.waitFor(() => {
+                expect(screen.queryByRole('button', { name: BUTTON })).not.toBeInTheDocument();
+            });
+        });
+    });
+
     describe('the window that asks first', () => {
         it('says how many episodes, into which language and that it costs the token of the user', async () => {
             await openWindow();

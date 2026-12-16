@@ -4905,7 +4905,6 @@ test.describe('translating subtitles with a language model', () => {
         await dialog.getByRole('button', { name: 'CLOSE', exact: true }).click();
         await expect(dialog).toBeHidden();
 
-        await showEpisodes(page);
         await confirmSeasonTranslation(page);
         await expect.poll(() => {
             return existsSync(translatedFile(1));

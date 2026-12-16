@@ -41,6 +41,9 @@ export function SeasonTranslation({ anime }: SeasonTranslationProps) {
     const openSubtitleJobs = useAnimeStore((state) => {
         return state.openSubtitleJobs;
     });
+    const playerOpen = useAnimeStore((state) => {
+        return state.playing !== null;
+    });
     const [translatable, setTranslatable] = useState<SubtitleTranslatableResponse | null>(null);
     const episodeIds = useDownloadedEpisodeIds(anime);
     const { active, finished, failedCount } = seasonJobsOf(episodeIds, updates, isActive);
@@ -62,7 +65,7 @@ export function SeasonTranslation({ anime }: SeasonTranslationProps) {
         return () => {
             current = false;
         };
-    }, [episodeIds, animeSubtitles, appLanguage, finished.length]);
+    }, [episodeIds, animeSubtitles, appLanguage, finished.length, playerOpen]);
 
     async function start(found: SubtitleTranslatableResponse): Promise<void> {
         forgetTranslationUpdates(episodeIds);
