@@ -336,7 +336,7 @@ test.describe('the translation of a manga chapter', () => {
         await expect(picture).toHaveAttribute('src', /translation/);
     });
 
-    test('closes the hidden window when it is done, and keeps the translation after a restart', async () => {
+    test('closes the hidden window when it is done, and keeps the translation after a restart', { tag: '@windows' }, async () => {
         seedLibrary(1);
         const page = await launch();
         await openChapter(page);
@@ -433,7 +433,7 @@ test.describe('the translation of a manga chapter', () => {
         expect(unfinishedTranslations()).toEqual([]);
     });
 
-    test('deletes the translation with the download of the chapter', async () => {
+    test('deletes the translation with the download of the chapter', { tag: '@windows' }, async () => {
         seedLibrary(1);
         const page = await launch();
         await openChapter(page);
@@ -497,7 +497,7 @@ test.describe('the translation of a manga chapter', () => {
         expect(existsSync(translationFile())).toBe(false);
     });
 
-    test('leaves the text over the drawing alone until it is turned on, and then rebuilds only what was behind the letters', async () => {
+    test('leaves the text over the drawing alone until it is turned on, and then rebuilds only what was behind the letters', { tag: '@windows' }, async () => {
         answer = { status: 200, content: JSON.stringify(ART_LINES) };
         seedLibrary(1, artPicture());
         const page = await launch({}, [{ label: 2, score: 0.9, box: [ART_TEXT.left, ART_TEXT.top, ART_TEXT.right, ART_TEXT.bottom] }]);
@@ -789,7 +789,7 @@ test.describe('the translation of a manga chapter', () => {
         await expect(translateButton).toBeVisible();
     });
 
-    test('follows the chapter when the folder of the manga is moved, and is still shown', async () => {
+    test('follows the chapter when the folder of the manga is moved, and is still shown', { tag: '@windows' }, async () => {
         seedLibrary(1);
         const destination = join(workDir, 'moved');
         mkdirSync(destination);

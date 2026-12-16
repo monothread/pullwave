@@ -1453,7 +1453,7 @@ describe('series, groups and the move to another source', () => {
             expect(context.downloads).toEqual([]);
             finish({ ok: true });
             await renaming;
-            expect(context.downloads.map((item) => {return item.outputPath})).toEqual([join('/home/me/Downloads', 'Pullwave Manga', 'New Title', 'Chapter 2.cbz')]);
+            expect(context.downloads.map((item) => {return item.outputPath})).toEqual(['/home/me/Downloads/Pullwave Manga/New Title/Chapter 2.cbz']);
         });
 
         it('does not start downloading the pages of a chapter again while a folder is being moved', async () => {

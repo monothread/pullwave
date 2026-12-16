@@ -16,12 +16,13 @@ import type { ToolInstallerDependencies } from '@main/services/tools/toolInstall
 import type { OpenStudioWindow } from '@main/services/manga/mangaStudio';
 import type { ToolState } from '@shared/tools';
 import { writeCbz } from '@main/services/manga/cbzWriter';
-import { createMangaRuntime, forgetSelectedServer, type MangaRuntimeOptions } from '@main/mangaRuntime';
+import { forgetSelectedServer, type MangaRuntimeOptions } from '@main/mangaRuntime';
 import { MangaDb } from '@main/services/manga/mangaDb';
 import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } from '@main/services/manga/mangaUpdateChecker';
 import { FLARESOLVERR_IMAGE, FLARESOLVERR_VERSION } from '@main/services/tools/flaresolverrDocker';
 import { suwayomiSpec } from '@main/services/tools/suwayomiRelease';
 import { fakeDocker } from '../helpers/fakeDocker';
+import { closeMangaRuntimes, openMangaRuntime } from '../helpers/mangaRuntimes';
 import { cleanTempDirs, makeTempDir } from '../helpers/tempDir';
 import { readZipEntries } from '../helpers/zipEntries';
 
@@ -58,7 +59,7 @@ function setup({ failing = new Set<string>(), ...overrides }: Partial<MangaRunti
     const opened: string[] = [];
     const fake = fakeSuwayomi(failing);
     const settings: Settings = { ...DEFAULT_SETTINGS, ...overrides.settings };
-    const runtime = createMangaRuntime({
+    const runtime = openMangaRuntime({
         platform: process.platform === 'win32' ? 'win32' : 'linux',
         arch: 'x64',
         dataDir: join(dir, 'userData'),
@@ -79,13 +80,14 @@ function setup({ failing = new Set<string>(), ...overrides }: Partial<MangaRunti
     return { runtime, dir, sent, opened, settings, requests: fake.requests };
 }
 
-async function untilIdle(runtime: NonNullable<ReturnType<typeof createMangaRuntime>>): Promise<void> {
+async function untilIdle(runtime: NonNullable<ReturnType<typeof openMangaRuntime>>): Promise<void> {
     await vi.waitFor(() => {
         expect(runtime.queue.list()).toEqual([]);
     });
 }
 
-afterEach(() => {
+afterEach(async () => {
+    await closeMangaRuntimes();
     cleanTempDirs();
 });
 
@@ -93,17 +95,17 @@ describe('createMangaRuntime availability', () => {
     it('does not exist where there is no program for the system', () => {
         const dir = makeTempDir();
         const options = { dataDir: dir, defaultDownloadDir: dir, getSettings: () => {return DEFAULT_SETTINGS}, send: () => {return undefined}, openFolder: () => {return undefined} };
-        expect(createMangaRuntime({ ...options, platform: 'darwin', arch: 'arm64' })).toBeNull();
-        expect(createMangaRuntime({ ...options, platform: 'linux', arch: 'arm64' })).toBeNull();
-        expect(createMangaRuntime({ ...options, platform: 'win32', arch: 'ia32' })).toBeNull();
+        expect(openMangaRuntime({ ...options, platform: 'darwin', arch: 'arm64' })).toBeNull();
+        expect(openMangaRuntime({ ...options, platform: 'linux', arch: 'arm64' })).toBeNull();
+        expect(openMangaRuntime({ ...options, platform: 'win32', arch: 'ia32' })).toBeNull();
         expect(existsSync(join(dir, 'manga'))).toBe(false);
     });
 
     it('exists on Linux and Windows, 64 bits', () => {
         const dir = makeTempDir();
         const options = { dataDir: dir, defaultDownloadDir: dir, getSettings: () => {return DEFAULT_SETTINGS}, send: () => {return undefined}, openFolder: () => {return undefined} };
-        expect(createMangaRuntime({ ...options, platform: 'linux', arch: 'x64' })).not.toBeNull();
-        expect(createMangaRuntime({ ...options, dataDir: makeTempDir(), platform: 'win32', arch: 'x64' })).not.toBeNull();
+        expect(openMangaRuntime({ ...options, platform: 'linux', arch: 'x64' })).not.toBeNull();
+        expect(openMangaRuntime({ ...options, dataDir: makeTempDir(), platform: 'win32', arch: 'x64' })).not.toBeNull();
     });
 
     it('exists anywhere when a server is given', () => {
@@ -125,7 +127,7 @@ describe('createMangaRuntime availability', () => {
         const chapter = before.ensureChapter(manga.id, { remoteId: 1, name: 'Chapter 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
         before.markDownloading(chapter.id, join(dir, 'Chapter 1.cbz'));
         before.close();
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: join(dir, 'userData'),
@@ -158,7 +160,7 @@ describe('createMangaRuntime availability', () => {
         before.setPageCount(lost.id, 4);
         before.markPaused(lost.id);
         before.close();
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: join(dir, 'userData'),
@@ -187,7 +189,7 @@ describe('createMangaRuntime downloading the program', () => {
             return Promise.reject(Object.assign(new Error('offline'), { name: 'ToolDownloadError' }));
         });
         const docker = fakeDocker({ imagePresent: false });
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: dir,
@@ -235,7 +237,7 @@ describe('createMangaRuntime downloading the program', () => {
         const dir = makeTempDir();
         const docker = fakeDocker({ imagePresent: false });
         const states: ToolState[] = [];
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: dir,
@@ -275,7 +277,7 @@ describe('createMangaRuntime downloading the program', () => {
     it('says on the screen that Docker is missing, and what to do', async () => {
         const dir = makeTempDir();
         const states: ToolState[] = [];
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: dir,
@@ -648,7 +650,7 @@ function installProgram(root: string, spec: { id: string; version: string; sha25
 }
 
 describe('createMangaRuntime migrating the folder', () => {
-    function addDownloaded(runtime: NonNullable<ReturnType<typeof createMangaRuntime>>, base: string): { chapterId: number; path: string } {
+    function addDownloaded(runtime: NonNullable<ReturnType<typeof openMangaRuntime>>, base: string): { chapterId: number; path: string } {
         const manga = runtime.db.upsertManga({ remoteId: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null });
         const chapter = runtime.db.ensureChapter(manga.id, { remoteId: 1, name: 'Chapter 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
         const path = join(base, 'One Piece', 'Chapter 1.cbz');
@@ -755,7 +757,7 @@ describe('createMangaRuntime looking for new chapters', () => {
         }) as unknown as typeof fetch;
     }
 
-    function addManga(runtime: NonNullable<ReturnType<typeof createMangaRuntime>>): number {
+    function addManga(runtime: NonNullable<ReturnType<typeof openMangaRuntime>>): number {
         const manga = runtime.db.upsertManga({ remoteId: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null });
         runtime.db.registerChapters(manga.id, [{ remoteId: 1, name: 'Chapter 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 }]);
         return manga.id;
@@ -979,7 +981,7 @@ describe('createMangaRuntime Cloudflare helper', () => {
             children.push(child);
             return child;
         };
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir,
@@ -1111,7 +1113,7 @@ describe('createMangaRuntime Cloudflare helper', () => {
         it('does not start the server when the program could not be downloaded', async () => {
             const dir = makeTempDir();
             const spawn = vi.fn();
-            const runtime = createMangaRuntime({
+            const runtime = openMangaRuntime({
                 platform: 'linux',
                 arch: 'x64',
                 dataDir: dir,
@@ -1199,7 +1201,7 @@ describe('createMangaRuntime Cloudflare helper', () => {
         const dataDir = join(dir, 'userData');
         installProgram(dataDir, suwayomiSpec('linux', 'x64')!);
         const docker = fakeDocker({ dockerMissing: true });
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir,
@@ -1250,7 +1252,7 @@ describe('createMangaRuntime updates and health', () => {
         }
         const sent: Sent[] = [];
         const docker = fakeDocker({ imagePresent: true });
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: dir,
@@ -1415,7 +1417,7 @@ describe('forgetSelectedServer', () => {
     it('lets the manga section start when the file cannot be removed', () => {
         const dir = makeTempDir();
         mkdirSync(join(dir, 'manga', 'tools', 'suwayomi-selected.json'), { recursive: true });
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: 'linux',
             arch: 'x64',
             dataDir: dir,
@@ -1431,7 +1433,6 @@ describe('forgetSelectedServer', () => {
             }
         });
         expect(runtime).not.toBeNull();
-        runtime?.db.close();
     });
 
     it('cleans up stale pullwave.json when no downloaded chapters remain in a folder even if extra files exist', () => {

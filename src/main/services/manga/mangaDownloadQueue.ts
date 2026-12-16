@@ -2,9 +2,8 @@ import { hasChapterFile, MANGA_AUTO_RETRY_INTERVAL_MS, MANGA_AUTO_RETRY_MAX_ATTE
 import type { LibraryManga, MangaAutoRetry, MangaChapterRecord, MangaDownloadRequest, MangaError, MangaJob, MangaOutputFormat, MangaRecord } from '@shared/manga';
 import type { ChapterDownloadHandle, ChapterDownloadOptions, ChapterDownloadResult } from './mangaChapterDownloader';
 import type { ChapterAutoRetryRecord, MangaDb } from './mangaDb';
-import { chapterOutputPath, chapterWorkDirectory, DEFAULT_MANGA_FOLDER, formatOfPath, mangaDirectory, numberedPath, uniquePath } from './mangaFiles';
+import { chapterOutputPath, chapterWorkDirectory, DEFAULT_MANGA_FOLDER, formatOfPath, mangaDirectory, numberedPath, pathFor, uniquePath } from './mangaFiles';
 import { PageTransferRate } from './mangaTransferRate';
-import { join } from 'node:path';
 
 const MIN_PERCENT_STEP = 0.5;
 export const RATE_REPORT_INTERVAL_MS = 1000;
@@ -546,7 +545,7 @@ export class MangaDownloadQueue {
     private wantedPath(manga: MangaRecord, chapter: MangaChapterRecord): string {
         const platform = this.deps.platform ?? process.platform;
         const settings = this.deps.getSettings();
-        const base = settings.mangaDirectory.length > 0 ? settings.mangaDirectory : join(this.deps.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
+        const base = settings.mangaDirectory.length > 0 ? settings.mangaDirectory : pathFor(platform).join(this.deps.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
         return chapterOutputPath(mangaDirectory(base, manga.title, platform), chapter, settings.mangaFormat, platform);
     }
 
@@ -577,7 +576,7 @@ export class MangaDownloadQueue {
         }
         const { outputPath, format } = this.targetFor(manga, chapter);
         try {
-            this.deps.ensureDirectory(join(outputPath, '..'));
+            this.deps.ensureDirectory(pathFor(this.deps.platform ?? process.platform).dirname(outputPath));
         } catch (error) {
             this.finishWithError(job, { code: 'DISK', message: error instanceof Error ? error.message : String(error) });
             this.deps.onLibraryEntryChanged(job.mangaId);

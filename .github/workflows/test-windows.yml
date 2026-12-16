@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       scope:
-        description: 'windows: only the tests that depend on the system (@windows); all: every end-to-end test of the anime section and of the buttons'
+        description: 'windows: only the tests that depend on the system (@windows); all: every end-to-end test of the anime section, of the buttons and of the translation of manga'
         type: choice
         options:
           - windows
@@ -58,17 +58,20 @@ jobs:
       - name: Unit tests of the anime section
         run: npx vitest run test/main/services/ani test/main/services/anime test/main/services/subtitle mediaProtocol streamProxy registerAnimeHandlers animeRuntime hlsRecorder hlsPlaylist imageHeaderRepair audioCheck audioExtractor binaryLocator binaryResolver episodeMetadata libraryScan libraryImport partialFiles processTree diskUsage test/shared test/renderer
 
+      - name: Unit tests of the manga section
+        run: npx vitest run test/main/services/manga test/main/services/tools test/main/services/llm test/main/mangaRuntime test/main/mangaTranslation registerMangaHandlers electronMangaStudio patientRename serialTasks
+
       - name: Build
         run: npm run build
 
-      - name: End-to-end tests of the anime section, side by side
+      - name: End-to-end tests of the anime section and of the translation of manga, side by side
         shell: bash
         run: |
           grep_args=()
           if [ "$SCOPE" = "windows" ]; then
             grep_args=(--grep @windows)
           fi
-          npx playwright test --project=secondary --workers="$WORKERS" "${grep_args[@]}" test/e2e/anime.e2e-spec.ts test/e2e/buttons.e2e-spec.ts test/e2e/anime-live.e2e-spec.ts
+          npx playwright test --project=secondary --workers="$WORKERS" "${grep_args[@]}" test/e2e/anime.e2e-spec.ts test/e2e/buttons.e2e-spec.ts test/e2e/anime-live.e2e-spec.ts test/e2e/manga-translation.e2e-spec.ts
 
       - name: End-to-end tests of the anime section that resize the window, one at a time
         if: ${{ inputs.scope == 'all' }}

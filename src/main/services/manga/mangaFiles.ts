@@ -8,7 +8,7 @@ export const CBZ_EXTENSION = '.cbz';
 export const COMIC_INFO_FILE = 'ComicInfo.xml';
 export const TEMPORARY_EXTENSION = '.tmp';
 
-function pathFor(platform: NodeJS.Platform): typeof posix {
+export function pathFor(platform: NodeJS.Platform): typeof posix {
     return platform === 'win32' ? win32 : posix;
 }
 

@@ -6,7 +6,7 @@ import type { PageAnalysis, StudioTask, StudioValue } from '@shared/mangaStudio'
 import type { Settings } from '@shared/types';
 import { registerMangaHandlers } from '@main/ipc/registerMangaHandlers';
 import type { IpcMainLike } from '@main/ipc/registerHandlers';
-import { createMangaRuntime, type MangaRuntime } from '@main/mangaRuntime';
+import type { MangaRuntime } from '@main/mangaRuntime';
 import { writeCbz } from '@main/services/manga/cbzWriter';
 import { chapterOutputPath } from '@main/services/manga/mangaFiles';
 import type { LlmFetch } from '@main/services/llmProviders';
@@ -15,6 +15,7 @@ import type { TranslatedPage } from '@main/services/manga/mangaTranslationManife
 import { MangaTranslationStore, type TranslatedChapter } from '@main/services/manga/mangaTranslationStore';
 import { MangaTranslationWork } from '@main/services/manga/mangaTranslationWork';
 import type { ToolInstallerDependencies } from '@main/services/tools/toolInstaller';
+import { closeMangaRuntimes, openMangaRuntime } from '../helpers/mangaRuntimes';
 import { cleanTempDirs, makeTempDir } from '../helpers/tempDir';
 import { defer } from '../helpers/defer';
 
@@ -67,7 +68,7 @@ function startApp({ detector = true, isEditorSilent = false, download, chooseLib
     };
     const base = join(dir, 'library');
     const settings: Settings = { ...DEFAULT_SETTINGS, translateProvider: 'openai', translateModel: 'vision-x', mangaTranslationLanguage: 'Portuguese (Brazil)', mangaDirectory: base };
-    const runtime = createMangaRuntime({
+    const runtime = openMangaRuntime({
         platform: 'linux',
         arch: 'x64',
         dataDir: join(dir, 'userData'),
@@ -148,7 +149,8 @@ function makeStore() {
     return { workRoot, folder, chapter, store: new MangaTranslationStore(new MangaTranslationWork(workRoot)) };
 }
 
-afterEach(() => {
+afterEach(async () => {
+    await closeMangaRuntimes();
     cleanTempDirs();
 });
 

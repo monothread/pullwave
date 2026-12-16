@@ -7,8 +7,8 @@ import { chooseSubtitleProvider } from '@shared/providerSetups';
 import { MangaTranslationStore } from '@main/services/manga/mangaTranslationStore';
 import { MangaTranslationWork } from '@main/services/manga/mangaTranslationWork';
 import { MangaTranslator } from '@main/services/manga/mangaTranslator';
-import { createMangaRuntime } from '@main/mangaRuntime';
 import { translatePage } from '@main/services/manga/mangaPageTranslator';
+import { closeMangaRuntimes, openMangaRuntime } from '../../../helpers/mangaRuntimes';
 import { cleanTempDirs, makeTempDir } from '../../../helpers/tempDir';
 
 const BOX = { left: 0, top: 0, right: 10, bottom: 10 };
@@ -50,7 +50,10 @@ function limitedTo(most: number) {
     });
 }
 
-afterEach(cleanTempDirs);
+afterEach(async () => {
+    await closeMangaRuntimes();
+    cleanTempDirs();
+});
 
 describe('the parts of the translation together', () => {
     it('keeps the setup of a provider where only the thinking level was chosen', () => {
@@ -134,7 +137,7 @@ describe('the parts of the translation together', () => {
         const root = makeTempDir();
         const detector = join(root, 'detector.onnx');
         writeFileSync(detector, 'model');
-        const runtime = createMangaRuntime({
+        const runtime = openMangaRuntime({
             platform: process.platform,
             arch: process.arch,
             dataDir: join(root, 'userData'),

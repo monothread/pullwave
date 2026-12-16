@@ -10,9 +10,9 @@ import { ToolInstaller } from '@main/services/tools/toolInstaller';
 import { MANGA_MODEL_SPECS } from '@main/services/manga/mangaModels';
 import { writeCbz } from '@main/services/manga/cbzWriter';
 import type { MangaTranslations } from '@main/services/manga/mangaTranslations';
-import { createMangaRuntime } from '@main/mangaRuntime';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import type { MangaTranslationJob } from '@shared/mangaTranslation';
+import { closeMangaRuntimes, openMangaRuntime } from '../../../helpers/mangaRuntimes';
 import { cleanTempDirs, makeTempDir } from '../../../helpers/tempDir';
 
 const locks = vi.hoisted(() => {
@@ -104,7 +104,7 @@ async function setup(chapterCount = 1) {
     const llmFetch = vi.fn<LlmFetch>(() => {
         return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: '[{"source":"はい","text":"Sim"}]' } }] }), { status: 200 }));
     });
-    const runtime = createMangaRuntime({
+    const runtime = openMangaRuntime({
         platform: process.platform === 'win32' ? 'win32' : 'linux',
         arch: 'x64',
         dataDir: join(dir, 'userData'),
@@ -134,7 +134,7 @@ async function setup(chapterCount = 1) {
         openFolder: () => {
             return undefined;
         }
-    }) as NonNullable<ReturnType<typeof createMangaRuntime>>;
+    }) as NonNullable<ReturnType<typeof openMangaRuntime>>;
     const page = join(dir, '001.png');
     writeFileSync(page, PNG);
     const manga = runtime.db.upsertManga({ remoteId: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null });
@@ -173,9 +173,10 @@ async function setup(chapterCount = 1) {
     return { runtime, dir, folder, manga, chapters, jobs, channels, llmFetch, call, translate };
 }
 
-afterEach(() => {
+afterEach(async () => {
     locks.removing.clear();
     locks.renaming.clear();
+    await closeMangaRuntimes();
     cleanTempDirs();
 });
 
