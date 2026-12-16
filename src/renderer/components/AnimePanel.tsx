@@ -4,7 +4,9 @@ import { useAnimeStore, type AnimeBrowseView } from '../store/animeStore';
 import { activeJobCount } from './animeText';
 import { AnimeHistory } from './AnimeHistory';
 import { AnimeJobs } from './AnimeJobs';
+import { useShownTranslations } from '../hooks/useShownTranslations';
 import { AnimeSubtitleJobs } from './AnimeSubtitleJobs';
+import { MangaTranslationJobs } from './MangaTranslationJobs';
 import { AnimeLibrary } from './AnimeLibrary';
 import { AnimePlayer } from './AnimePlayer';
 import { AnimeSchedule } from './AnimeSchedule';
@@ -51,6 +53,11 @@ export function AnimePanel() {
         return activeJobCount(state.jobs);
     });
 
+    const hasSubtitleJobs = useAnimeStore((state) => {
+        return state.subtitleJobs.length > 0;
+    });
+    const mangaTranslations = useShownTranslations();
+
     if (view === 'subtitles') {
         return (
             <section className="anime" aria-label={t('anime.aria')}>
@@ -59,7 +66,8 @@ export function AnimePanel() {
                         {t('anime.back')}
                     </button>
                 </div>
-                <AnimeSubtitleJobs />
+                {mangaTranslations.length > 0 && <MangaTranslationJobs translations={mangaTranslations} />}
+                {(hasSubtitleJobs || mangaTranslations.length === 0) && <AnimeSubtitleJobs />}
                 <AnimePlayer />
                 <LazyAnimeStreamPlayer />
             </section>

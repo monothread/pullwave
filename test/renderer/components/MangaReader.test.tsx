@@ -3204,3 +3204,83 @@ describe('MangaReader each manga is read the way it was set', () => {
         expect(loadReaderPrefs('Old Manga').direction).toBe('rtl');
     });
 });
+
+describe('MangaReader the translation of the chapter', () => {
+    const LOCAL = ['pullwave-manga://page/8/0', 'pullwave-manga://page/8/1'];
+    const TRANSLATED = 'pullwave-manga://translation/8/English/0?v=5';
+
+    function openTranslated(pages = [{ index: 0, savedAt: 5 }]): void {
+        useMangaStore.setState({ translations: [{ chapterId: 8, language: 'English', pages, complete: true }] });
+        open({ pages: LOCAL, local: true });
+    }
+
+    it('draws the translation over the original page, and goes back and forth between them', async () => {
+        const user = userEvent.setup();
+        openTranslated();
+        render(<MangaReader />);
+        const picture = screen.getByRole('img');
+        expect(picture).toHaveAttribute('src', TRANSLATED);
+        expect(picture).toHaveClass('reader__img--translated');
+        expect(picture.style.backgroundImage).toBe(`url("${LOCAL[0] as string}")`);
+        await user.click(screen.getByRole('button', { name: 'SHOW ORIGINAL' }));
+        expect(screen.getByRole('img')).toBe(picture);
+        expect(picture).toHaveAttribute('src', LOCAL[0]);
+        expect(picture).not.toHaveClass('reader__img--translated');
+        expect(picture.style.backgroundImage).toBe('');
+        await user.click(screen.getByRole('button', { name: 'SHOW TRANSLATION' }));
+        expect(picture).toHaveAttribute('src', TRANSLATED);
+    });
+
+    it('shows the original of a page that has no translation', () => {
+        openTranslated([{ index: 1, savedAt: 5 }]);
+        render(<MangaReader />);
+        expect(shownPage()).toBe(LOCAL[0]);
+    });
+
+    it('falls back to the original when the translated picture does not load', () => {
+        openTranslated();
+        render(<MangaReader />);
+        fireEvent.error(screen.getByRole('img'));
+        expect(shownPage()).toBe(LOCAL[0]);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        fireEvent.error(screen.getByRole('img'));
+        expect(screen.getByRole('alert')).toHaveTextContent('Page 1 could not be loaded.');
+    });
+
+    it('shows each page as soon as it is translated', () => {
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        expect(shownPage()).toBe(LOCAL[0]);
+        act(() => {
+            useMangaStore.setState({ translations: [{ chapterId: 8, language: 'English', pages: [{ index: 0, savedAt: 5 }], complete: false }] });
+        });
+        expect(shownPage()).toBe(TRANSLATED);
+    });
+
+    it('keeps the buttons of the translation right before the number of the page', () => {
+        useMangaStore.setState({ translations: [{ chapterId: 8, language: 'English', pages: [{ index: 0, savedAt: 5 }], complete: false }] });
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        const group = screen.getByTestId('reader-translation');
+        expect(
+            within(group)
+                .getAllByRole('button')
+                .map((button) => {
+                    return button.textContent;
+                })
+        ).toEqual(['SHOW ORIGINAL', 'CONTINUE TRANSLATION']);
+        expect(group.nextElementSibling).toHaveTextContent(/^1 \/ 2$/);
+        expect(group.previousElementSibling).toHaveTextContent('One Piece · Chapter 2');
+    });
+
+    it('offers to translate only a chapter that is on the disk', () => {
+        open({ pages: LOCAL, local: true });
+        const { unmount } = render(<MangaReader />);
+        expect(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'SHOW ORIGINAL' })).not.toBeInTheDocument();
+        unmount();
+        open();
+        render(<MangaReader />);
+        expect(screen.queryByRole('button', { name: 'TRANSLATE: Chapter 2' })).not.toBeInTheDocument();
+    });
+});

@@ -14,6 +14,8 @@ import {
 import { ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
 import { LLM_PROVIDER_IDS, SPEECH_PROVIDER_IDS, THINKING_LEVELS } from '@shared/llm';
 import { MANGA_OUTPUT_FORMATS } from '@shared/manga';
+import { MANGA_PROVIDER_SETTINGS, MANGA_TRANSLATION_SETTINGS } from '@shared/mangaTranslation';
+import { EMPTY_SETUP, isEmptySetup, type ProviderSetup, type ProviderSetups, type SpeechAddresses } from '@shared/providerSetups';
 import { sanitizeThemeChoice } from '@shared/themeChoice';
 import { DEVICE_TIME_ZONE, isValidTimeZone } from '@shared/timezone';
 import type { DownloadOptions, Settings } from '@shared/types';
@@ -70,6 +72,43 @@ function pickTimeZone(value: unknown, fallback: string): string {
     return fallback;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+    return (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+}
+
+function pickSetup(value: unknown): ProviderSetup {
+    const raw = asRecord(value);
+    return {
+        model: pickString(raw.model, EMPTY_SETUP.model),
+        thinkingLevel: pickEnum(raw.thinkingLevel, THINKING_LEVELS, EMPTY_SETUP.thinkingLevel),
+        baseUrl: pickString(raw.baseUrl, EMPTY_SETUP.baseUrl)
+    };
+}
+
+function pickSetups(value: unknown): ProviderSetups {
+    const raw = asRecord(value);
+    const setups: ProviderSetups = {};
+    LLM_PROVIDER_IDS.forEach((provider) => {
+        const setup = pickSetup(raw[provider]);
+        if (!isEmptySetup(setup)) {
+            setups[provider] = setup;
+        }
+    });
+    return setups;
+}
+
+function pickSpeechAddresses(value: unknown): SpeechAddresses {
+    const raw = asRecord(value);
+    const addresses: SpeechAddresses = {};
+    SPEECH_PROVIDER_IDS.forEach((provider) => {
+        const address = pickString(raw[provider], '');
+        if (address.length > 0) {
+            addresses[provider] = address;
+        }
+    });
+    return addresses;
+}
+
 export function sanitizeSettings(input: unknown): Settings {
     const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
     const defaults = DEFAULT_SETTINGS;
@@ -121,13 +160,22 @@ export function sanitizeSettings(input: unknown): Settings {
         mangaCheckNewChapters: pickBoolean(raw.mangaCheckNewChapters, defaults.mangaCheckNewChapters),
         mangaAutoDownloadNew: pickBoolean(raw.mangaAutoDownloadNew, defaults.mangaAutoDownloadNew),
         mangaSiteBrowser: pickEnum(raw.mangaSiteBrowser, SITE_BROWSERS, defaults.mangaSiteBrowser),
+        mangaTranslationLanguage: pickEnum(raw.mangaTranslationLanguage, MANGA_TRANSLATION_SETTINGS, defaults.mangaTranslationLanguage),
+        mangaTranslateProvider: pickEnum(raw.mangaTranslateProvider, MANGA_PROVIDER_SETTINGS, defaults.mangaTranslateProvider),
+        mangaTranslateModel: pickString(raw.mangaTranslateModel, defaults.mangaTranslateModel),
+        mangaTranslateThinkingLevel: pickEnum(raw.mangaTranslateThinkingLevel, THINKING_LEVELS, defaults.mangaTranslateThinkingLevel),
+        mangaTranslateBaseUrl: pickString(raw.mangaTranslateBaseUrl, defaults.mangaTranslateBaseUrl),
+        mangaTranslateSetups: pickSetups(raw.mangaTranslateSetups),
+        mangaTranslateOverArt: pickBoolean(raw.mangaTranslateOverArt, defaults.mangaTranslateOverArt),
         translateProvider: pickEnum(raw.translateProvider, LLM_PROVIDER_IDS, defaults.translateProvider),
         translateModel: pickString(raw.translateModel, defaults.translateModel),
         translateThinkingLevel: pickEnum(raw.translateThinkingLevel, THINKING_LEVELS, defaults.translateThinkingLevel),
         translateBaseUrl: pickString(raw.translateBaseUrl, defaults.translateBaseUrl),
+        translateSetups: pickSetups(raw.translateSetups),
         transcribeProvider: pickEnum(raw.transcribeProvider, SPEECH_PROVIDER_IDS, defaults.transcribeProvider),
         transcribeModel: pickString(raw.transcribeModel, defaults.transcribeModel),
-        transcribeBaseUrl: pickString(raw.transcribeBaseUrl, defaults.transcribeBaseUrl)
+        transcribeBaseUrl: pickString(raw.transcribeBaseUrl, defaults.transcribeBaseUrl),
+        transcribeBaseUrls: pickSpeechAddresses(raw.transcribeBaseUrls)
     };
 }
 

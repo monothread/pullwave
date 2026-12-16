@@ -10,9 +10,13 @@ export class NavigationHistory<T> {
         private readonly keyOf: (entry: T) => string
     ) {}
 
-    record(entry: T): void {
+    current(): T | null {
+        return this.entries[this.index] ?? null;
+    }
+
+    record(entry: T, isNewPage = false): void {
         const current = this.entries[this.index];
-        if (current !== undefined && this.keyOf(current) === this.keyOf(entry)) {
+        if (!isNewPage && current !== undefined && this.keyOf(current) === this.keyOf(entry)) {
             this.entries[this.index] = entry;
             return;
         }

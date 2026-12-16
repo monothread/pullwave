@@ -13,13 +13,16 @@ import { MangaReader } from './MangaReader';
 import { activeJobCount } from './mangaText';
 import { MangaSearch } from './MangaSearch';
 import { MangaSetup } from './MangaSetup';
+import { MangaTranslationJobs } from './MangaTranslationJobs';
 import { MangaUpdates } from './MangaUpdates';
 import { SettingsPanel } from './SettingsPanel';
 import { SETTINGS_ICON, TabButton } from './TabButton';
 import { TabMenu } from './TabMenu';
 import { ErrorNotice } from './ErrorNotice';
 import { plainErrorReport } from './errorReport';
+import { isMangaTranslationActive } from '@shared/mangaTranslation';
 import { useShownJobs } from '../hooks/useShownManga';
+import { useShownTranslations } from '../hooks/useShownTranslations';
 
 const VIEWS: ReadonlyArray<{ id: MangaBrowseView; label: 'manga.nav.browse' | 'manga.nav.search' | 'manga.nav.updates' | 'manga.nav.library' | 'manga.nav.history' | 'manga.nav.extensions' | 'manga.nav.settings'; icon?: string }> = [
     { id: 'browse', label: 'manga.nav.browse' },
@@ -64,7 +67,11 @@ export function MangaPanel() {
         return state.loadSources;
     });
     const shownJobs = useShownJobs();
-    const active = activeJobCount(shownJobs);
+    const translations = useShownTranslations();
+    const translating = translations.filter(({ job }) => {
+        return isMangaTranslationActive(job);
+    }).length;
+    const active = activeJobCount(shownJobs) + translating;
     const page = useMangaStore((state) => {
         return [state.view, state.browse.sourceId ?? '', state.browse.mode, state.sourceSettings.open, state.selection?.manga.remoteId ?? '', state.librarySeries ?? '', state.libraryGroup ?? '', state.reader.status === 'closed'].join('|');
     });
@@ -107,7 +114,8 @@ export function MangaPanel() {
                     </button>
                 </div>
                 <MangaCloudflareNotice />
-                <MangaJobs />
+                {translations.length > 0 && <MangaTranslationJobs translations={translations} />}
+                {(shownJobs.length > 0 || translations.length === 0) && <MangaJobs />}
             </section>
         );
     }

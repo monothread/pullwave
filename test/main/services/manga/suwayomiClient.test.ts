@@ -403,6 +403,9 @@ describe('SuwayomiClient mangas', () => {
             })
         ]);
         expect(QUERIES.mangaWithChapters).toContain('realUrl');
+        [QUERIES.list, QUERIES.mangaWithChapters].forEach((query) => {
+            expect(query).toContain('description chapters { nodes { pageCount } }');
+        });
         await expect(client.mangaWithChapters(7)).resolves.toEqual({
             details: {
                 remoteId: 7,

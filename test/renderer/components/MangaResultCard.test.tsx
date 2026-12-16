@@ -48,4 +48,15 @@ describe('MangaResultCard', () => {
         renderCard(makeSummary({ title: 'One Piece' }), [makeLibraryManga([], { sourceId: '999', remoteId: 70, title: 'Bleach' })]);
         expect(screen.queryByText(/IN LIBRARY/)).not.toBeInTheDocument();
     });
+
+    it('shows how many pages the manga has when the source says it', () => {
+        renderCard(makeSummary({ pages: 110 }));
+        expect(screen.getByTestId('manga-cover-pages')).toHaveTextContent('110 pages');
+    });
+
+    it('shows no number when it is not known', () => {
+        renderCard(makeSummary());
+        expect(screen.queryByTestId('manga-cover-pages')).not.toBeInTheDocument();
+        expect(document.querySelector('img.cover')).toBeInTheDocument();
+    });
 });

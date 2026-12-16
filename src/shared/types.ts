@@ -60,6 +60,8 @@ import type { MangaApi, MangaOutputFormat } from './manga';
 import type { MergeApi } from './merge';
 import type { ProgramResetResult, ProgramsStatus, ProgramUpdateResult, ProgramVersions } from './programs';
 import type { ProgramId, ToolState } from './tools';
+import type { ProviderSetups, SpeechAddresses } from './providerSetups';
+import type { MangaProviderSetting, MangaTranslationSetting } from './mangaTranslation';
 import type { LlmProviderId, LlmStatus, LlmTokenSlot, SpeechProviderId, ThinkingLevel } from './llm';
 
 export type VideoContainer = 'mp4' | 'mkv' | 'webm';
@@ -219,13 +221,22 @@ export interface Settings {
     mangaCheckNewChapters: boolean;
     mangaAutoDownloadNew: boolean;
     mangaSiteBrowser: SiteBrowser;
+    mangaTranslationLanguage: MangaTranslationSetting;
+    mangaTranslateProvider: MangaProviderSetting;
+    mangaTranslateModel: string;
+    mangaTranslateThinkingLevel: ThinkingLevel;
+    mangaTranslateBaseUrl: string;
+    mangaTranslateSetups: ProviderSetups;
+    mangaTranslateOverArt: boolean;
     translateProvider: LlmProviderId;
     translateModel: string;
     translateThinkingLevel: ThinkingLevel;
     translateBaseUrl: string;
+    translateSetups: ProviderSetups;
     transcribeProvider: SpeechProviderId;
     transcribeModel: string;
     transcribeBaseUrl: string;
+    transcribeBaseUrls: SpeechAddresses;
 }
 
 export type ThemeChoice = Pick<Settings, 'themeMode' | 'themeFamily'>;

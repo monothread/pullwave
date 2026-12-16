@@ -106,8 +106,8 @@ describe('the services of speech to text', () => {
 });
 
 describe('LLM_TOKEN_SLOTS', () => {
-    it('has a slot for each provider and one for each service of speech to text', () => {
-        expect(LLM_TOKEN_SLOTS).toEqual(['openai', 'anthropic', 'gemini', 'deepseek', 'glm', 'kimi', 'custom', 'speech-openai', 'speech-gemini', 'speech-custom']);
+    it('has a slot for each provider, one for each service of speech to text and one for the own service of the manga', () => {
+        expect(LLM_TOKEN_SLOTS).toEqual(['openai', 'anthropic', 'gemini', 'deepseek', 'glm', 'kimi', 'custom', 'speech-openai', 'speech-gemini', 'speech-custom', 'manga-custom']);
     });
 
     it.each(LLM_TOKEN_SLOTS)('accepts %s', (slot) => {

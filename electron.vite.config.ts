@@ -13,11 +13,22 @@ export default defineConfig({
         resolve: { alias: aliases }
     },
     preload: {
-        resolve: { alias: aliases }
+        resolve: { alias: aliases },
+        build: {
+            rollupOptions: {
+                input: { index: resolve(__dirname, 'src/preload/index.ts'), mangaStudio: resolve(__dirname, 'src/preload/mangaStudio.ts') }
+            }
+        }
     },
     renderer: {
         plugins: [react()],
         resolve: { alias: aliases },
-        build: { minify: true, cssMinify: false }
+        build: {
+            minify: true,
+            cssMinify: false,
+            rollupOptions: {
+                input: { index: resolve(__dirname, 'src/renderer/index.html'), mangaStudio: resolve(__dirname, 'src/renderer/mangaStudio.html') }
+            }
+        }
     }
 });

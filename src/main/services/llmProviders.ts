@@ -1,4 +1,4 @@
-import { LLM_PROVIDERS, type LlmCompletionResult, type LlmError, type LlmProtocol, type LlmProviderId, type ThinkingLevel } from '@shared/llm';
+import { LLM_PROVIDERS, type LlmCompletionResult, type LlmError, type LlmProtocol, type LlmProviderId, type LlmUserContent, type LlmUserPart, type ThinkingLevel } from '@shared/llm';
 
 const MAX_RAW_LENGTH = 500;
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -14,7 +14,7 @@ export interface LlmRequest {
     thinkingLevel: ThinkingLevel;
     token: string;
     system: string;
-    user: string;
+    user: LlmUserContent;
     signal?: AbortSignal;
 }
 
@@ -36,6 +36,22 @@ function chosenThinkingLevel({ thinkingLevel }: LlmRequest): ChosenThinkingLevel
     return thinkingLevel === 'default' ? undefined : thinkingLevel;
 }
 
+function contentOf(user: LlmUserContent, convert: (part: LlmUserPart) => unknown): unknown {
+    return typeof user === 'string' ? user : user.map(convert);
+}
+
+function openAiPart(part: LlmUserPart): unknown {
+    return part.type === 'text' ? part : { type: 'image_url', image_url: { url: `data:${part.mime};base64,${part.base64}` } };
+}
+
+function anthropicPart(part: LlmUserPart): unknown {
+    return part.type === 'text' ? part : { type: 'image', source: { type: 'base64', media_type: part.mime, data: part.base64 } };
+}
+
+function geminiPart(part: LlmUserPart): unknown {
+    return part.type === 'text' ? { text: part.text } : { inlineData: { mimeType: part.mime, data: part.base64 } };
+}
+
 function openAiRequest(request: LlmRequest, base: string): PreparedRequest {
     return {
         url: joinUrl(base, '/chat/completions'),
@@ -44,7 +60,7 @@ function openAiRequest(request: LlmRequest, base: string): PreparedRequest {
             model: request.model,
             messages: [
                 { role: 'system', content: request.system },
-                { role: 'user', content: request.user }
+                { role: 'user', content: contentOf(request.user, openAiPart) }
             ],
             reasoning_effort: chosenThinkingLevel(request)
         }
@@ -60,7 +76,7 @@ function anthropicRequest(request: LlmRequest, base: string): PreparedRequest {
             model: request.model,
             max_tokens: ANTHROPIC_MAX_TOKENS,
             system: request.system,
-            messages: [{ role: 'user', content: request.user }],
+            messages: [{ role: 'user', content: contentOf(request.user, anthropicPart) }],
             output_config: effort === undefined ? undefined : { effort }
         }
     };
@@ -73,7 +89,7 @@ function geminiRequest(request: LlmRequest, base: string): PreparedRequest {
         headers: { 'x-goog-api-key': request.token },
         body: {
             systemInstruction: { parts: [{ text: request.system }] },
-            contents: [{ role: 'user', parts: [{ text: request.user }] }],
+            contents: [{ role: 'user', parts: typeof request.user === 'string' ? [{ text: request.user }] : request.user.map(geminiPart) }],
             generationConfig: {
                 responseMimeType: 'application/json',
                 thinkingConfig: thinkingLevel === undefined ? undefined : { thinkingLevel }
@@ -143,10 +159,15 @@ function retryAfterOf(response: Response): number | undefined {
     return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
+const ADDRESS_CREDENTIALS = /\/\/[^\s/@]{1,500}@/g;
+
 export function errorOf(code: LlmError['code'], raw: string, token: string, retryAfterSeconds?: number): LlmError {
-    const clean = (token.length > 0 ? raw.split(token).join('[token]') : raw).slice(0, MAX_RAW_LENGTH);
+    const withoutToken = token.length > 0 ? raw.split(token).join('[token]') : raw;
+    const clean = withoutToken.replace(ADDRESS_CREDENTIALS, '//[hidden]@').slice(0, MAX_RAW_LENGTH);
     return retryAfterSeconds === undefined ? { code, raw: clean } : { code, raw: clean, retryAfterSeconds };
 }
+
+const OVERLOADED_STATUSES: ReadonlySet<number> = new Set([503, 529]);
 
 export function failureOf(response: Response, text: string, token: string): LlmError {
     const { status } = response;
@@ -159,8 +180,8 @@ export function failureOf(response: Response, text: string, token: string): LlmE
     if (status === 429) {
         return errorOf('RATE_LIMITED', text, token, retryAfterOf(response));
     }
-    if (status === 503) {
-        return errorOf('RATE_LIMITED', `HTTP 503: ${text}`, token, retryAfterOf(response));
+    if (OVERLOADED_STATUSES.has(status)) {
+        return errorOf('RATE_LIMITED', `HTTP ${status}: ${text}`, token, retryAfterOf(response));
     }
     if (status === 404) {
         return errorOf('MODEL_NOT_FOUND', text, token);

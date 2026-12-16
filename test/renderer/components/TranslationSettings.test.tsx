@@ -115,14 +115,24 @@ describe('TranslationSettings', () => {
     });
 
     it('saves the choices of the menus right away and the texts as they are typed', async () => {
-        const { change, edit } = await renderSettings();
+        const { change, edit, changeMany } = await renderSettings({ translateModel: 'gpt-x', translateBaseUrl: 'http://proxy/v1' });
         fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'deepseek' } });
-        expect(change).toHaveBeenLastCalledWith('translateProvider', 'deepseek');
+        expect(changeMany.mock.calls).toEqual([
+            [
+                {
+                    translateProvider: 'deepseek',
+                    translateModel: '',
+                    translateThinkingLevel: 'default',
+                    translateBaseUrl: '',
+                    translateSetups: { openai: { model: 'gpt-x', thinkingLevel: 'default', baseUrl: 'http://proxy/v1' } }
+                }
+            ]
+        ]);
         fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'chat-1' } });
         expect(edit).toHaveBeenLastCalledWith('translateModel', 'chat-1');
         fireEvent.change(screen.getByLabelText('Address (optional)'), { target: { value: 'http://localhost:1234/v1' } });
         expect(edit).toHaveBeenLastCalledWith('translateBaseUrl', 'http://localhost:1234/v1');
-        expect(change).toHaveBeenCalledTimes(1);
+        expect(change).not.toHaveBeenCalled();
         expect(edit).toHaveBeenCalledTimes(2);
     });
 
@@ -293,12 +303,12 @@ describe('TranslationSettings', () => {
         });
 
         it.each([
-            ['custom', '', { transcribeProvider: 'custom', transcribeModel: 'whisper-1' }],
-            ['custom', 'gemini-2.5-flash', { transcribeProvider: 'custom', transcribeModel: 'whisper-1' }],
-            ['custom', 'whisper-large', { transcribeProvider: 'custom' }],
-            ['openai', '', { transcribeProvider: 'openai' }],
-            ['gemini', '', { transcribeProvider: 'gemini' }],
-            ['gemini', 'gemini-2.5-flash', { transcribeProvider: 'gemini' }]
+            ['custom', '', { transcribeProvider: 'custom', transcribeModel: 'whisper-1', transcribeBaseUrl: '', transcribeBaseUrls: {} }],
+            ['custom', 'gemini-2.5-flash', { transcribeProvider: 'custom', transcribeModel: 'whisper-1', transcribeBaseUrl: '', transcribeBaseUrls: {} }],
+            ['custom', 'whisper-large', { transcribeProvider: 'custom', transcribeBaseUrl: '', transcribeBaseUrls: {} }],
+            ['openai', '', { transcribeProvider: 'openai', transcribeBaseUrl: '', transcribeBaseUrls: {} }],
+            ['gemini', '', { transcribeProvider: 'gemini', transcribeBaseUrl: '', transcribeBaseUrls: {} }],
+            ['gemini', 'gemini-2.5-flash', { transcribeProvider: 'gemini', transcribeBaseUrl: '', transcribeBaseUrls: {} }]
         ] as const)('choosing %s with the model %j stored saves %j', async (next, transcribeModel, patch) => {
             const { changeMany } = await renderSettings({ transcribeProvider: next === 'openai' ? 'gemini' : 'openai', transcribeModel });
             fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: next } });
@@ -324,9 +334,9 @@ describe('TranslationSettings', () => {
         });
 
         it('saves the service right away and the texts as they are typed, apart from the translation ones', async () => {
-            const { change, edit, changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+            const { change, edit, changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1', transcribeBaseUrl: '', transcribeBaseUrls: {} });
             fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
-            expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini' });
+            expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini', transcribeBaseUrl: '', transcribeBaseUrls: {} });
             fireEvent.change(screen.getByLabelText('Speech-to-text model'), { target: { value: 'whisper-2' } });
             expect(edit).toHaveBeenLastCalledWith('transcribeModel', 'whisper-2');
             fireEvent.change(screen.getByLabelText('Speech-to-text address (optional)'), { target: { value: 'http://localhost:9000/v1' } });
@@ -338,23 +348,23 @@ describe('TranslationSettings', () => {
 
         describe('the model when the service changes', () => {
             it('keeps the stored model untouched when switching to OpenAI or Gemini since both use fixed models', async () => {
-                const { changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+                const { changeMany } = await renderSettings({ transcribeProvider: 'custom', transcribeModel: 'whisper-1', transcribeBaseUrl: '', transcribeBaseUrls: {} });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'gemini' } });
-                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini' });
+                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'gemini', transcribeBaseUrl: '', transcribeBaseUrls: {} });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'openai' } });
-                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'openai' });
+                expect(changeMany).toHaveBeenLastCalledWith({ transcribeProvider: 'openai', transcribeBaseUrl: '', transcribeBaseUrls: {} });
             });
 
             it('restores whisper-1 when switching to custom and the stored model is empty', async () => {
                 const { changeMany } = await renderSettings({ transcribeProvider: 'gemini', transcribeModel: '' });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom', transcribeModel: 'whisper-1' });
+                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom', transcribeModel: 'whisper-1', transcribeBaseUrl: '', transcribeBaseUrls: {} });
             });
 
             it('keeps the stored model when switching to custom and it is not empty', async () => {
                 const { changeMany } = await renderSettings({ transcribeProvider: 'gemini', transcribeModel: 'a-model' });
                 fireEvent.change(screen.getByLabelText('Speech-to-text service'), { target: { value: 'custom' } });
-                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom' });
+                expect(changeMany).toHaveBeenCalledWith({ transcribeProvider: 'custom', transcribeBaseUrl: '', transcribeBaseUrls: {} });
             });
         });
 
@@ -450,7 +460,7 @@ describe('TranslationSettings', () => {
 
             it('forgets what was typed when the service changes', async () => {
                 const user = userEvent.setup();
-                const { rerender, change, edit, changeMany } = await renderSettings({ transcribeProvider: 'openai' });
+                const { rerender, change, edit, changeMany } = await renderSettings({ transcribeProvider: 'openai', transcribeBaseUrl: '', transcribeBaseUrls: {} });
                 await user.type(screen.getByLabelText('Speech-to-text token (API key)'), 'sk-1');
                 rerender(<TranslationSettings draft={{ ...DEFAULT_SETTINGS, transcribeProvider: 'custom' }} change={change} edit={edit} changeMany={changeMany} />);
                 expect(screen.getByLabelText('Speech-to-text token (API key)')).toHaveValue('');

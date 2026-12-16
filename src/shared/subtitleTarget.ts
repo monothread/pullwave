@@ -1,5 +1,6 @@
 import type { ANIME_SUBTITLE_LANGUAGES, AnimeSubtitleSetting, TranslationLanguage } from './anime';
-import type { LanguageCode } from './types';
+import { SAME_AS_SUBTITLES } from './mangaTranslation';
+import type { LanguageCode, Settings } from './types';
 
 export type AnimeSubtitleLanguage = (typeof ANIME_SUBTITLE_LANGUAGES)[number];
 
@@ -39,4 +40,29 @@ export function translationTargetOf(setting: AnimeSubtitleSetting, appLanguage: 
         return TRANSLATION_OF_SUBTITLE[SUBTITLE_LABEL_OF_LANGUAGE[appLanguage]];
     }
     return TRANSLATION_OF_SUBTITLE[setting];
+}
+
+export function mangaTranslationTargetOf({ mangaTranslationLanguage, animeSubtitles }: Pick<Settings, 'mangaTranslationLanguage' | 'animeSubtitles'>, appLanguage: LanguageCode): TranslationLanguage {
+    return mangaTranslationLanguage === SAME_AS_SUBTITLES ? translationTargetOf(animeSubtitles, appLanguage) : mangaTranslationLanguage;
+}
+
+const CODE_OF_TRANSLATION: Record<TranslationLanguage, string> = {
+    'Portuguese (Brazil)': 'pt',
+    Portuguese: 'pt',
+    Spanish: 'es',
+    English: 'en',
+    French: 'fr',
+    German: 'de',
+    Italian: 'it',
+    Russian: 'ru',
+    Japanese: 'ja',
+    Chinese: 'zh',
+    Korean: 'ko',
+    Arabic: 'ar',
+    Turkish: 'tr',
+    Indonesian: 'id'
+};
+
+export function isWrittenIn(sourceLanguage: string, target: TranslationLanguage): boolean {
+    return sourceLanguage.toLowerCase().split(/[-_]/)[0] === CODE_OF_TRANSLATION[target];
 }

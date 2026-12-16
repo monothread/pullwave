@@ -8,6 +8,7 @@ import {
     list,
     parseChapter,
     parseChapters,
+    knownPages,
     parseDetails,
     parseExtension,
     parseFilters,
@@ -256,6 +257,61 @@ describe('parseSummary and parseDetails', () => {
         expect(details.genres).toHaveLength(MAX_GENRES);
         expect(details).toMatchObject({ author: null, artist: null, status: 'unknown' });
         expect(parseDetails({ id: 1, sourceId: '1', title: 'T', genre: 'x' }, BASE).genres).toEqual([]);
+    });
+});
+
+describe('knownPages', () => {
+    const chapters = (...counts: unknown[]) => {
+        return {
+            nodes: counts.map((pageCount) => {
+                return { pageCount };
+            })
+        };
+    };
+
+    it('adds the pages of the chapters when the server knows every one, whatever the description says', () => {
+        expect(knownPages('Pages: 9', chapters(20, 31))).toBe(51);
+        expect(knownPages(null, chapters(26))).toBe(26);
+    });
+
+    it.each([
+        ['Pages: 110', 110],
+        ['Artist: X\n\nPages: 24\nLanguage: English', 24],
+        ['**Pages**: 18', 18],
+        ['**Pages:** 18', 18],
+        ['Pages:\n33', 33],
+        ['Length: 245 pages', 245]
+    ])('takes the number of the description %j when there is one chapter at most', (description, pages) => {
+        expect(knownPages(description, chapters())).toBe(pages);
+        expect(knownPages(description, undefined)).toBe(pages);
+        expect(knownPages(description, chapters(-1))).toBe(pages);
+    });
+
+    it('does not trust the description for several chapters, nor a sum that lacks one', () => {
+        expect(knownPages('Pages: 24', chapters(24, -1))).toBeNull();
+        expect(knownPages('Pages: 24', chapters(-1, -1))).toBeNull();
+    });
+
+    it.each([[null], [5], [''], ['Pages: 0'], ['Pages: many'], ['Pages: 1,234'], ['Pages: 1 234'], ['Pages: 1-5 are missing.'], ['Pages 2 and 3 are in colour.'], ['Pages: 1234567'], ['Length: 24 minutes'], ['He turned 30 pages: 12 were blank'], ['The pages 12 and 13']])('says nothing for %j', (description) => {
+        expect(knownPages(description, chapters())).toBeNull();
+    });
+
+    it('reads a long description of blank lines at once', () => {
+        const started = performance.now();
+        expect(knownPages('\n'.repeat(200_000), null)).toBeNull();
+        expect(performance.now() - started).toBeLessThan(200);
+    });
+
+    it.each([[null], ['x'], [{ nodes: 5 }], [{ nodes: [null, { pageCount: '3' }] }], [chapters(1.5)]])('does not break with the chapters %j', (value) => {
+        expect(knownPages(null, value)).toBeNull();
+    });
+
+    it('goes with the manga, in a list and in its details, only when it is known', () => {
+        const raw = { id: 1, sourceId: '1', title: 'A', description: 'Pages: 24', chapters: chapters() };
+        expect(parseSummary(raw, BASE)).toEqual({ remoteId: 1, sourceId: '1', title: 'A', thumbnailUrl: null, pages: 24 });
+        expect(parseListing([raw], false, BASE).items[0]?.pages).toBe(24);
+        expect(parseDetails({ ...raw, chapters: chapters(30) }, BASE).pages).toBe(30);
+        expect(parseSummary({ ...raw, description: null }, BASE)).not.toHaveProperty('pages');
     });
 });
 

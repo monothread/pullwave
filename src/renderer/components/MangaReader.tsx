@@ -1,7 +1,9 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReadingRecord } from '@shared/manga';
+import { translatedPageUrl } from '@shared/mangaTranslation';
 import { useFxStore } from '../fx/fxStore';
 import { AUTO_SCROLL_RAMP_MS, useAutoScroll } from '../hooks/useAutoScroll';
+import { useChapterTranslation } from '../hooks/useChapterTranslation';
 import { useScrolledDown } from '../hooks/useScrolledDown';
 import { useTranslator } from '../i18n/useTranslator';
 import { playUiSound } from '../sound/uiSound';
@@ -35,6 +37,7 @@ import { neighbourChapter } from './mangaText';
 import { buildSpreads, singleSpreads, spreadIndexOf, type Spread } from './readerSpreads';
 import { clickZone, type ClickZone } from './readerClickZones';
 import { MangaErrorNotice } from './MangaErrorNotice';
+import { MangaTranslateButton } from './MangaTranslateButton';
 import { useScrollFraction } from '../hooks/useScrollFraction';
 import { useChapterZones } from '../hooks/useChapterZones';
 import { ReaderChapterZone } from './ReaderChapterZone';
@@ -48,6 +51,7 @@ const PRELOAD_AHEAD = 3;
 const RESTORE_LIMIT_MS = 8000;
 const READING_RECORD_DELAY_MS = 800;
 export const CHAPTER_END_ZONE_SHARE = 0.25;
+const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"]';
 const FIELD_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 const TOP_BUTTON_THRESHOLD = 400;
 
@@ -84,6 +88,26 @@ export function MangaReader() {
     const recordReading = useMangaStore((state) => {
         return state.recordReading;
     });
+    const showTranslation = useMangaStore((state) => {
+        return state.showTranslation;
+    });
+    const setShowTranslation = useMangaStore((state) => {
+        return state.setShowTranslation;
+    });
+    const localChapterId = reader.status === 'ready' && reader.local ? (reader.chapters[reader.index]?.libraryChapterId ?? null) : null;
+    const { translation } = useChapterTranslation(localChapterId);
+    const translatedPages = useMemo(() => {
+        if (translation === undefined) {
+            return new Map<number, string>();
+        }
+        const { chapterId, language, pages } = translation;
+        return new Map(
+            pages.map((item) => {
+                return [item.index, translatedPageUrl(chapterId, language, item)];
+            })
+        );
+    }, [translation]);
+    const [brokenTranslations, setBrokenTranslations] = useState<string[]>([]);
     const [prefs, setPrefs] = useState<ReaderPrefs>(() => {
         return loadReaderPrefs(reader.mangaTitle);
     });
@@ -486,7 +510,7 @@ export function MangaReader() {
     useEffect(() => {
         function handleKey(event: KeyboardEvent): void {
             const target = event.target as HTMLElement | null;
-            if (target !== null && FIELD_TAGS.has(target.tagName)) {
+            if (target !== null && (FIELD_TAGS.has(target.tagName) || target.closest?.(MODAL_SELECTOR) != null)) {
                 return;
             }
             if (event.key === 'Escape') {
@@ -642,6 +666,8 @@ export function MangaReader() {
             );
         }
         const arrived = loaded.includes(index);
+        const translated = showTranslation ? translatedPages.get(index) : undefined;
+        const overlay = translated === undefined || brokenTranslations.includes(translated) ? null : translated;
         return (
             <div
                 className={`reader__slot${arrived ? '' : ' reader__slot--pending'}`}
@@ -654,8 +680,9 @@ export function MangaReader() {
                     </div>
                 )}
                 <img
-                    className={`reader__img${arrived ? '' : ' reader__img--pending'}${arrived && restoredPage === index ? ' reader__img--restored' : ''}`}
-                    src={address}
+                    className={`reader__img${arrived ? '' : ' reader__img--pending'}${arrived && restoredPage === index ? ' reader__img--restored' : ''}${overlay === null ? '' : ' reader__img--translated'}`}
+                    src={overlay ?? address}
+                    style={overlay === null ? undefined : { backgroundImage: `url("${address}")` }}
                     alt={t('manga.reader.pageAlt', { page: index + 1 })}
                     data-page={arrived ? index : undefined}
                     loading={continuous && !(restoreTo !== null && index <= restoreTo + 1) ? 'lazy' : undefined}
@@ -665,6 +692,12 @@ export function MangaReader() {
                         });
                     }}
                     onError={() => {
+                        if (overlay !== null) {
+                            setBrokenTranslations((current) => {
+                                return [...current, overlay];
+                            });
+                            return;
+                        }
                         setFailed((current) => {
                             return current.includes(index) ? current : [...current, index];
                         });
@@ -682,6 +715,22 @@ export function MangaReader() {
                     {t('manga.reader.close')}
                 </button>
                 <span className="reader__title history__title">{`${reader.mangaTitle} · ${chapterTitle(chapter.name, chapter.number)}`}</span>
+                {localChapterId !== null && (
+                    <span className="job__actions" data-testid="reader-translation">
+                        {translatedPages.size > 0 && (
+                            <button
+                                type="button"
+                                className="btn btn--small"
+                                onClick={() => {
+                                    setShowTranslation(!showTranslation);
+                                }}
+                            >
+                                {t(showTranslation ? 'manga.translate.showOriginal' : 'manga.translate.showTranslation')}
+                            </button>
+                        )}
+                        <MangaTranslateButton chapterId={localChapterId} sourceId={reader.manga?.sourceId ?? null} label={chapterTitle(chapter.name, chapter.number)} />
+                    </span>
+                )}
                 {reader.status === 'ready' && total > 0 && (
                     <span className="reader__page" aria-live="polite">
                         <span className="reader__page-text">

@@ -34,6 +34,7 @@ import { LogsSettings } from './LogsSettings';
 import { MangaHelperSettings } from './MangaHelperSettings';
 import { MangaStoreSettings } from './MangaStoreSettings';
 import { formatResolution } from './settingsFormat';
+import { MangaTranslationSettings } from './MangaTranslationSettings';
 import { TranslationSettings } from './TranslationSettings';
 import { UpdateActions } from './UpdateActions';
 import { updateSummary } from './updateText';
@@ -795,6 +796,8 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                             }}
                         />
                     </fieldset>
+
+                    <MangaTranslationSettings draft={draft} change={change} edit={edit} changeMany={changeMany} />
 
                     <fieldset className="panel">
                         <legend>{t('settings.manga.sources')}</legend>

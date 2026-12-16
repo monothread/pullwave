@@ -1,14 +1,21 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DEFAULT_SETTINGS, IPC } from '@shared/constants';
-import type { LibraryManga, MangaCloudflareActivity, MangaJob } from '@shared/manga';
+import { localPageUrl, type LibraryManga, type MangaCloudflareActivity, type MangaJob } from '@shared/manga';
+import type { LlmTokenSlot } from '@shared/llm';
+import type { PageAnalysis, StudioTask } from '@shared/mangaStudio';
+import { translatedPageUrl } from '@shared/mangaTranslation';
 import type { Settings } from '@shared/types';
+import type { LlmFetch } from '@main/services/llmProviders';
+import type { ToolInstallerDependencies } from '@main/services/tools/toolInstaller';
+import type { OpenStudioWindow } from '@main/services/manga/mangaStudio';
 import type { ToolState } from '@shared/tools';
+import { writeCbz } from '@main/services/manga/cbzWriter';
 import { createMangaRuntime, forgetSelectedServer, type MangaRuntimeOptions } from '@main/mangaRuntime';
 import { MangaDb } from '@main/services/manga/mangaDb';
 import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } from '@main/services/manga/mangaUpdateChecker';
@@ -1585,5 +1592,284 @@ describe('createMangaRuntime automatic retries for new chapters', () => {
         } finally {
             await second.runtime!.shutdown();
         }
+    });
+});
+
+describe('the translation of a chapter', () => {
+    const BOX = { left: 1, top: 2, right: 30, bottom: 40 };
+    const ANALYSIS: PageAnalysis = { regions: [{ text: BOX, bounds: BOX, inBubble: true, overArt: false }], page: Buffer.from('page'), crops: [Buffer.from('crop')] };
+    const OVERLAY = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 5]);
+    const MODEL_SETTINGS: Partial<Settings> = { translateProvider: 'openai', translateModel: 'vision-x', animeSubtitles: 'default', language: 'device' };
+
+    function studioWindow() {
+        const tasks: StudioTask[] = [];
+        const analysis: PageAnalysis = { ...ANALYSIS };
+        const close = vi.fn();
+        const open: OpenStudioWindow = (events) => {
+            return Promise.resolve({
+                send: (task) => {
+                    tasks.push(task);
+                    const value = task.kind === 'load' || task.kind === 'load-restorer' ? null : task.kind === 'analyze' ? analysis : { overlay: OVERLAY, kept: 0 };
+                    queueMicrotask(() => {
+                        events.onReply({ id: task.id, ok: true, value });
+                    });
+                },
+                close
+            });
+        };
+        return { open, tasks, close, analysis };
+    }
+
+    interface TranslationSetup {
+        token?: string | null;
+        settings?: Partial<Settings>;
+        download?: ToolInstallerDependencies['download'];
+    }
+
+    function setupTranslation({ token = 'sk-secret', settings = {}, download }: TranslationSetup = {}) {
+        const detector = join(makeTempDir(), 'detector.onnx');
+        writeFileSync(detector, 'model');
+        const studio = studioWindow();
+        const onDiagnostic = vi.fn();
+        const getLlmToken = vi.fn<(slot: LlmTokenSlot) => string | null>(() => {
+            return token;
+        });
+        const llmFetch = vi.fn<LlmFetch>(() => {
+            return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: '[{"source":"はい","text":"Sim"}]' } }] }), { status: 200 }));
+        });
+        const context = setup({
+            settings: { ...MODEL_SETTINGS, ...settings },
+            toolDependencies: { download },
+            systemLocale: 'pt-BR',
+            getLlmToken,
+            llmFetch,
+            openStudioWindow: studio.open,
+            bubbleDetectorPath: detector,
+            onDiagnostic
+        });
+        const runtime = context.runtime as NonNullable<typeof context.runtime>;
+        const folder = join(context.dir, 'Chapter 1');
+        mkdirSync(folder);
+        writeFileSync(join(folder, '001.png'), PNG);
+        const manga = runtime.db.upsertManga({ remoteId: 7, sourceId: '123', title: 'One Piece', thumbnailUrl: null });
+        const chapter = runtime.db.ensureChapter(manga.id, { remoteId: 1, name: 'Chapter 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
+        runtime.db.markDone(chapter.id, folder, 10, 1);
+        return { ...context, runtime, studio, getLlmToken, onDiagnostic, llmFetch, chapter, manga };
+    }
+
+    it('goes from the file to a page the reader can show, in the language of the app, without touching the original', async () => {
+        const { runtime, studio, llmFetch, chapter, sent, dir } = setupTranslation();
+        expect(runtime.handlers.translations.start(chapter.id, false)).toEqual({ ok: true });
+        await vi.waitFor(() => {
+            expect(sent.at(-1)).toEqual({
+                channel: IPC.eventMangaTranslationJob,
+                payload: { chapterId: chapter.id, language: 'Portuguese (Brazil)', status: 'done', pagesDone: 1, pageCount: 1, kept: 0, download: null, reason: null }
+            });
+        });
+        expect(studio.tasks).toEqual([
+            { kind: 'load', detector: Buffer.from('model'), id: 1 },
+            { kind: 'analyze', image: Buffer.from(PNG), overArt: false, id: 2 },
+            { kind: 'letter', image: Buffer.from(PNG), letterings: [{ region: ANALYSIS.regions[0], source: 'はい', text: 'Sim' }], id: 3 }
+        ]);
+        await vi.waitFor(() => {
+            expect(studio.close).toHaveBeenCalledTimes(1);
+        });
+        expect(llmFetch).toHaveBeenCalledTimes(1);
+        expect(llmFetch.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/chat/completions');
+        const [translation] = await runtime.handlers.translations.list();
+        expect(translation).toEqual({ chapterId: chapter.id, language: 'Portuguese (Brazil)', complete: true, pages: [{ index: 0, savedAt: expect.any(Number) as number }] });
+        const response = await runtime.pageHandler(new Request(translatedPageUrl(chapter.id, 'Portuguese (Brazil)', { index: 0, savedAt: 1 })));
+        expect(response.status).toBe(200);
+        expect(new Uint8Array(await response.arrayBuffer())).toEqual(OVERLAY);
+        expect(new Uint8Array(readFileSync(join(dir, 'Chapter 1', '001.png')))).toEqual(PNG);
+    });
+
+    it('uses the language, the model and the token of the manga when they are chosen', async () => {
+        const context = setupTranslation();
+        Object.assign(context.settings, { mangaTranslationLanguage: 'Korean', mangaTranslateProvider: 'custom', mangaTranslateModel: 'eyes-1', mangaTranslateBaseUrl: 'http://127.0.0.1:9999/v1' });
+        context.runtime.handlers.translations.start(context.chapter.id, false);
+        await vi.waitFor(() => {
+            expect(context.sent.at(-1)?.payload).toMatchObject({ language: 'Korean', status: 'done' });
+        });
+        expect(context.getLlmToken.mock.calls.flat()).toEqual(['manga-custom', 'manga-custom']);
+        expect(context.llmFetch.mock.calls[0]?.[0]).toBe('http://127.0.0.1:9999/v1/chat/completions');
+        expect(JSON.parse(String(context.llmFetch.mock.calls[0]?.[1].body))).toMatchObject({ model: 'eyes-1' });
+        expect(readdirSync(context.dir)).toContain('Chapter 1.korean.translation');
+    });
+
+    it('never writes to the CBZ of the chapter, only to its own file beside it, and keeps showing the original page', async () => {
+        const { runtime, chapter, sent, dir } = setupTranslation();
+        const folder = join(dir, 'cbz');
+        const cbz = join(folder, 'Chapter 1.cbz');
+        mkdirSync(folder);
+        await writeCbz(cbz, [{ name: '001.png', path: join(dir, 'Chapter 1', '001.png') }]);
+        const before = readFileSync(cbz);
+        const modified = statSync(cbz).mtimeMs;
+        runtime.db.markDone(chapter.id, cbz, before.length, 1);
+        runtime.handlers.translations.start(chapter.id, false);
+        await vi.waitFor(() => {
+            expect(sent.at(-1)?.payload).toMatchObject({ chapterId: chapter.id, status: 'done' });
+        });
+        expect(readFileSync(cbz)).toEqual(before);
+        expect(statSync(cbz).mtimeMs).toBe(modified);
+        expect(readdirSync(folder).sort()).toEqual(['Chapter 1.cbz', 'Chapter 1.cbz.portuguese-brazil.translation']);
+        const original = await runtime.pageHandler(new Request(localPageUrl(chapter.id, 0)));
+        expect(original.status).toBe(200);
+        expect(new Uint8Array(await original.arrayBuffer())).toEqual(PNG);
+    });
+
+    it('does not start without a token, and fails without the file', async () => {
+        const noToken = setupTranslation({ token: null });
+        expect(noToken.runtime.handlers.translations.start(noToken.chapter.id, false)).toEqual({ ok: false, reason: 'no-token' });
+        const noFile = setupTranslation();
+        noFile.runtime.db.markDone(noFile.chapter.id, join(noFile.dir, 'gone.cbz'), 10, 1);
+        expect(noFile.runtime.handlers.translations.start(noFile.chapter.id, false)).toEqual({ ok: true });
+        await vi.waitFor(() => {
+            expect(noFile.sent.at(-1)?.payload).toMatchObject({ status: 'error', reason: 'missing' });
+        });
+        expect(noFile.studio.tasks).toEqual([]);
+    });
+
+    it('downloads the restorer for the text over the drawing, telling how far it is, only when it is turned on', async () => {
+        const context = setupTranslation({
+            settings: { mangaTranslateOverArt: true },
+            download: (options) => {
+                options.onProgress?.({ bytesDone: 50, bytesTotal: 100 });
+                return Promise.reject(new Error('offline'));
+            }
+        });
+        context.studio.analysis.regions = [{ text: BOX, bounds: BOX, inBubble: false, overArt: true }];
+        context.runtime.handlers.translations.start(context.chapter.id, false);
+        await vi.waitFor(() => {
+            expect(context.sent.at(-1)?.payload).toMatchObject({ status: 'error', reason: 'restorer', download: null });
+        });
+        const downloads = context.sent.flatMap(({ channel, payload }) => {
+            return channel === IPC.eventMangaTranslationJob ? [(payload as { download: number | null }).download] : [];
+        });
+        expect(downloads).toContain(42);
+        expect(context.studio.tasks[1]).toMatchObject({ kind: 'analyze', overArt: true });
+    });
+
+    it('writes in the log of the app why a translation stopped, and where', async () => {
+        const context = setupTranslation();
+        context.llmFetch.mockImplementation(() => {
+            return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: '[]' } }] }), { status: 200 }));
+        });
+        context.runtime.handlers.translations.start(context.chapter.id, false);
+        await vi.waitFor(() => {
+            expect(context.onDiagnostic).toHaveBeenCalledTimes(1);
+        });
+        expect(context.onDiagnostic).toHaveBeenCalledWith(
+            `The translation of the manga chapter ${String(context.chapter.id)} stopped after 0 of 1 pages: BAD_RESPONSE: The model sent 0 translations for 1 texts.`
+        );
+    });
+
+    it('cancels what is going on, and closes the window, when the app closes', async () => {
+        const { runtime, studio, chapter, llmFetch, sent } = setupTranslation();
+        llmFetch.mockImplementation((_url, init) => {
+            return new Promise((_resolve, reject) => {
+                init.signal?.addEventListener('abort', () => {
+                    reject(new Error('aborted'));
+                });
+            });
+        });
+        runtime.handlers.translations.start(chapter.id, false);
+        await vi.waitFor(() => {
+            expect(llmFetch).toHaveBeenCalledTimes(1);
+        });
+        await runtime.shutdown();
+        await vi.waitFor(() => {
+            expect(sent.at(-1)?.payload).toMatchObject({ chapterId: chapter.id, status: 'cancelled' });
+        });
+        expect(studio.close).toHaveBeenCalledTimes(1);
+        await expect(runtime.handlers.translations.list()).resolves.toEqual([]);
+    });
+
+    async function translateIn(context: ReturnType<typeof setupTranslation>, title = 'One Piece'): Promise<string> {
+        const folder = join(context.dir, 'Downloads', 'Pullwave Manga', title);
+        const cbz = join(folder, 'Chapter 1.cbz');
+        mkdirSync(folder, { recursive: true });
+        await writeCbz(cbz, [{ name: '001.png', path: join(context.dir, 'Chapter 1', '001.png') }]);
+        context.runtime.db.markDone(context.chapter.id, cbz, 10, 1);
+        context.runtime.handlers.translations.start(context.chapter.id, false);
+        await vi.waitFor(() => {
+            expect(context.sent.at(-1)?.payload).toMatchObject({ chapterId: context.chapter.id, status: 'done' });
+        });
+        return cbz;
+    }
+
+    async function importInto(folder: string, base: string) {
+        const fresh = setup({
+            settings: { ...MODEL_SETTINGS, mangaDirectory: base },
+            systemLocale: 'pt-BR',
+            chooseLibraryFolder: () => {
+                return Promise.resolve(folder);
+            }
+        });
+        const runtime = fresh.runtime as NonNullable<typeof fresh.runtime>;
+        const response = await runtime.handlers.importLibrary?.();
+        return { runtime, response };
+    }
+
+    it('comes back with the library when it is imported into an app installed again, and is not taken for a chapter', async () => {
+        const context = setupTranslation();
+        const cbz = await translateIn(context);
+        const base = dirname(dirname(cbz));
+        const { runtime, response } = await importInto(base, base);
+        expect(response).toEqual({ ok: true, added: 1, relinked: 0, skipped: 0, ignored: 0 });
+        const [chapter] = runtime.db.list()[0]?.chapters ?? [];
+        await expect(runtime.handlers.translations.list()).resolves.toEqual([
+            { chapterId: chapter?.id, language: 'Portuguese (Brazil)', complete: true, pages: [{ index: 0, savedAt: expect.any(Number) as number }] }
+        ]);
+        const picture = await runtime.pageHandler(new Request(translatedPageUrl(chapter?.id ?? 0, 'Portuguese (Brazil)', { index: 0, savedAt: 1 })));
+        expect(new Uint8Array(await picture.arrayBuffer())).toEqual(OVERLAY);
+    });
+
+    it('comes back too when the file of the chapter was renamed outside the app', async () => {
+        const context = setupTranslation();
+        const cbz = await translateIn(context);
+        const folder = dirname(cbz);
+        renameSync(cbz, join(folder, 'My chapter 1.cbz'));
+        const { runtime } = await importInto(dirname(folder), dirname(folder));
+        expect(readdirSync(folder).sort()).toEqual(['My chapter 1.cbz', 'My chapter 1.cbz.portuguese-brazil.translation', 'pullwave.json']);
+        await expect(runtime.handlers.translations.list()).resolves.toHaveLength(1);
+    });
+
+    it('goes away with the download of the chapter, and leaves no folder behind', async () => {
+        const context = setupTranslation();
+        const cbz = await translateIn(context);
+        const { runtime, chapter } = context;
+        expect(existsSync(`${cbz}.portuguese-brazil.translation`)).toBe(true);
+        runtime.handlers.translations.forget([chapter.id]);
+        runtime.handlers.removeChapterFiles([cbz]);
+        expect(existsSync(dirname(cbz))).toBe(false);
+    });
+
+    it('puts beside its chapter, when it starts, a translation that was left in the data of the app', async () => {
+        const context = setupTranslation();
+        const { runtime, chapter, dir } = context;
+        const left = join(dir, 'userData', 'manga', 'translations', String(chapter.id), 'portuguese-brazil');
+        mkdirSync(left, { recursive: true });
+        writeFileSync(join(left, '0001.png'), OVERLAY);
+        writeFileSync(join(left, 'translation.json'), JSON.stringify({ complete: false, pages: [{ index: 0, hash: 'h', hasOverlay: true, kept: 0, savedAt: 9, lines: [] }] }, null, 2));
+        runtime.prepare();
+        await vi.waitFor(() => {
+            expect(existsSync(join(dir, 'Chapter 1.portuguese-brazil.translation'))).toBe(true);
+            expect(existsSync(left)).toBe(false);
+        });
+        await expect(runtime.handlers.translations.list()).resolves.toEqual([{ chapterId: chapter.id, language: 'Portuguese (Brazil)', complete: false, pages: [{ index: 0, savedAt: 9 }] }]);
+        await runtime.shutdown();
+    });
+
+    it('deletes, when it starts, the translations of chapters that are no longer in the library', async () => {
+        const { runtime, dir } = setupTranslation();
+        const orphan = join(dir, 'userData', 'manga', 'translations', '999', 'spanish');
+        mkdirSync(orphan, { recursive: true });
+        writeFileSync(join(orphan, 'translation.json'), '{"complete":true,"pages":[]}');
+        runtime.prepare();
+        await vi.waitFor(() => {
+            expect(existsSync(orphan)).toBe(false);
+        });
+        await runtime.shutdown();
     });
 });

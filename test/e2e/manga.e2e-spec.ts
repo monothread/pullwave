@@ -59,6 +59,8 @@ class FakeSuwayomi {
     unlistedChapters = new Set<number>();
     extensionLib = '1.4';
     failDetails = false;
+    readonly listedDescriptions = new Map<number, string>();
+    openedChapterPages: number[] = [];
     pagedList = false;
     endlessList = false;
     private server: Server | null = null;
@@ -118,7 +120,7 @@ class FakeSuwayomi {
     }
 
     private manga(id: number, title: string): Record<string, unknown> {
-        return { id, sourceId: id >= 70 && id < 80 ? OTHER_SOURCE_ID : SOURCE_ID, title, thumbnailUrl: `/api/v1/manga/${id}/thumbnail` };
+        return { id, sourceId: id >= 70 && id < 80 ? OTHER_SOURCE_ID : SOURCE_ID, title, thumbnailUrl: `/api/v1/manga/${id}/thumbnail`, description: this.listedDescriptions.get(id) ?? null, chapters: { nodes: [] } };
     }
 
     private answer(query: string, variables: Record<string, unknown>): unknown {
@@ -231,7 +233,12 @@ class FakeSuwayomi {
             }
             return {
                 fetchMangaAndChapters: {
-                    manga: { ...this.manga(id, id === 7 ? this.detailsTitle : 'Bleach'), realUrl: `https://dex.example/manga/${id}`, author: 'Oda', artist: null, description: 'Pirates', genre: this.genresById.get(id) ?? ['Action'], status: this.mangaStatus },
+                    manga: { ...this.manga(id, id === 7 ? this.detailsTitle : 'Bleach'), realUrl: `https://dex.example/manga/${id}`, author: 'Oda', artist: null, description: 'Pirates', genre: this.genresById.get(id) ?? ['Action'], status: this.mangaStatus,
+                        chapters: {
+                            nodes: this.openedChapterPages.map((pageCount) => {
+                                return { pageCount };
+                            })
+                        } },
                     chapters: [
                         { id: 101, name: 'Romance Dawn', chapterNumber: 1, uploadDate: '1700000000000', scanlator: 'Group A', sourceOrder: 1 },
                         { id: 102, name: 'The Great Race', chapterNumber: 2, uploadDate: '1700100000000', scanlator: null, sourceOrder: 2 },
@@ -1051,6 +1058,38 @@ test.describe('manga section', () => {
         await expect(cover).toBeVisible();
         await expect.poll(() => {return cover.evaluate((image: HTMLImageElement) => {return image.complete && image.naturalWidth > 0})}).toBe(true);
         expect(fake.requests.some((item) => {return item.method === 'GET' && item.path === '/api/v1/manga/7/thumbnail'})).toBe(true);
+    });
+
+    test('shows how many pages a manga of a source has, from the list or once it was opened, without asking the source for more', async () => {
+        fake.listedDescriptions.set(8, 'Pages: 110');
+        fake.openedChapterPages = [20, 31];
+        session = await launch();
+        const { page } = session;
+        await openManga(page);
+        await installExtension(page);
+        await openSource(page);
+        const cardOf = (title: string): Locator => {
+            return page.locator('.cover-card').filter({ has: page.getByRole('button', { name: `Open: ${title}` }) });
+        };
+        const bleach = cardOf('Bleach');
+        await expect(bleach.getByTestId('manga-cover-pages')).toHaveText('110 pages');
+        await expect(cardOf('One Piece')).toBeVisible();
+        await expect(cardOf('One Piece').getByTestId('manga-cover-pages')).toHaveCount(0);
+        await page.mouse.move(0, 0);
+        await expect
+            .poll(async () => {
+                const badge = await bleach.getByTestId('manga-cover-pages').boundingBox();
+                const cover = await bleach.locator('.cover').boundingBox();
+                return badge === null || cover === null ? [] : [cover.x + cover.width - badge.x - badge.width, cover.y + cover.height - badge.y - badge.height].map(Math.round);
+            })
+            .toEqual([6, 6]);
+
+        await page.getByRole('button', { name: 'Open: One Piece' }).click();
+        await expect(page.getByTestId('manga-cover-pages')).toHaveText('51 pages');
+        await page.getByRole('button', { name: /BACK/ }).first().click();
+        await expect(cardOf('One Piece').getByTestId('manga-cover-pages')).toHaveText('51 pages');
+        expect(fake.graphqlRequests('fetchChapterPages')).toHaveLength(0);
+        expect(fake.graphqlRequests('fetchMangaAndChapters')).toHaveLength(1);
     });
 
     test('searches a source', async () => {

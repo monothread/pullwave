@@ -1,7 +1,8 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ErrorDetails } from '@shared/errorDetails';
 import type { ToolError, ToolErrorCode, ToolId, ToolSpec, ToolState } from '@shared/tools';
+import { renameWhenFree } from '../patientRename';
 import { describeError } from '../errorDetails';
 import { extractArchive } from './archiveExtract';
 import { downloadFile, ToolDownloadError } from './toolDownload';
@@ -92,7 +93,7 @@ export class ToolInstaller {
         try {
             await this.fetchArchive(spec, archive, signal);
             await this.unpack(spec, archive, staging, verify);
-            this.complete(spec, staging, folder, keepOthers);
+            await this.complete(spec, staging, folder, keepOthers);
             return this.publish(spec, 'ready', 100);
         } catch (error) {
             rmSync(staging, { recursive: true, force: true });
@@ -157,10 +158,10 @@ export class ToolInstaller {
         writeFileSync(join(staging, MARKER_FILE), JSON.stringify(marker), 'utf-8');
     }
 
-    private complete(spec: ToolSpec, staging: string, folder: string, keepOthers: boolean): void {
+    private async complete(spec: ToolSpec, staging: string, folder: string, keepOthers: boolean): Promise<void> {
         const final = this.directoryOf(spec);
         rmSync(final, { recursive: true, force: true });
-        renameSync(staging, final);
+        await renameWhenFree(staging, final);
         rmSync(join(folder, `download-${spec.version}.part`), { force: true });
         if (!keepOthers) {
             this.removeOthers(spec);

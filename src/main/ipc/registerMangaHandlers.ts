@@ -1,7 +1,10 @@
 import { dirname } from 'node:path';
+import { asTranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { hasChapterFile, IDLE_MANGA_CHECK_STATE } from '@shared/manga';
 import type { ComponentHealth, LibraryManga, MangaChapter, MangaCheckResponse, MangaCheckState, MangaUpdateEntry, ReadingEntry, MangaGroup, MangaHealth, MangaToolUpdateResult, MangaToolVersions, MangaGroupResponse, MangaImportResponse, MangaJob, MangaMigrationResponse, MangaRenameSeriesResponse, MangaResult, MangaRetitleResponse, MangaSeriesResponse, MangaSourceMigrationResponse, MangaStatusInfo } from '@shared/manga';
+import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
+import type { MangaTranslations } from '../services/manga/mangaTranslations';
 import type { MangaDb } from '../services/manga/mangaDb';
 import type { MangaCovers } from '../services/manga/mangaCovers';
 import type { MangaIcons } from '../services/manga/mangaIcons';
@@ -30,6 +33,7 @@ export interface MangaHandlerDependencies {
     db: MangaDb;
     reader: Pick<MangaReader, 'pages'>;
     repair: Pick<MangaRepair, 'repair' | 'repairMissing' | 'isRepairing'>;
+    translations: Pick<MangaTranslations, 'list' | 'jobs' | 'isTranslating' | 'start' | 'cancel' | 'forget'>;
     removeChapterFiles: (paths: string[]) => void;
     folderOf: (mangaId: number) => string | null;
     openFolder: (path: string) => void;
@@ -60,6 +64,17 @@ function registerUnsupported(ipcMain: IpcMainLike): void {
     });
     ipcMain.handle(IPC.mangaInstall, () => {
         return null;
+    });
+    ipcMain.handle(IPC.mangaTranslateStart, (): MangaTranslateStart => {
+        return { ok: false, reason: 'missing' };
+    });
+    ipcMain.handle(IPC.mangaTranslateCancel, () => {
+        return undefined;
+    });
+    [IPC.mangaTranslationJobs, IPC.mangaTranslations].forEach((channel) => {
+        ipcMain.handle(channel, () => {
+            return [];
+        });
     });
     ipcMain.handle(IPC.mangaUpdates, (): MangaUpdateEntry[] => {
         return [];
@@ -177,7 +192,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         registerUnsupported(ipcMain);
         return;
     }
-    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, checkNewChapters, checkState, renameFolder, refreshMetadata } = deps;
+    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, checkNewChapters, checkState, renameFolder, refreshMetadata, translations } = deps;
     let migrating = false;
 
     function present(manga: LibraryManga): LibraryManga {
@@ -209,7 +224,15 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         const downloading = queue.list().some((job) => {
             return job.mangaId === mangaId && (job.status === 'queued' || job.status === 'running' || job.status === 'paused');
         });
-        return downloading || repair.isRepairing(mangaId);
+        return (
+            downloading ||
+            repair.isRepairing(mangaId) ||
+            translations.isTranslating(
+                db.chaptersOf(mangaId).map((chapter) => {
+                    return chapter.id;
+                })
+            )
+        );
     }
 
     async function retitle(mangaId: number, title: string): Promise<MangaRetitleResponse> {
@@ -259,6 +282,25 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     });
     ipcMain.handle(IPC.mangaInstall, () => {
         return service.install();
+    });
+    ipcMain.handle(IPC.mangaTranslateStart, (_event, chapterId, again, language): MangaTranslateStart => {
+        const id = asId(chapterId);
+        if (id === null) {
+            return { ok: false, reason: 'missing' };
+        }
+        return migrating ? { ok: false, reason: 'moving' } : translations.start(id, again === true, asTranslationLanguage(language));
+    });
+    ipcMain.handle(IPC.mangaTranslateCancel, (_event, chapterId) => {
+        const id = asId(chapterId);
+        if (id !== null) {
+            translations.cancel(id);
+        }
+    });
+    ipcMain.handle(IPC.mangaTranslationJobs, (): MangaTranslationJob[] => {
+        return translations.jobs();
+    });
+    ipcMain.handle(IPC.mangaTranslations, (): Promise<MangaChapterTranslation[]> => {
+        return translations.list();
     });
     ipcMain.handle(IPC.mangaHelperInstall, async () => {
         await service.installHelper();
@@ -461,6 +503,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
             return;
         }
         queue.forget([id]);
+        translations.forget([id]);
         const removed = db.removeDownload(id);
         removeFilesOf([removed]);
         deps.refreshMetadata?.(chapter.mangaId);
@@ -474,11 +517,11 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (id === null || migrating || db.getManga(id) === null) {
             return;
         }
-        queue.forget(
-            db.chaptersOf(id).map((chapter) => {
-                return chapter.id;
-            })
-        );
+        const chapterIds = db.chaptersOf(id).map((chapter) => {
+            return chapter.id;
+        });
+        queue.forget(chapterIds);
+        translations.forget(chapterIds);
         const removed = db.removeManga(id);
         removeFilesOf(removed);
         deps.cleanupStaleMetadata?.(
@@ -688,7 +731,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         }
     });
     ipcMain.handle(IPC.mangaMigrateFolder, async (): Promise<MangaMigrationResponse> => {
-        if (migrating || queue.pendingCount() > 0) {
+        if (migrating || queue.pendingCount() > 0 || translations.jobs().length > 0) {
             return { ok: false, reason: 'busy' };
         }
         setMigrating(true);

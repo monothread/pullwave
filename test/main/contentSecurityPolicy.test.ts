@@ -50,3 +50,18 @@ describe('the pictures of the videos being downloaded', () => {
         expect(imageSources('src/main/index.ts')).toContain('${VIDEO_THUMBNAIL_SCHEME}:');
     });
 });
+
+describe('the content security policy of the hidden page editor', () => {
+    const source = readFileSync(resolve(ROOT, 'src/renderer/mangaStudio.html'), 'utf8');
+
+    it('allows its own code and the WebAssembly of the detector, and nothing from outside', () => {
+        const policy = /content="(default-src[^"]+)"/.exec(source)?.[1];
+        expect(policy).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*");
+    });
+
+    it('is the only one that allows WebAssembly', () => {
+        POLICIES.forEach(([, path]) => {
+            expect(readFileSync(resolve(ROOT, path), 'utf8')).not.toContain('wasm-unsafe-eval');
+        });
+    });
+});

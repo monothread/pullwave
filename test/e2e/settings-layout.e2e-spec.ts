@@ -39,7 +39,7 @@ const SECTIONS = [
         name: 'manga',
         button: 'MANGA',
         nav: 'Manga',
-        legends: ['FOLDER & FORMAT', 'NEW CHAPTERS', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']
+        legends: ['FOLDER & FORMAT', 'NEW CHAPTERS', 'CHAPTER TRANSLATION (LANGUAGE MODEL)', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']
     }
 ];
 

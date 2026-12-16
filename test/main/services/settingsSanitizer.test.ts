@@ -62,15 +62,50 @@ describe('sanitizeSettings', () => {
             mangaCheckNewChapters: false,
             mangaAutoDownloadNew: true,
             mangaSiteBrowser: 'firefox',
+            mangaTranslationLanguage: 'Korean',
+            mangaTranslateProvider: 'gemini',
+            mangaTranslateModel: 'vision-x',
+            mangaTranslateThinkingLevel: 'low',
+            mangaTranslateBaseUrl: 'https://manga.example/v1',
+            mangaTranslateSetups: { openai: { model: 'm', thinkingLevel: 'low', baseUrl: '' } },
+            mangaTranslateOverArt: true,
             translateProvider: 'anthropic',
             translateModel: 'my-model',
             translateThinkingLevel: 'high',
             translateBaseUrl: 'https://llm.example/v1',
+            translateSetups: { custom: { model: '', thinkingLevel: 'default', baseUrl: 'https://own.example/v1' } },
             transcribeProvider: 'custom',
             transcribeModel: 'whisper-large',
-            transcribeBaseUrl: 'https://stt.example/v1'
+            transcribeBaseUrl: 'https://stt.example/v1',
+            transcribeBaseUrls: { openai: 'https://proxy.example/v1' }
         };
         expect(sanitizeSettings(valid)).toEqual(valid);
+    });
+
+    it('keeps what settings of before had for the provider that was chosen, with nothing remembered for the others', () => {
+        const before = { translateProvider: 'custom', translateModel: 'm', translateBaseUrl: 'https://own.example/v1', mangaTranslateProvider: 'custom', mangaTranslateModel: 'n', mangaTranslateBaseUrl: 'https://manga.example/v1' };
+        expect(sanitizeSettings(before)).toMatchObject({ ...before, translateSetups: {}, mangaTranslateSetups: {}, transcribeBaseUrls: {} });
+    });
+
+    it.each([[null], ['x'], [[]], [{ nobody: { model: 'm' } }], [{ openai: null }], [{ openai: { model: 5, thinkingLevel: 'extreme', baseUrl: {} } }]])('remembers nothing for a provider from what is not valid (%j)', (setups) => {
+        expect(sanitizeSettings({ translateSetups: setups, mangaTranslateSetups: setups, transcribeBaseUrls: setups })).toMatchObject({ translateSetups: {}, mangaTranslateSetups: {}, transcribeBaseUrls: {} });
+    });
+
+    it('cleans what is remembered for a provider', () => {
+        expect(sanitizeSettings({ translateSetups: { openai: { model: ' gpt-x ', extra: 1 } } }).translateSetups).toEqual({ openai: { model: 'gpt-x', thinkingLevel: 'default', baseUrl: '' } });
+    });
+
+    it('leaves the text over the drawing alone until it is turned on', () => {
+        expect(DEFAULT_SETTINGS.mangaTranslateOverArt).toBe(false);
+        expect(sanitizeSettings({ mangaTranslateOverArt: 'yes' }).mangaTranslateOverArt).toBe(false);
+        expect(sanitizeSettings({ mangaTranslateOverArt: true }).mangaTranslateOverArt).toBe(true);
+    });
+
+    it('translates the manga as the subtitles, until something else that exists is chosen', () => {
+        const same = { mangaTranslationLanguage: 'subtitles', mangaTranslateProvider: 'subtitles', mangaTranslateModel: '', mangaTranslateThinkingLevel: 'default', mangaTranslateBaseUrl: '' };
+        expect(DEFAULT_SETTINGS).toMatchObject(same);
+        expect(sanitizeSettings({})).toMatchObject(same);
+        expect(sanitizeSettings({ mangaTranslationLanguage: 'Klingon', mangaTranslateProvider: 'nobody', mangaTranslateModel: 5, mangaTranslateThinkingLevel: 'extreme', mangaTranslateBaseUrl: null })).toMatchObject(same);
     });
 
     it('keeps the manga folder empty and the format a CBZ by default', () => {

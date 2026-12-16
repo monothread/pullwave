@@ -14,6 +14,7 @@ import type {
 import type { LlmStatus } from '@shared/llm';
 import type { LogLine, LogSource } from '@shared/logs';
 import type { LibraryManga, MangaApi, MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
+import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MergeChooseResponse, MergeProbeResponse, MergeRun, MergeStartResponse } from '@shared/merge';
 import type { ProgramInfo, ProgramResetResult, ProgramUpdateResult, ProgramVersions, ProgramsStatus } from '@shared/programs';
 import { PROGRAM_IDS, type ProgramId, type ToolState } from '@shared/tools';
@@ -70,6 +71,8 @@ export interface MockApiHandle {
     emitMangaCloudflare: (active: MangaCloudflareActivity[]) => void;
     emitMangaJob: (job: MangaJob) => void;
     emitMangaQueueHeld: (held: boolean) => void;
+    emitMangaTranslationJob: (job: MangaTranslationJob) => void;
+    emitMangaTranslation: (translation: MangaChapterTranslation) => void;
     emitMangaLibraryChanged: () => void;
     emitMangaLibraryEntryChanged: (mangaId: number) => void;
     emitMangaMigration: (progress: MangaMigrationProgress) => void;
@@ -122,6 +125,8 @@ export function createMockApi(): MockApiHandle {
     const mangaCloudflareListeners: Array<(active: MangaCloudflareActivity[]) => void> = [];
     const mangaJobListeners: Array<(job: MangaJob) => void> = [];
     const mangaQueueHeldListeners: Array<(held: boolean) => void> = [];
+    const mangaTranslationJobListeners: Array<(job: MangaTranslationJob) => void> = [];
+    const mangaTranslationListeners: Array<(translation: MangaChapterTranslation) => void> = [];
     const mangaLibraryListeners: Array<() => void> = [];
     const mangaLibraryEntryListeners: Array<(mangaId: number) => void> = [];
     const mangaMigrationListeners: Array<(progress: MangaMigrationProgress) => void> = [];
@@ -496,6 +501,24 @@ export function createMockApi(): MockApiHandle {
         }),
         onQueueHeld: vi.fn((listener: (held: boolean) => void) => {
             return subscribe(mangaQueueHeldListeners, listener);
+        }),
+        translateChapter: vi.fn(async (): Promise<MangaTranslateStart> => {
+            return { ok: true };
+        }),
+        cancelTranslation: vi.fn(async () => {
+            return undefined;
+        }),
+        translationJobs: vi.fn(async (): Promise<MangaTranslationJob[]> => {
+            return [];
+        }),
+        translations: vi.fn(async (): Promise<MangaChapterTranslation[]> => {
+            return [];
+        }),
+        onTranslationJob: vi.fn((listener: (job: MangaTranslationJob) => void) => {
+            return subscribe(mangaTranslationJobListeners, listener);
+        }),
+        onTranslation: vi.fn((listener: (translation: MangaChapterTranslation) => void) => {
+            return subscribe(mangaTranslationListeners, listener);
         }),
         onLibraryChanged: vi.fn((listener: () => void) => {
             return subscribe(mangaLibraryListeners, listener);
@@ -892,6 +915,16 @@ export function createMockApi(): MockApiHandle {
         emitMangaCloudflare: (active) => {
             mangaCloudflareListeners.forEach((listener) => {
                 listener(active);
+            });
+        },
+        emitMangaTranslationJob: (job) => {
+            mangaTranslationJobListeners.forEach((listener) => {
+                listener(job);
+            });
+        },
+        emitMangaTranslation: (translation) => {
+            mangaTranslationListeners.forEach((listener) => {
+                listener(translation);
             });
         },
         emitMangaQueueHeld: (held) => {

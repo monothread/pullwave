@@ -1,3 +1,4 @@
+import { asTranslationLanguage, type TranslationLanguage } from '@shared/anime';
 import { MANGA_PAGE_SCHEME } from '@shared/manga';
 import { MAX_LOCAL_PAGES } from './localPages';
 import { detectImageType } from './imageType';
@@ -128,13 +129,62 @@ export function createIconHandler(source: IconSource): (request: Request) => Pro
     };
 }
 
-export function createMangaProtocolHandler(pages: PageSource, covers: CoverSource, icons: IconSource): (request: Request) => Promise<Response> {
+export interface TranslatedPageAddress {
+    chapterId: number;
+    language: TranslationLanguage;
+    index: number;
+}
+
+export interface TranslationSource {
+    read: (page: TranslatedPageAddress) => Promise<Buffer>;
+}
+
+export function parseTranslationUrl(url: string): TranslatedPageAddress | null {
+    let parsed: URL;
+    let languageName: string;
+    try {
+        parsed = new URL(url);
+        languageName = decodeURIComponent(parsed.pathname.split('/')[2] ?? '');
+    } catch {
+        return null;
+    }
+    const match = /^\/(\d{1,15})\/[^/]+\/(\d{1,6})$/.exec(parsed.pathname);
+    const language = asTranslationLanguage(languageName);
+    if (parsed.protocol !== `${MANGA_PAGE_SCHEME}:` || parsed.hostname !== 'translation' || match === null || language === null) {
+        return null;
+    }
+    const index = Number(match[2]);
+    return index < MAX_LOCAL_PAGES ? { chapterId: Number(match[1]), language, index } : null;
+}
+
+export function createTranslationHandler(source: TranslationSource): (request: Request) => Promise<Response> {
+    return async (request) => {
+        const page = parseTranslationUrl(request.url);
+        if (page === null) {
+            return plain(400);
+        }
+        try {
+            return new Response(new Uint8Array(await source.read(page)), {
+                status: 200,
+                headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+            });
+        } catch {
+            return plain(404);
+        }
+    };
+}
+
+export function createMangaProtocolHandler(pages: PageSource, covers: CoverSource, icons: IconSource, translations: TranslationSource): (request: Request) => Promise<Response> {
     const pageHandler = createPageHandler(pages);
     const coverHandler = createCoverHandler(covers);
     const iconHandler = createIconHandler(icons);
+    const translationHandler = createTranslationHandler(translations);
     return (request) => {
         if (parseCoverUrl(request.url) !== null) {
             return coverHandler(request);
+        }
+        if (parseTranslationUrl(request.url) !== null) {
+            return translationHandler(request);
         }
         return parseIconUrl(request.url) !== null ? iconHandler(request) : pageHandler(request);
     };

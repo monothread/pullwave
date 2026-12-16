@@ -39,8 +39,7 @@ import {
     type SubtitleEstimateResponse,
     type SubtitleTranslateRequest,
     type SubtitleTranslateResponse,
-    TRANSLATION_LANGUAGES,
-    type TranslationLanguage
+    asTranslationLanguage
 } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { cleanSeasonName, cleanSeriesName, isValidSeason, sameSeries } from '@shared/series';
@@ -126,12 +125,6 @@ function validIds(value: unknown): number[] {
     return [...new Set(ids)];
 }
 
-function asLanguage(value: unknown): TranslationLanguage | null {
-    return TRANSLATION_LANGUAGES.find((language) => {
-        return language === value;
-    }) ?? null;
-}
-
 function asSpokenLanguage(value: unknown): TranscriptionLanguage | null {
     return TRANSCRIPTION_LANGUAGES.find((language) => {
         return language === value;
@@ -140,7 +133,7 @@ function asSpokenLanguage(value: unknown): TranscriptionLanguage | null {
 
 function asGenerateSetup(raw: Record<string, unknown>): SubtitleGenerateSetupRequest | null {
     const audioLanguage = asSpokenLanguage(raw.audioLanguage);
-    const language = asLanguage(raw.language);
+    const language = asTranslationLanguage(raw.language);
     return audioLanguage === null || language === null ? null : { audioLanguage, language };
 }
 
@@ -834,7 +827,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
         const episodeId = asId(raw.episodeId);
         const trackId = asTrackId(raw.trackId);
-        const language = asLanguage(raw.language);
+        const language = asTranslationLanguage(raw.language);
         if (episodeId === null || trackId === undefined || language === null) {
             return Promise.resolve({ ok: false, reason: 'missing' });
         }
@@ -854,7 +847,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
     });
     ipcMain.handle(IPC.animeSubtitleTranslateMany, (_event, input): number => {
         const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
-        const language = asLanguage(raw.language);
+        const language = asTranslationLanguage(raw.language);
         const ids = validIds(raw.episodeIds).slice(0, MAX_EPISODES_PER_REQUEST);
         if (language === null) {
             return 0;

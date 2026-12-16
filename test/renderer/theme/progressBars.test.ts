@@ -28,6 +28,7 @@ const FILES_WITH_BARS: Record<string, string[]> = {
     'MangaJobs.tsx': ['progress'],
     'MangaReader.tsx': ['progress'],
     'MangaSetup.tsx': ['progress'],
+    'MangaTranslationJobs.tsx': ['progress'],
     'PartBars.tsx': ['progress'],
     'ProgramsSetup.tsx': ['progress'],
     'ProgramsStatusBlock.tsx': ['progress'],

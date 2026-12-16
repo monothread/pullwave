@@ -6,6 +6,7 @@ import { isInsideDirectory, removeEmptyDirectories } from '../animeFiles';
 import type { MangaDb } from './mangaDb';
 import { chapterWorkDirectory } from './mangaFiles';
 import { MANGA_METADATA_FILE } from './mangaMetadata';
+import { translationFilePaths } from './mangaTranslationFiles';
 
 export interface MangaMigrationFileSystem {
     size: (path: string) => number | null;
@@ -98,6 +99,7 @@ interface PlannedChapter {
     newPath: string;
     oldMangaFolder: string;
     files: PlannedFile[];
+    translations: PlannedFile[];
 }
 
 function pathFor(platform: NodeJS.Platform): typeof posix {
@@ -115,6 +117,19 @@ function filesOfChapter(oldPath: string, newPath: string, files: MangaMigrationF
     });
 }
 
+function translationsOfChapter(oldPath: string, newPath: string, files: MangaMigrationFileSystem): PlannedFile[] {
+    const destinations = translationFilePaths(newPath);
+    return translationFilePaths(oldPath).flatMap((from, index) => {
+        return files.exists(from) ? [{ from, to: destinations[index] as string }] : [];
+    });
+}
+
+function plannedFiles(chapters: readonly PlannedChapter[]): PlannedFile[] {
+    return chapters.flatMap((chapter) => {
+        return [...chapter.files, ...chapter.translations];
+    });
+}
+
 function planChapters(library: readonly LibraryManga[], dependencies: MangaMigrationDependencies, files: MangaMigrationFileSystem): PlannedChapter[] {
     const { platform, currentDirectory, newDirectory } = dependencies;
     const path = pathFor(platform);
@@ -126,24 +141,20 @@ function planChapters(library: readonly LibraryManga[], dependencies: MangaMigra
             }
             const oldMangaFolder = path.dirname(oldPath);
             const newPath = path.join(newDirectory, path.relative(path.resolve(currentDirectory), path.resolve(oldPath)));
-            return [{ chapterId: chapter.id, oldPath, oldSizeBytes: chapter.sizeBytes, newPath, oldMangaFolder, files: filesOfChapter(oldPath, newPath, files, platform) }];
+            return [{ chapterId: chapter.id, oldPath, oldSizeBytes: chapter.sizeBytes, newPath, oldMangaFolder, files: filesOfChapter(oldPath, newPath, files, platform), translations: translationsOfChapter(oldPath, newPath, files) }];
         });
     });
 }
 
 function hasConflict(chapters: readonly PlannedChapter[], files: MangaMigrationFileSystem): boolean {
     const destinations = new Set<string>();
-    return chapters
-        .flatMap((chapter) => {
-            return chapter.files;
-        })
-        .some((file) => {
-            if (destinations.has(file.to) || files.exists(file.to)) {
-                return true;
-            }
-            destinations.add(file.to);
-            return false;
-        });
+    return plannedFiles(chapters).some((file) => {
+        if (destinations.has(file.to) || files.exists(file.to)) {
+            return true;
+        }
+        destinations.add(file.to);
+        return false;
+    });
 }
 
 function missingFolders(directory: string, files: MangaMigrationFileSystem, platform: NodeJS.Platform): string[] {
@@ -181,14 +192,10 @@ function undoCopy(copied: readonly string[], created: ReadonlySet<string>, files
 }
 
 function copiesAreComplete(chapters: readonly PlannedChapter[], files: MangaMigrationFileSystem): boolean {
-    return chapters
-        .flatMap((chapter) => {
-            return chapter.files;
-        })
-        .every((file) => {
-            const original = files.size(file.from);
-            return original !== null && files.size(file.to) === original;
-        });
+    return plannedFiles(chapters).every((file) => {
+        const original = files.size(file.from);
+        return original !== null && files.size(file.to) === original;
+    });
 }
 
 function sizeOfMoved(chapter: PlannedChapter, files: MangaMigrationFileSystem): number | null {
@@ -242,9 +249,7 @@ export async function migrateMangaFolder(dependencies: MangaMigrationDependencie
     if (hasConflict(chapters, files)) {
         return { ok: false, reason: 'conflict' };
     }
-    const plan = chapters.flatMap((chapter) => {
-        return chapter.files;
-    });
+    const plan = plannedFiles(chapters);
     const copied: string[] = [];
     const created = new Set<string>();
     dependencies.onProgress({ done: 0, total: plan.length });

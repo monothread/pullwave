@@ -5,7 +5,7 @@ import { foldSeries } from '@shared/series';
 import { useTranslator } from '../i18n/useTranslator';
 import { useMangaStore } from '../store/mangaStore';
 import { TextField } from './fields';
-import { MangaCover } from './MangaCover';
+import { MangaCoverWithPages } from './MangaCoverWithPages';
 import { MangaCategoryFilterDialog } from './MangaCategoryFilterDialog';
 import { MangaRemove } from './MangaRemove';
 import { MangaDetail } from './MangaDetail';
@@ -16,7 +16,7 @@ import { LibraryControls } from '../library/LibraryControls';
 import { MangaLibrarySpotlight } from '../library/LibrarySpotlights';
 import { filterGroups, mangaLastArrival, mangaLastSeen, mangaNews, sortGroups, type LibraryFilter } from '../spotlight/spotlightData';
 import { useMangaLibrarySort } from '../store/sortPrefsStore';
-import { activeLibraryGenres, availableGenres, downloadedCount, downloadedTotals, filterGroupsByGenres, groupLibrary, inGroup, matchesManga, newChapterCount, searchMatchesByTab, sourceIsMissing, sourceLabelsOf, type MangaLibraryGroup } from './mangaText';
+import { activeLibraryGenres, availableGenres, downloadedCount, pagesOf, downloadedTotals, filterGroupsByGenres, groupLibrary, inGroup, matchesManga, newChapterCount, searchMatchesByTab, sourceIsMissing, sourceLabelsOf, type MangaLibraryGroup } from './mangaText';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { useShownHistory, useShownLibrary } from '../hooks/useShownManga';
 import { NotFound } from './NotFound';
@@ -42,6 +42,7 @@ interface MangaCardProps {
     title: string;
     openLabel: string;
     thumbnailUrl: string | null;
+    pages: number;
     done: number;
     total: number;
     newChapters: number;
@@ -52,14 +53,14 @@ interface MangaCardProps {
     actions?: ReactNode;
 }
 
-function MangaCard({ testId, title, openLabel, thumbnailUrl, done, total, newChapters, seasons, sourceMissing, sourceLabels, onOpen, actions }: MangaCardProps) {
+function MangaCard({ testId, title, openLabel, thumbnailUrl, pages, done, total, newChapters, seasons, sourceMissing, sourceLabels, onOpen, actions }: MangaCardProps) {
     const t = useTranslator();
     const hasBadges = seasons !== undefined || newChapters > 0 || sourceMissing || sourceLabels.length > 0;
     return (
         <LibraryCard
             className="manga__entry"
             testId={testId}
-            cover={<MangaCover url={thumbnailUrl} />}
+            cover={<MangaCoverWithPages url={thumbnailUrl} pages={pages} />}
             title={title}
             openLabel={openLabel}
             onOpen={onOpen}
@@ -125,6 +126,7 @@ export function MangaEntryCard({ manga, onOpen, actions }: MangaEntryCardProps) 
             title={manga.title}
             openLabel={`${t('manga.browse.open')}: ${manga.title}`}
             thumbnailUrl={manga.thumbnailUrl}
+            pages={pagesOf([manga])}
             done={downloadedCount(manga)}
             total={manga.chapters.length}
             newChapters={newChapterCount([manga], undefined, timeZone)}
@@ -183,6 +185,7 @@ function SeriesRow({ group, onOpen }: SeriesRowProps) {
             title={group.series}
             openLabel={`${t('manga.series.open')}: ${group.series}`}
             thumbnailUrl={group.entries[0]?.thumbnailUrl ?? null}
+            pages={pagesOf(group.entries)}
             done={totals.done}
             total={totals.total}
             newChapters={newChapterCount(group.entries, undefined, timeZone)}

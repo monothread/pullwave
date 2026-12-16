@@ -58,8 +58,8 @@ const REFUSED = /HTTP error 403\b/;
 
 const EXTENSION_FIELDS = 'pkgName name lang versionName isInstalled hasUpdate isObsolete iconUrl contentWarning storeIndexUrl extensionLib';
 const SOURCE_FIELDS = 'id name displayName lang iconUrl supportsLatest isConfigurable contentWarning extension { pkgName storeIndexUrl }';
-const MANGA_FIELDS = 'id sourceId title thumbnailUrl';
-const MANGA_DETAIL_FIELDS = `${MANGA_FIELDS} realUrl author artist description genre status`;
+const MANGA_FIELDS = 'id sourceId title thumbnailUrl description chapters { nodes { pageCount } }';
+const MANGA_DETAIL_FIELDS = `${MANGA_FIELDS} realUrl author artist genre status`;
 const PREFERENCE_FIELDS = `__typename
     ... on EditTextPreference { key title summary visible enabled editValue: currentValue }
     ... on ListPreference { key title summary visible enabled listValue: currentValue entries entryValues }

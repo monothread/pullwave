@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { MangaListKind } from '@shared/manga';
 import { useAnimeStore, type AnimeBrowseView, type AnimeSelection, type AnimeView } from '../store/animeStore';
 import { useAppStore, type DownloadsView, type Tab, type ToolsMode } from '../store/appStore';
-import { useMangaStore, type MangaBrowseView, type MangaSelection, type MangaView } from '../store/mangaStore';
+import { useMangaStore, type MangaBrowseView, type MangaReaderState, type MangaSelection, type MangaView } from '../store/mangaStore';
 import { useCutStore } from '../store/cutStore';
 import { useExplorerStore } from '../store/explorerStore';
 import { activeGroup } from '../components/mangaText';
@@ -23,6 +23,7 @@ export interface MangaPage {
     selectionFrom: 'browse' | 'search' | 'library';
     librarySeries: string | null;
     libraryGroup: number | null;
+    reader: MangaReaderState | null;
 }
 
 export interface NavigationSnapshot {
@@ -45,9 +46,13 @@ export function snapshotKey(snapshot: NavigationSnapshot): string {
     return [snapshot.tab, snapshot.downloadsView, snapshot.toolsMode, snapshot.view, snapshot.returnView, selection, snapshot.libraryFocus ?? '', snapshot.librarySeries ?? '', snapshot.librarySeason ?? '', mangaKey].join('|');
 }
 
+function isReaderShown(): boolean {
+    return useAppStore.getState().tab === 'manga' && useMangaStore.getState().reader.status !== 'closed';
+}
+
 function readMangaPage(): MangaPage {
-    const { view, previousView, browse, sourceSettings, selection, selectionFrom, librarySeries, libraryGroup } = useMangaStore.getState();
-    return { view, previousView, sourceId: browse.sourceId, mode: browse.mode, settingsOpen: sourceSettings.open, selection, selectionFrom, librarySeries, libraryGroup };
+    const { view, previousView, browse, sourceSettings, selection, selectionFrom, librarySeries, libraryGroup, reader } = useMangaStore.getState();
+    return { view, previousView, sourceId: browse.sourceId, mode: browse.mode, settingsOpen: sourceSettings.open, selection, selectionFrom, librarySeries, libraryGroup, reader: isReaderShown() ? reader : null };
 }
 
 function readSnapshot(): NavigationSnapshot {
@@ -87,6 +92,24 @@ function showMangaPage(page: MangaPage): void {
     }
 }
 
+function showReader(page: MangaReaderState | null): void {
+    const { reader, openReader, closeReader } = useMangaStore.getState();
+    const isOpen = reader.status !== 'closed';
+    if (page === null) {
+        if (isOpen) {
+            closeReader();
+        }
+        return;
+    }
+    if (isOpen && reader.chapters === page.chapters && reader.index === page.index) {
+        const kept: MangaReaderState = { ...reader, resume: true };
+        delete kept.entry;
+        useMangaStore.setState({ reader: kept });
+        return;
+    }
+    void openReader(page.mangaTitle, page.chapters, page.index, true, undefined, page.manga ?? undefined);
+}
+
 function showSnapshot(snapshot: NavigationSnapshot): void {
     useAppStore.getState().setTab(snapshot.tab);
     useAppStore.getState().setDownloadsView(snapshot.downloadsView);
@@ -103,12 +126,14 @@ function showSnapshot(snapshot: NavigationSnapshot): void {
         void useAnimeStore.getState().refreshLibrary();
     }
     showMangaPage(snapshot.manga);
+    if (snapshot.tab === 'manga') {
+        showReader(snapshot.manga.reader);
+    }
 }
 
 function closePlayers(): boolean {
-    const { reader, closeReader } = useMangaStore.getState();
-    if (reader.status !== 'closed') {
-        closeReader();
+    if (isReaderShown()) {
+        useMangaStore.getState().closeReader();
         return true;
     }
     const { playing, streaming, closePlayer, closeStream } = useAnimeStore.getState();
@@ -138,7 +163,6 @@ function isPlayerOpen(): boolean {
     return (
         playing !== null ||
         streaming !== null ||
-        useMangaStore.getState().reader.status !== 'closed' ||
         useCutStore.getState().preview !== null ||
         useExplorerStore.getState().playing !== null
     );
@@ -176,6 +200,7 @@ export function useMouseNavigation(): void {
     useEffect(() => {
         const history = new NavigationHistory<NavigationSnapshot>(MAX_NAVIGATION_ENTRIES, snapshotKey);
         let showing = false;
+        let returnedToReader = false;
         const rememberScroll = (area: HTMLElement | null): void => {
             if (area !== null && !isScrollRestoring()) {
                 history.rememberScroll(area.scrollTop);
@@ -186,6 +211,7 @@ export function useMouseNavigation(): void {
             if (showing) {
                 return;
             }
+            returnedToReader &&= isReaderShown();
             if (isBatchingNavigation()) {
                 if (!batched) {
                     batched = true;
@@ -199,7 +225,9 @@ export function useMouseNavigation(): void {
         const recordBatch = (): void => {
             if (batched) {
                 batched = false;
-                history.record(readSnapshot());
+                const snapshot = readSnapshot();
+                const leftReader = snapshot.tab === 'manga' && snapshot.manga.reader === null && history.current()?.manga.reader != null;
+                history.record(snapshot, leftReader);
             }
         };
         const go = (move: () => NavigationSnapshot | null): void => {
@@ -215,6 +243,7 @@ export function useMouseNavigation(): void {
             } finally {
                 showing = false;
             }
+            returnedToReader = isReaderShown();
             if (area !== null) {
                 restoreScroll(area, history.currentScroll());
             }
@@ -229,7 +258,8 @@ export function useMouseNavigation(): void {
                 }
             } else if (event.button === MOUSE_FORWARD_BUTTON) {
                 event.preventDefault();
-                if (!isPlayerOpen() && !navigateExplorer('forward')) {
+                const isReaderOnTop = isReaderShown() && !returnedToReader;
+                if (!isReaderOnTop && !isPlayerOpen() && !navigateExplorer('forward')) {
                     go(() => {
                         return history.forward();
                     });

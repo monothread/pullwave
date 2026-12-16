@@ -128,6 +128,60 @@ describe('completeWithLlm: the requests', () => {
     });
 });
 
+describe('completeWithLlm: the pictures', () => {
+    const user: LlmRequest['user'] = [
+        { type: 'text', text: 'The page:' },
+        { type: 'image', mime: 'image/jpeg', base64: 'QUJD' }
+    ];
+
+    it('sends them to an OpenAI-compatible provider as data addresses', async () => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { choices: [{ message: { content: 'Olá' } }] }));
+        await expect(completeWithLlm({ ...BASE, user }, fetchImpl)).resolves.toEqual({ ok: true, text: 'Olá' });
+        expect(bodyOf(calls[0] as Call)).toEqual({
+            model: 'model-x',
+            messages: [
+                { role: 'system', content: 'You translate.' },
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: 'The page:' },
+                        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } }
+                    ]
+                }
+            ]
+        });
+    });
+
+    it('sends them to Anthropic as base64 sources', async () => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { content: [{ type: 'text', text: 'Olá' }] }));
+        await expect(completeWithLlm({ ...BASE, provider: 'anthropic', user }, fetchImpl)).resolves.toEqual({ ok: true, text: 'Olá' });
+        expect(bodyOf(calls[0] as Call)).toEqual({
+            model: 'model-x',
+            max_tokens: 8192,
+            system: 'You translate.',
+            messages: [
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: 'The page:' },
+                        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } }
+                    ]
+                }
+            ]
+        });
+    });
+
+    it('sends them to Gemini as inline data', async () => {
+        const { fetchImpl, calls } = fakeFetch(respond(200, { candidates: [{ content: { parts: [{ text: 'Olá' }] } }] }));
+        await expect(completeWithLlm({ ...BASE, provider: 'gemini', user }, fetchImpl)).resolves.toEqual({ ok: true, text: 'Olá' });
+        expect(bodyOf(calls[0] as Call)).toEqual({
+            systemInstruction: { parts: [{ text: 'You translate.' }] },
+            contents: [{ role: 'user', parts: [{ text: 'The page:' }, { inlineData: { mimeType: 'image/jpeg', data: 'QUJD' } }] }],
+            generationConfig: { responseMimeType: 'application/json' }
+        });
+    });
+});
+
 describe('completeWithLlm: the thinking level', () => {
     const MESSAGES = [
         { role: 'system', content: 'You translate.' },
@@ -255,6 +309,11 @@ describe('completeWithLlm: the answers that are not a text', () => {
     it('says to wait on a 503, when the model is overloaded, with how long the provider asked', async () => {
         expect(await errorOf(respond(503, 'overloaded', { 'retry-after': '9' }))).toEqual({ code: 'RATE_LIMITED', raw: 'HTTP 503: overloaded', retryAfterSeconds: 9 });
         expect(await errorOf(respond(503, 'overloaded'))).toEqual({ code: 'RATE_LIMITED', raw: 'HTTP 503: overloaded' });
+        expect(await errorOf(respond(529, 'overloaded_error'))).toEqual({ code: 'RATE_LIMITED', raw: 'HTTP 529: overloaded_error' });
+    });
+
+    it('hides the name and the password of an address in what it says', async () => {
+        expect(await errorOf(respond(400, 'could not reach http://me:my-password@host/v1'))).toEqual({ code: 'BAD_RESPONSE', raw: 'HTTP 400: could not reach http://[hidden]@host/v1' });
     });
 
     it('says the model is not there on 404', async () => {

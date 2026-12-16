@@ -773,3 +773,86 @@ describe('defaultMangaMigrationFileSystem', () => {
         }).toThrow();
     });
 });
+
+describe('the translations of the chapters', () => {
+    const SUFFIXES = ['.portuguese-brazil.translation', '.spanish.translation'];
+
+    function addTranslations(path: string): void {
+        SUFFIXES.forEach((suffix) => {
+            write(`${path}${suffix}`, `layers of ${suffix}`);
+        });
+    }
+
+    function expectTranslations(path: string): void {
+        SUFFIXES.forEach((suffix) => {
+            expect(readFileSync(`${path}${suffix}`, 'utf-8')).toBe(`layers of ${suffix}`);
+        });
+    }
+
+    it('move with a CBZ and with a folder of images, without counting in the size of the chapter', async () => {
+        const fixture = newFixture();
+        const cbz = addChapter(fixture, fixture.oldBase);
+        const images = addChapter(fixture, fixture.oldBase, { remoteId: 2, images: ['001.jpg', 'ComicInfo.xml'] });
+        addTranslations(cbz.path);
+        addTranslations(images.path);
+        await expect(migrate(fixture)).resolves.toEqual({ ok: true, chapters: 2, files: 7 });
+        expectTranslations(join(fixture.newBase, 'One Piece', 'Chapter 1.cbz'));
+        expectTranslations(join(fixture.newBase, 'One Piece', 'Chapter 2'));
+        expect(existsSync(fixture.oldBase)).toBe(false);
+        expect(fixture.db.getChapter(cbz.chapterId)?.sizeBytes).toBe('cbz-data'.length);
+        expect(fixture.progress.at(-1)).toEqual({ done: 7, total: 7 });
+    });
+
+    it('stay where they were, with their chapters, when a copy fails half way', async () => {
+        const fixture = newFixture();
+        const { chapterId, path } = addChapter(fixture, fixture.oldBase);
+        addTranslations(path);
+        const failing: MangaMigrationFileSystem = {
+            ...defaultMangaMigrationFileSystem,
+            copy: (from, to) => {
+                return from.endsWith('.spanish.translation') ? Promise.reject(new Error('ENOSPC')) : defaultMangaMigrationFileSystem.copy(from, to);
+            }
+        };
+        await expect(migrate(fixture, failing)).resolves.toEqual({ ok: false, reason: 'failed' });
+        expect(filePathOf(fixture, chapterId)).toBe(path);
+        expect(readFileSync(path, 'utf-8')).toBe('cbz-data');
+        expectTranslations(path);
+        expect(existsSync(fixture.newBase)).toBe(false);
+        expect(fixture.saved).toEqual([]);
+    });
+
+    it('never write over a translation that is already in the new place', async () => {
+        const fixture = newFixture();
+        const { path } = addChapter(fixture, fixture.oldBase);
+        addTranslations(path);
+        const taken = join(fixture.newBase, 'One Piece', 'Chapter 1.cbz.spanish.translation');
+        write(taken, 'other');
+        await expect(migrate(fixture)).resolves.toEqual({ ok: false, reason: 'conflict' });
+        expect(readFileSync(taken, 'utf-8')).toBe('other');
+        expectTranslations(path);
+    });
+
+    it.each([
+        ['renaming the folder', false],
+        ['copying it, when it cannot be renamed', true]
+    ])('follow the manga to its new name by %s', async (_name, refusesRename) => {
+        const fixture = newFixture();
+        const { chapterId, path } = addChapter(fixture, fixture.oldBase);
+        addTranslations(path);
+        const files: MangaMigrationFileSystem = {
+            ...defaultMangaMigrationFileSystem,
+            rename: (from, to) => {
+                if (refusesRename) {
+                    throw new Error('EXDEV');
+                }
+                defaultMangaMigrationFileSystem.rename(from, to);
+            }
+        };
+        const [manga] = fixture.db.list();
+        const newFolder = join(fixture.oldBase, 'Two Piece');
+        await expect(renameMangaFolder({ db: fixture.db, files, platform: process.platform, manga: manga!, currentFolder: join(fixture.oldBase, 'One Piece'), newFolder })).resolves.toEqual({ ok: true });
+        expect(filePathOf(fixture, chapterId)).toBe(join(newFolder, 'Chapter 1.cbz'));
+        expectTranslations(join(newFolder, 'Chapter 1.cbz'));
+        expect(readdirSync(fixture.oldBase)).toEqual(['Two Piece']);
+    });
+});

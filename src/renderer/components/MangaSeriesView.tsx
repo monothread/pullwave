@@ -5,11 +5,11 @@ import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { useTranslator } from '../i18n/useTranslator';
 import { useMangaStore } from '../store/mangaStore';
 import { TextField } from './fields';
-import { MangaCover } from './MangaCover';
+import { MangaCoverWithPages } from './MangaCoverWithPages';
 import { ConfirmButton } from './ConfirmButton';
 import { MangaGroupChips } from './MangaGroupChips';
 import { NewChaptersBadge } from './MangaLibrary';
-import { downloadedCount, downloadedTotals, newChapterCount, seasonLabel, type MangaLibraryGroup } from './mangaText';
+import { downloadedCount, downloadedTotals, newChapterCount, seasonLabel, type MangaLibraryGroup, pagesOf } from './mangaText';
 import { RowLink } from './RowLink';
 import { SeriesMenu } from './SeriesMenu';
 
@@ -178,7 +178,7 @@ export function MangaSeriesView({ group, onBack, onRenamed }: MangaSeriesViewPro
                         return (
                             <section key={manga.id} className="series__season season-card cover-card row--link" data-testid="manga-season">
                                 <span className="season__cover" data-testid="manga-season-cover">
-                                    <MangaCover url={manga.thumbnailUrl} />
+                                    <MangaCoverWithPages url={manga.thumbnailUrl} pages={pagesOf([manga])} />
                                 </span>
                                 <div className="cover-card__body">
                                     <span className="season__chip" title={seasonLabel(manga, t)}>

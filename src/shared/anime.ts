@@ -375,6 +375,14 @@ export const TRANSLATION_LANGUAGES = [
     'Indonesian'
 ] as const;
 export type TranslationLanguage = (typeof TRANSLATION_LANGUAGES)[number];
+
+export function asTranslationLanguage(value: unknown): TranslationLanguage | null {
+    return (
+        TRANSLATION_LANGUAGES.find((language) => {
+            return language === value;
+        }) ?? null
+    );
+}
 export const DEFAULT_TRANSLATION_LANGUAGE: TranslationLanguage = 'Portuguese (Brazil)';
 
 export interface SubtitleTranslateRequest {

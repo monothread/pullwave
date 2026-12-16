@@ -1458,7 +1458,7 @@ describe('SettingsPanel anime section', () => {
 describe('SettingsPanel manga section', () => {
     it('shows only the manga settings in the manga scope', () => {
         render(<SettingsPanel scope="manga" />);
-        ['FOLDER & FORMAT', 'SOURCES', 'NEW CHAPTERS'].forEach((legend) => {
+        ['FOLDER & FORMAT', 'CHAPTER TRANSLATION (LANGUAGE MODEL)', 'SOURCES', 'NEW CHAPTERS'].forEach((legend) => {
             expect(screen.getByText(legend, { selector: 'legend' })).toBeInTheDocument();
         });
         expect(screen.getByLabelText('Manga folder')).toHaveValue('');
@@ -1498,6 +1498,48 @@ describe('SettingsPanel manga section', () => {
         render(<SettingsPanel scope="manga" />);
         expect(screen.queryByRole('button', { name: 'SAVE SETTINGS' })).not.toBeInTheDocument();
         expect(screen.getByText('Changes are saved automatically.')).toBeInTheDocument();
+    });
+
+    it('saves the language and the provider of the translation of the chapters right away', async () => {
+        render(<SettingsPanel scope="manga" />);
+        fireEvent.change(screen.getByLabelText('Translate the chapters into'), { target: { value: 'Korean' } });
+        await flushPromises();
+        expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, mangaTranslationLanguage: 'Korean' });
+        fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'gemini' } });
+        await flushPromises();
+        expect(mock.api.saveSettings).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, mangaTranslationLanguage: 'Korean', mangaTranslateProvider: 'gemini' });
+    });
+
+    it('keeps the model and the address of each provider when going from one to another, even what was just typed', async () => {
+        render(<SettingsPanel scope="manga" />);
+        const choose = async (provider: string): Promise<void> => {
+            fireEvent.change(screen.getByLabelText('Provider'), { target: { value: provider } });
+            await flushPromises();
+        };
+        const shown = (): Array<string | undefined> => {
+            return ['Model', 'Thinking level', 'Address (optional)'].map((label) => {
+                return (screen.getByLabelText(label) as HTMLInputElement).value;
+            });
+        };
+        await choose('custom');
+        fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'their-model' } });
+        fireEvent.change(screen.getByLabelText('Address (optional)'), { target: { value: 'https://service.example/v1' } });
+        await choose('openai');
+        expect(shown()).toEqual(['', 'default', '']);
+        fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-x' } });
+        fireEvent.change(screen.getByLabelText('Thinking level'), { target: { value: 'low' } });
+        await choose('custom');
+        expect(shown()).toEqual(['their-model', 'default', 'https://service.example/v1']);
+        await choose('subtitles');
+        await choose('openai');
+        expect(shown()).toEqual(['gpt-x', 'low', '']);
+        expect(mock.api.saveSettings).toHaveBeenLastCalledWith({
+            ...DEFAULT_SETTINGS,
+            mangaTranslateProvider: 'openai',
+            mangaTranslateModel: 'gpt-x',
+            mangaTranslateThinkingLevel: 'low',
+            mangaTranslateSetups: { custom: { model: 'their-model', thinkingLevel: 'default', baseUrl: 'https://service.example/v1' }, openai: { model: 'gpt-x', thinkingLevel: 'low', baseUrl: '' } }
+        });
     });
 
     it('lists the two formats with readable labels', () => {
@@ -2150,7 +2192,7 @@ describe('SettingsPanel order of the blocks', () => {
 
     it('splits the manga settings by subject, orders them so the columns end close to each other, and puts the disk space last', async () => {
         render(<SettingsPanel scope="manga" />);
-        expect(blockTitles()).toEqual(['FOLDER & FORMAT', 'NEW CHAPTERS', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']);
+        expect(blockTitles()).toEqual(['FOLDER & FORMAT', 'NEW CHAPTERS', 'CHAPTER TRANSLATION (LANGUAGE MODEL)', 'SOURCES', 'Extension stores', 'Status of the programs', 'DIAGNOSTICS', 'DISK SPACE']);
         const block = (title: string): HTMLElement => {
             return screen.getByText(title, { selector: 'legend' }).parentElement as HTMLElement;
         };

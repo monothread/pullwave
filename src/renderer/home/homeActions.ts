@@ -50,6 +50,13 @@ export function openSubtitleJobs(): void {
     });
 }
 
+export function openMangaTranslations(): void {
+    batchNavigation(() => {
+        useAppStore.getState().setTab('manga');
+        useMangaStore.getState().openTranslations();
+    });
+}
+
 export function openActiveDownload(kind: ActiveDownloadKind): void {
     if (kind === 'video') {
         showQueue();

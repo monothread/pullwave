@@ -1,4 +1,5 @@
-import { createCoverHandler, createIconHandler, createMangaProtocolHandler, createPageHandler, parseCoverUrl, parsePageUrl } from '@main/services/manga/mangaPageProtocol';
+import { translatedPageUrl } from '@shared/mangaTranslation';
+import { createCoverHandler, createIconHandler, createMangaProtocolHandler, createPageHandler, parseCoverUrl, parsePageUrl, createTranslationHandler, parseTranslationUrl } from '@main/services/manga/mangaPageProtocol';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
 
@@ -205,7 +206,7 @@ describe('createMangaProtocolHandler', () => {
         }), read: vi.fn(() => {
             return Promise.resolve(PNG);
         }) };
-        const handle = createMangaProtocolHandler(pages, covers, icons);
+        const handle = createMangaProtocolHandler(pages, covers, icons, { read: vi.fn() });
         expect((await handle(new Request('pullwave-manga://cover/3?v=x'))).status).toBe(200);
         expect(covers.fileOf).toHaveBeenCalledWith(3);
         expect(pages.fileOf).not.toHaveBeenCalled();
@@ -288,10 +289,57 @@ describe('createIconHandler', () => {
         }), read: vi.fn(() => {
             return Promise.resolve(PNG);
         }) };
-        const handle = createMangaProtocolHandler(pages, covers, icons);
+        const handle = createMangaProtocolHandler(pages, covers, icons, { read: vi.fn() });
         expect((await handle(new Request(`pullwave-manga://icon/${KEY}`))).status).toBe(200);
         expect(icons.fileOf).toHaveBeenCalledWith(KEY);
         expect(pages.fileOf).not.toHaveBeenCalled();
         expect(covers.fileOf).not.toHaveBeenCalled();
+    });
+});
+
+describe('the translated pages', () => {
+    const ADDRESS = translatedPageUrl(4, 'Portuguese (Brazil)', { index: 2, savedAt: 77 });
+
+    it('have an address that names the chapter, the language, the page and when it was saved', () => {
+        expect(ADDRESS).toBe('pullwave-manga://translation/4/Portuguese%20(Brazil)/2?v=77');
+        expect(parseTranslationUrl(ADDRESS)).toEqual({ chapterId: 4, language: 'Portuguese (Brazil)', index: 2 });
+    });
+
+    it.each([
+        ['another scheme', 'https://translation/4/Spanish/2'],
+        ['another host', 'pullwave-manga://page/4/Spanish/2'],
+        ['an unknown language', 'pullwave-manga://translation/4/Klingon/2'],
+        ['a path that climbs', 'pullwave-manga://translation/4/..%2F..%2Fx/2'],
+        ['a broken escape', 'pullwave-manga://translation/4/%E0%A4%A/2'],
+        ['a page that is not a number', 'pullwave-manga://translation/4/Spanish/x'],
+        ['a page that is too far', 'pullwave-manga://translation/4/Spanish/5000'],
+        ['nothing like an address', 'nope']
+    ])('are refused with %s', (_name, url) => {
+        expect(parseTranslationUrl(url)).toBeNull();
+    });
+
+    it('are served as PNG and never kept, so a page translated again shows at once', async () => {
+        const read = vi.fn(() => {
+            return Promise.resolve(PNG);
+        });
+        const none = { fileOf: vi.fn(), read: vi.fn() };
+        const response = await createMangaProtocolHandler(none, none, none, { read })(new Request(ADDRESS));
+        expect(response.status).toBe(200);
+        expect(response.headers.get('Content-Type')).toBe('image/png');
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(PNG);
+        expect(read).toHaveBeenCalledWith({ chapterId: 4, language: 'Portuguese (Brazil)', index: 2 });
+        expect(none.fileOf).not.toHaveBeenCalled();
+    });
+
+    it('answer 404 when there is none, and 400 when the address is not one', async () => {
+        const handle = createTranslationHandler({
+            read: () => {
+                return Promise.reject(new Error('gone'));
+            }
+        });
+        expect((await handle(new Request(ADDRESS))).status).toBe(404);
+        expect((await handle(new Request('pullwave-manga://translation/4/Klingon/2'))).status).toBe(400);
     });
 });

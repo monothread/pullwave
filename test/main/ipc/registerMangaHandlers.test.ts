@@ -1,4 +1,5 @@
 import type { LibraryManga, MangaChapter, MangaCheckResponse, MangaCheckState, MangaSource, MangaUpdateEntry, ReadingEntry, MangaDetails, MangaDetailsWithChapters, MangaJob, MangaMigrationResponse, MangaResult, MangaRetitleResponse, MangaSourceMigrationResponse, MangaStatusInfo } from '@shared/manga';
+import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
 import { IPC } from '@shared/constants';
 import { registerMangaHandlers, type MangaHandlerDependencies } from '@main/ipc/registerMangaHandlers';
 import type { IpcMainLike } from '@main/ipc/registerHandlers';
@@ -101,10 +102,16 @@ const MANGA_CHANNELS = [
     IPC.mangaRecordReading,
     IPC.mangaReadingHistory,
     IPC.mangaRemoveReading,
-    IPC.mangaClearReading
+    IPC.mangaClearReading,
+    IPC.mangaTranslateStart,
+    IPC.mangaTranslateCancel,
+    IPC.mangaTranslationJobs,
+    IPC.mangaTranslations
 ].sort();
 
 const BASE = 'http://127.0.0.1:4321';
+const TRANSLATION: MangaChapterTranslation = { chapterId: 3, language: 'Portuguese (Brazil)', pages: [{ index: 0, savedAt: 5 }], complete: true };
+const TRANSLATION_JOB: MangaTranslationJob = { chapterId: 4, language: 'Portuguese (Brazil)', status: 'running', pagesDone: 1, pageCount: 9, kept: 0, download: null, reason: null };
 const READY_STATUS: MangaStatusInfo = { supported: true, tool: null, helper: null, helperProblem: null, helperExternal: false, server: 'running', serverError: null };
 
 function chapter(remoteId: number): MangaChapter {
@@ -245,6 +252,22 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
             return Promise.resolve({ ok: false as const, reason: 'not-installed' as const, message: null });
         })
     };
+    const translations = {
+        list: vi.fn((): Promise<MangaChapterTranslation[]> => {
+            return Promise.resolve([TRANSLATION]);
+        }),
+        jobs: vi.fn((): MangaTranslationJob[] => {
+            return [];
+        }),
+        isTranslating: vi.fn<MangaHandlerDependencies['translations']['isTranslating']>(() => {
+            return false;
+        }),
+        start: vi.fn((): MangaTranslateStart => {
+            return { ok: true };
+        }),
+        cancel: vi.fn(),
+        forget: vi.fn()
+    };
     const coverRequests: string[] = [];
     const checks: Array<number | null> = [];
     const presented: Array<string | null> = [];
@@ -267,6 +290,7 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
     });
     const deps: MangaHandlerDependencies = {
         service,
+        translations,
         updates,
         covers,
         icons,
@@ -307,7 +331,7 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
     };
     const ipc = makeIpc();
     registerMangaHandlers(ipc.ipcMain, deps);
-    return { ...ipc, db, queue, service, reader, repair: fakeRepair, downloads, removedFiles, opened, sites, libraryChanges, entryChanges, folderRenames, updates, covers, coverRequests, checks, presented };
+    return { ...ipc, db, queue, service, reader, repair: fakeRepair, downloads, removedFiles, opened, sites, libraryChanges, entryChanges, folderRenames, updates, translations, covers, coverRequests, checks, presented };
 }
 
 afterEach(() => {
@@ -335,6 +359,10 @@ describe('registerMangaHandlers', () => {
         expect(ipc.call(IPC.mangaHelperUpdate)).toEqual({ ok: false, reason: 'unsupported', message: null });
         expect(ipc.call(IPC.mangaHealth)).toEqual({ server: { state: 'not-installed', version: null, message: null, external: false }, helper: null });
         expect(ipc.call(IPC.mangaRestartPrograms)).toEqual({ server: { state: 'not-installed', version: null, message: null, external: false }, helper: null });
+        expect(ipc.call(IPC.mangaTranslateStart, 3)).toEqual({ ok: false, reason: 'missing' });
+        expect(ipc.call(IPC.mangaTranslateCancel, 3)).toBeUndefined();
+        expect(ipc.call(IPC.mangaTranslationJobs)).toEqual([]);
+        expect(ipc.call(IPC.mangaTranslations)).toEqual([]);
         expect(ipc.call(IPC.mangaUpdates)).toEqual([]);
         expect(ipc.call(IPC.mangaReadingHistory)).toEqual([]);
         expect(ipc.call(IPC.mangaCheckNew)).toEqual(unsupported);
@@ -1950,5 +1978,84 @@ describe('importing a manga library', () => {
             pageCount: 5
         });
         expect(forged).toBeNull();
+    });
+});
+
+describe('the translation of chapters', () => {
+    it('starts and cancels the translation of a chapter, and lists what there is', async () => {
+        const context = setup();
+        context.translations.jobs.mockReturnValue([TRANSLATION_JOB]);
+        expect(context.call(IPC.mangaTranslateStart, 3)).toEqual({ ok: true });
+        expect(context.translations.start).toHaveBeenCalledWith(3, false, null);
+        context.call(IPC.mangaTranslateStart, 3, true);
+        expect(context.translations.start).toHaveBeenLastCalledWith(3, true, null);
+        context.call(IPC.mangaTranslateStart, 3, false, 'French');
+        expect(context.translations.start).toHaveBeenLastCalledWith(3, false, 'French');
+        context.call(IPC.mangaTranslateStart, 3, 'yes', 'Klingon');
+        expect(context.translations.start).toHaveBeenLastCalledWith(3, false, null);
+        context.call(IPC.mangaTranslateCancel, 3);
+        expect(context.translations.cancel).toHaveBeenCalledWith(3);
+        await expect(context.call(IPC.mangaTranslations)).resolves.toEqual([TRANSLATION]);
+        expect(context.call(IPC.mangaTranslationJobs)).toEqual([TRANSLATION_JOB]);
+    });
+
+    it.each([['3'], [0], [-1], [1.5], [null], [undefined]])('does nothing with a chapter that is not an id (%s)', (chapterId) => {
+        const context = setup();
+        expect(context.call(IPC.mangaTranslateStart, chapterId)).toEqual({ ok: false, reason: 'missing' });
+        context.call(IPC.mangaTranslateCancel, chapterId);
+        expect(context.translations.start).not.toHaveBeenCalled();
+        expect(context.translations.cancel).not.toHaveBeenCalled();
+    });
+
+    it('does not move the folder, rename the manga nor change its source while a chapter is being translated', async () => {
+        const migrate = vi.fn(() => {
+            return Promise.resolve<MangaMigrationResponse>({ ok: false, reason: 'cancelled' });
+        });
+        const context = setup({ migrate });
+        const manga = context.db.upsertManga(REQUEST.manga);
+        const first = context.db.ensureChapter(manga.id, chapter(1));
+        context.translations.jobs.mockReturnValue([TRANSLATION_JOB]);
+        context.translations.isTranslating.mockReturnValue(true);
+        await expect(context.call(IPC.mangaMigrateFolder)).resolves.toEqual({ ok: false, reason: 'busy' });
+        expect(migrate).not.toHaveBeenCalled();
+        await expect(context.call(IPC.mangaRetitle, { mangaId: manga.id, title: 'Two Piece' })).resolves.toEqual({ ok: false, reason: 'busy' });
+        expect(context.folderRenames).toEqual([]);
+        const target = { ...REQUEST, manga: { ...REQUEST.manga, sourceId: '999', remoteId: 70 }, details: null };
+        await expect(context.call(IPC.mangaMigrateSource, { mangaId: manga.id, target })).resolves.toEqual({ ok: false, reason: 'busy' });
+        expect(context.translations.isTranslating).toHaveBeenCalledWith([first.id]);
+    });
+
+    it('does not start a translation while the folder is being moved', async () => {
+        let finish: (response: MangaMigrationResponse) => void = () => {
+            return undefined;
+        };
+        const context = setup({
+            migrate: () => {
+                return new Promise((resolve) => {
+                    finish = resolve;
+                });
+            }
+        });
+        const moving = context.call(IPC.mangaMigrateFolder);
+        expect(context.call(IPC.mangaTranslateStart, 3)).toEqual({ ok: false, reason: 'moving' });
+        expect(context.translations.start).not.toHaveBeenCalled();
+        finish({ ok: false, reason: 'cancelled' });
+        await moving;
+        expect(context.call(IPC.mangaTranslateStart, 3)).toEqual({ ok: true });
+    });
+
+    it('forgets the translation of a chapter whose download is removed, and of every chapter of a removed manga', () => {
+        const context = setup();
+        const manga = context.db.upsertManga(REQUEST.manga);
+        const first = context.db.ensureChapter(manga.id, chapter(1));
+        const second = context.db.ensureChapter(manga.id, chapter(2));
+        context.db.markDone(first.id, '/m/One Piece/Chapter 1.cbz', 10, 3);
+        context.call(IPC.mangaRemoveDownload, second.id);
+        expect(context.translations.forget).not.toHaveBeenCalled();
+        context.call(IPC.mangaRemoveDownload, first.id);
+        expect(context.translations.forget).toHaveBeenCalledWith([first.id]);
+        context.call(IPC.mangaRemoveManga, manga.id);
+        const forgotten = context.translations.forget.mock.lastCall?.[0] as number[];
+        expect([...forgotten].sort()).toEqual([first.id, second.id]);
     });
 });

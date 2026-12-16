@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path';
 import { isAnimeSupported, MAX_SUBTITLE_BYTES, type AnimeScheduleRequest, type AutoTranslateOffReason, type SubtitleGenerateResponse, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { resolveLanguage } from '@shared/i18n';
-import { LLM_PROVIDERS, SPEECH_PART_SECONDS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
+import { SPEECH_PART_SECONDS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
+import { subtitleModelOf } from '@shared/translationModel';
 import type { Settings } from '@shared/types';
 import type { AnimeHandlerDependencies } from './ipc/registerAnimeHandlers';
 import { AniClearance, type SiteClearance } from './services/aniClearance';
@@ -37,14 +38,15 @@ import { createFfmpegRunner, type AudioFiles, type FfmpegRunner } from './servic
 import { checkLibraryAudio, videoHasAudio } from './services/audioCheck';
 import { repairLibraryEpisodes } from './services/episodeRepair';
 import { repairImageHeader } from './services/imageHeaderRepair';
-import { completeWithLlm, type LlmFetch } from './services/llmProviders';
+import { createLlmAccess } from './services/llmAccess';
+import type { LlmFetch } from './services/llmProviders';
 import { transcribeWithGeminiTranscribe } from './services/geminiTranscribe';
 import { transcribeTextWithSpeechService, transcribeWithSpeechService } from './services/speechProviders';
 import { estimateSubtitleGeneration, generateEpisodeSubtitle, generationSetupGap, type SpeechAccess } from './services/subtitleGeneration';
 import { SubtitleGenerationQueue } from './services/subtitleGenerationQueue';
 import { decodeSubtitle, readLimited } from './services/subtitleText';
 import { checkSubtitles } from './services/subtitleCheck';
-import { canBeTranslated, estimateSubtitleTranslation, translateEpisodeSubtitle, type LlmAccess } from './services/subtitleTranslation';
+import { canBeTranslated, estimateSubtitleTranslation, translateEpisodeSubtitle } from './services/subtitleTranslation';
 import { createTranslatedBatches } from './services/subtitleTranslator';
 import { SubtitleTranslationQueue } from './services/subtitleTranslationQueue';
 import { defaultSubtitleFileSystem, deleteTranslatedSubtitle, importSubtitle, listSubtitleFiles, listSubtitleTracks, nameDownloadedSubtitles, normalizeDownloadedSubtitles, resolveSubtitlePath, type SubtitleFileSystem } from './services/subtitleFiles';
@@ -307,34 +309,13 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             return subtitleContext.resolve({ title: anime.series ?? anime.title, anilistId: db.getAnilistId(anime.id) }, signal);
         };
     };
-    const llmAccess = (): LlmAccess => {
-        const settings = options.getSettings();
-        const token = options.getLlmToken?.(settings.translateProvider) ?? null;
-        if (token === null) {
-            return { ok: false, reason: 'no-token' };
-        }
-        if (settings.translateModel.length === 0) {
-            return { ok: false, reason: 'no-model' };
-        }
-        if (settings.translateBaseUrl.length === 0 && LLM_PROVIDERS[settings.translateProvider].defaultBaseUrl.length === 0) {
-            return { ok: false, reason: 'no-address' };
-        }
-        return {
-            ok: true,
-            ask: (system, user, signal) => {
-                return completeWithLlm({
-                    provider: settings.translateProvider,
-                    baseUrl: settings.translateBaseUrl,
-                    model: settings.translateModel,
-                    thinkingLevel: settings.translateThinkingLevel,
-                    token,
-                    system,
-                    user,
-                    signal
-                }, options.llmFetch);
-            }
-        };
-    };
+    const llmAccess = createLlmAccess({
+        getModel: () => {
+            return subtitleModelOf(options.getSettings());
+        },
+        getToken: options.getLlmToken,
+        fetchImpl: options.llmFetch
+    });
     const translatedBatches = createTranslatedBatches();
     const translations = new SubtitleTranslationQueue({
         run: (request, onProgress, signal): Promise<SubtitleTranslateResponse> => {

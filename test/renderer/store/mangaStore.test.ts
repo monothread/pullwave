@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useFxStore } from '@renderer/fx/fxStore';
 import { DEFAULT_SETTINGS } from '@shared/constants';
-import type { LibraryManga, MangaError, MangaFilter } from '@shared/manga';
+import type { LibraryManga, MangaError, MangaFilter, MangaSummary } from '@shared/manga';
+import type { MangaChapterTranslation, MangaTranslationJob } from '@shared/mangaTranslation';
 import { useAppStore } from '@renderer/store/appStore';
 import { DEFAULT_SORT_PREFS, SORT_PREFS_STORAGE_KEY, useSortPrefsStore } from '@renderer/store/sortPrefsStore';
 import { DONE_JOB_LINGER_MS, UPDATE_ALL_KEY, upsertMangaJob, useMangaStore } from '@renderer/store/mangaStore';
@@ -70,7 +71,7 @@ describe('mangaStore init', () => {
         expect(mock.api.manga.checkState).toHaveBeenCalledTimes(1);
         expect(mock.api.manga.status).toHaveBeenCalledTimes(2);
         unsubscribe();
-        expect(mock.unsubscribers).toHaveLength(10);
+        expect(mock.unsubscribers).toHaveLength(12);
         mock.unsubscribers.forEach((fn) => {
             expect(fn).toHaveBeenCalledTimes(1);
         });
@@ -551,6 +552,30 @@ describe('mangaStore status and views', () => {
         state().setView('extensions');
         expect(state().view).toBe('extensions');
     });
+
+    it('closes the reader in one change when another screen of the section is shown', () => {
+        const reader = { ...initialManga.reader, status: 'ready' as const };
+        const changes: string[] = [];
+        const stop = useMangaStore.subscribe((now) => {
+            changes.push(`${now.view} ${now.reader.status}`);
+        });
+        [
+            () => {
+                state().openDownloads();
+            },
+            () => {
+                state().openTranslations();
+            },
+            () => {
+                state().setView('updates');
+            }
+        ].forEach((leave) => {
+            useMangaStore.setState({ view: 'library', reader });
+            leave();
+        });
+        stop();
+        expect(changes).toEqual(['library ready', 'downloads closed', 'library ready', 'downloads closed', 'library ready', 'updates closed']);
+    });
 });
 
 describe('mangaStore browsing', () => {
@@ -865,6 +890,47 @@ describe('mangaStore opening a manga', () => {
         await opening;
         expect(mock.api.manga.details).toHaveBeenCalledWith(7);
         expect(state().selection).toMatchObject({ status: 'ready', details: makeDetails(), chapters, error: null });
+    });
+
+    describe('and learning how many pages it has', () => {
+        const other = makeSummary({ remoteId: 8, title: 'Bleach' });
+        const sameIdElsewhere = makeSummary({ sourceId: '999' });
+
+        function showLists(): void {
+            const result = (id: string, items: MangaSummary[]) => {
+                return { source: makeSource({ id }), status: 'found' as const, items, error: null };
+            };
+            useMangaStore.setState({
+                browse: { ...state().browse, items: [makeSummary(), other] },
+                search: { ...state().search, results: [result('123', [other, makeSummary()]), result('999', [sameIdElsewhere])] }
+            });
+        }
+
+        it('writes them in the lists that show it, and only in it', async () => {
+            showLists();
+            mock.api.manga.details.mockResolvedValue({ ok: true, value: { details: makeDetails({ pages: 110 }), chapters } });
+            await state().openManga(makeSummary());
+            expect(state().browse.items).toEqual([makeSummary({ pages: 110 }), other]);
+            expect(
+                state().search.results.map(({ items }) => {
+                    return items;
+                })
+            ).toEqual([[other, makeSummary({ pages: 110 })], [sameIdElsewhere]]);
+        });
+
+        it('leaves the lists as they are when they are not known or did not change', async () => {
+            showLists();
+            const { browse, search } = state();
+            mock.api.manga.details.mockResolvedValue({ ok: true, value: { details: makeDetails(), chapters } });
+            await state().openManga(makeSummary());
+            expect(state().browse).toBe(browse);
+            expect(state().search).toBe(search);
+            mock.api.manga.details.mockResolvedValue({ ok: true, value: { details: makeDetails({ pages: 110 }), chapters } });
+            await state().openManga(makeSummary());
+            const { items } = state().browse;
+            await state().openManga(makeSummary());
+            expect(state().browse.items).toBe(items);
+        });
     });
 
     it('shows the error when the manga cannot be read', async () => {
@@ -3722,5 +3788,110 @@ describe('mangaStore recordReading in-memory update and importLibrary', () => {
         mock.api.manga.importLibrary.mockResolvedValueOnce({ ok: false, reason: 'cancelled' });
         await state().importLibrary();
         expect(useAppStore.getState().notice).toBeNull();
+    });
+});
+
+describe('mangaStore translations', () => {
+    const JOB: MangaTranslationJob = { chapterId: 5, language: 'Spanish', status: 'running', pagesDone: 1, pageCount: 4, kept: 0, download: null, reason: null };
+    const TRANSLATION: MangaChapterTranslation = { chapterId: 5, language: 'Spanish', pages: [{ index: 0, savedAt: 1 }], complete: false };
+
+    async function start(): Promise<void> {
+        mock.api.manga.status.mockResolvedValue(makeMangaStatus());
+        await state().init();
+    }
+
+    it('reads what is translated, and what is being translated, when it starts', async () => {
+        mock.api.manga.translations.mockResolvedValue([TRANSLATION]);
+        mock.api.manga.translationJobs.mockResolvedValue([JOB]);
+        await start();
+        expect(state().translations).toEqual([TRANSLATION]);
+        expect(state().translationJobs).toEqual([JOB]);
+    });
+
+    it('keeps one translation for each chapter and language', async () => {
+        await start();
+        const other: MangaChapterTranslation = { ...TRANSLATION, language: 'French' };
+        const complete: MangaChapterTranslation = { ...TRANSLATION, complete: true };
+        [TRANSLATION, other, complete].forEach((translation) => {
+            mock.emitMangaTranslation(translation);
+        });
+        expect(state().translations).toEqual([other, complete]);
+    });
+
+    it('keeps the job while it goes, and says how it ended', async () => {
+        await start();
+        mock.emitMangaTranslationJob({ ...JOB, status: 'queued' });
+        mock.emitMangaTranslationJob(JOB);
+        expect(state().translationJobs).toEqual([JOB]);
+        mock.emitMangaTranslationJob({ ...JOB, status: 'done' });
+        expect(state().translationJobs).toEqual([]);
+        mock.emitMangaTranslationJob({ ...JOB, status: 'done', kept: 3 });
+        mock.emitMangaTranslationJob({ ...JOB, status: 'error', reason: 'disk' });
+        expect(state().translationJobs).toEqual([{ ...JOB, status: 'error', reason: 'disk' }]);
+        mock.emitMangaTranslationJob({ ...JOB, status: 'queued' });
+        expect(state().translationJobs).toEqual([{ ...JOB, status: 'queued' }]);
+        mock.emitMangaTranslationJob({ ...JOB, status: 'cancelled', reason: 'cancelled' });
+        expect(state().translationJobs).toEqual([]);
+        expect(toasts()).toEqual([
+            'The chapter was translated.',
+            'The chapter was translated. 3 balloon(s) kept the original text because the translation did not fit.',
+            'The translated page could not be saved. Check the free space on the disk.'
+        ]);
+    });
+
+    it('asks for a translation, saying why it did not start', async () => {
+        await state().translateChapter(5);
+        expect(mock.api.manga.translateChapter).toHaveBeenCalledWith(5, false, null);
+        expect(toasts()).toEqual([]);
+        await state().translateChapter(5, true);
+        expect(mock.api.manga.translateChapter).toHaveBeenLastCalledWith(5, true, null);
+        mock.api.manga.translateChapter.mockResolvedValue({ ok: false, reason: 'no-model' });
+        await state().translateChapter(5);
+        expect(toasts()).toEqual(['No model is set for the translation. Choose one in the manga settings.']);
+    });
+
+    it('goes to the downloads, out of the reader, once a translation starts, and back to where it was', async () => {
+        useMangaStore.setState({ view: 'library', reader: { ...state().reader, status: 'ready', mangaTitle: 'One Piece' } });
+        await state().translateChapter(5);
+        expect(state().view).toBe('downloads');
+        expect(state().reader.status).toBe('closed');
+        state().closeDownloads();
+        expect(state().view).toBe('library');
+    });
+
+    it('stays where it is when the translation does not start', async () => {
+        mock.api.manga.translateChapter.mockResolvedValue({ ok: false, reason: 'busy' });
+        useMangaStore.setState({ view: 'library', reader: { ...state().reader, status: 'ready', mangaTitle: 'One Piece' } });
+        await state().translateChapter(5);
+        expect(state().view).toBe('library');
+        expect(state().reader.status).toBe('ready');
+    });
+
+    it('keeps the order of the jobs while they go on, and removes a failed one when asked', async () => {
+        await start();
+        mock.emitMangaTranslationJob(JOB);
+        mock.emitMangaTranslationJob({ ...JOB, chapterId: 6 });
+        mock.emitMangaTranslationJob({ ...JOB, pagesDone: 2 });
+        expect(state().translationJobs).toEqual([{ ...JOB, pagesDone: 2 }, { ...JOB, chapterId: 6 }]);
+        state().dismissTranslation(5);
+        expect(state().translationJobs).toEqual([{ ...JOB, chapterId: 6 }]);
+    });
+
+    it('cancels a translation, and chooses between the original and the translation', async () => {
+        await state().cancelTranslation(5);
+        expect(mock.api.manga.cancelTranslation).toHaveBeenCalledWith(5);
+        expect(state().showTranslation).toBe(true);
+        state().setShowTranslation(false);
+        expect(state().showTranslation).toBe(false);
+    });
+
+    it('reads the translations again when the library changes, so the ones of a removed chapter go', async () => {
+        mock.api.manga.translations.mockResolvedValueOnce([TRANSLATION]);
+        await start();
+        expect(state().translations).toEqual([TRANSLATION]);
+        mock.emitMangaLibraryChanged();
+        await vi.waitFor(() => {
+            expect(state().translations).toEqual([]);
+        });
     });
 });

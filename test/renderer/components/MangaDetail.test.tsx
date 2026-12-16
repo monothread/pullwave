@@ -1714,3 +1714,42 @@ describe('MangaDetail with many chapters', () => {
         return `${manga.sourceId}:${String(manga.remoteId)}`;
     }
 });
+
+describe('MangaDetail translating a chapter', () => {
+    function openWith(status: 'done' | 'incomplete' | 'queued', lang = 'ja'): void {
+        useMangaStore.setState((state) => {
+            return { library: [makeLibraryManga([makeChapterRecord({ id: 5, remoteId: 11, status })])], browse: { ...state.browse, sourcesStatus: 'ready', sources: [makeSource({ id: '123', lang })] } };
+        });
+        open();
+        render(<MangaDetail />);
+    }
+
+    it.each(['done', 'incomplete'] as const)('is offered for a chapter that is on the disk (%s)', async (status) => {
+        const user = userEvent.setup();
+        openWith(status);
+        await user.click(screen.getByRole('button', { name: 'TRANSLATE: Romance Dawn' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'TRANSLATE' }));
+        expect(mock.api.manga.translateChapter).toHaveBeenCalledWith(5, false, null);
+    });
+
+    it('is not offered when the source of the manga is already in the language of the translation', () => {
+        openWith('done', 'en');
+        expect(screen.getByRole('button', { name: 'Remove download: Romance Dawn' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^TRANSLATE/ })).not.toBeInTheDocument();
+    });
+
+    it('is not offered for a chapter that is not, nor outside the library', () => {
+        openWith('queued');
+        expect(screen.queryByRole('button', { name: /^TRANSLATE/ })).not.toBeInTheDocument();
+        act(() => {
+            useMangaStore.setState({ library: [makeLibraryManga([makeChapterRecord({ id: 5, remoteId: 11, status: 'done' })])], selectionFrom: 'browse' });
+        });
+        expect(screen.queryByRole('button', { name: /^TRANSLATE/ })).not.toBeInTheDocument();
+    });
+
+    it('can be done again for a chapter that is translated', () => {
+        useMangaStore.setState({ translations: [{ chapterId: 5, language: 'English', pages: [], complete: true }] });
+        openWith('done');
+        expect(screen.getByRole('button', { name: 'TRANSLATE AGAIN: Romance Dawn' })).toBeInTheDocument();
+    });
+});

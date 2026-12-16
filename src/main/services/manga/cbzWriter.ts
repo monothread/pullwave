@@ -1,6 +1,7 @@
-import { createWriteStream, renameSync, rmSync } from 'node:fs';
+import { createWriteStream, rmSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { ZipFile } from 'yazl';
+import { renameWhenFree } from '../patientRename';
 
 export interface CbzEntry {
     name: string;
@@ -11,12 +12,12 @@ const ENTRY_DATE = new Date(Date.UTC(1980, 0, 1));
 const TEXT_ENTRY = /\.xml$/i;
 
 export interface CbzDependencies {
-    rename: (from: string, to: string) => void;
+    rename: (from: string, to: string) => void | Promise<void>;
     remove: (path: string) => void;
 }
 
 const DEFAULT_DEPENDENCIES: CbzDependencies = {
-    rename: renameSync,
+    rename: renameWhenFree,
     remove: (path) => {
         rmSync(path, { force: true });
     }
@@ -37,13 +38,13 @@ export async function writeCbz(
         zip.addBuffer(Buffer.from(file.content, 'utf-8'), file.name, { mtime: ENTRY_DATE, compress: true });
     });
     const unreadable = new Promise<never>((_resolve, reject) => {
-        zip.once('error', reject);
+        zip.on('error', reject);
     });
     zip.end();
     const file = createWriteStream(temporaryPath);
     try {
         await Promise.race([pipeline(zip.outputStream, file), unreadable]);
-        dependencies.rename(temporaryPath, outputPath);
+        await dependencies.rename(temporaryPath, outputPath);
     } catch (error) {
         if (!file.closed) {
             await new Promise<void>((resolve) => {

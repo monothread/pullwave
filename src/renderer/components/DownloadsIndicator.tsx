@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { openActiveDownload, openSubtitleJobs } from '../home/homeActions';
+import { openActiveDownload, openMangaTranslations, openSubtitleJobs } from '../home/homeActions';
 import { activeTotal, type ActiveDownloadKind } from '../home/homeData';
+import { isMangaTranslationActive } from '@shared/mangaTranslation';
 import { useActiveCounts } from '../hooks/useActiveCounts';
+import { useShownTranslations } from '../hooks/useShownTranslations';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { useMangaStore } from '../store/mangaStore';
@@ -32,6 +34,9 @@ export function DownloadsIndicator() {
     const animeSupported = useAnimeStore((state) => {
         return state.status.supported;
     });
+    const animeActivities = useAnimeStore((state) => {
+        return state.subtitleJobs.length;
+    });
     const subtitleJobs = useAnimeStore((state) => {
         let count = 0;
         state.subtitleJobs.forEach((activity) => {
@@ -45,10 +50,14 @@ export function DownloadsIndicator() {
         return state.status.supported;
     });
     const active = useActiveCounts();
+    const translations = useShownTranslations();
+    const translating = translations.filter(({ job }) => {
+        return isMangaTranslationActive(job);
+    }).length;
     const counts = useMemo(() => {
         return { video: activeTotal(active.video), anime: activeTotal(active.anime), manga: activeTotal(active.manga) };
     }, [active]);
-    const total = counts.video + counts.anime + counts.manga + subtitleJobs;
+    const total = counts.video + counts.anime + counts.manga + subtitleJobs + translating;
     const kinds = KINDS.filter((kind) => {
         return (kind !== 'anime' || animeSupported) && (kind !== 'manga' || mangaSupported);
     });
@@ -111,13 +120,17 @@ export function DownloadsIndicator() {
                             />
                         );
                     })}
-                    {animeSupported && (
+                    {(animeSupported || mangaSupported) && (
                         <IndicatorRow
                             section={t('downloads.indicator.subtitles')}
-                            count={subtitleJobs}
+                            count={subtitleJobs + translating}
                             onOpen={() => {
                                 setOpen(false);
-                                openSubtitleJobs();
+                                if (animeActivities === 0 && (translations.length > 0 || !animeSupported)) {
+                                    openMangaTranslations();
+                                } else {
+                                    openSubtitleJobs();
+                                }
                             }}
                         />
                     )}

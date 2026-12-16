@@ -236,6 +236,16 @@ export function libraryByExtension(library: readonly LibraryManga[], sources: re
     return byExtension;
 }
 
+export function pagesOf(mangas: readonly Pick<LibraryManga, 'chapters'>[]): number {
+    let pages = 0;
+    mangas.forEach((manga) => {
+        manga.chapters.forEach((chapter) => {
+            pages += hasChapterFile(chapter.status) ? chapter.pageCount : 0;
+        });
+    });
+    return pages;
+}
+
 export function downloadedCount(manga: Pick<LibraryManga, 'chapters'>): number {
     return manga.chapters.filter((chapter) => {
         return chapter.status === 'done';

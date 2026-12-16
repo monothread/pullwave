@@ -63,7 +63,7 @@ export function speechCutsAtPauses(provider: SpeechProviderId): boolean {
     return provider === 'openai';
 }
 
-export const LLM_TOKEN_SLOTS = [...LLM_PROVIDER_IDS, 'speech-openai', 'speech-gemini', 'speech-custom'] as const;
+export const LLM_TOKEN_SLOTS = [...LLM_PROVIDER_IDS, 'speech-openai', 'speech-gemini', 'speech-custom', 'manga-custom'] as const;
 export type LlmTokenSlot = (typeof LLM_TOKEN_SLOTS)[number];
 
 export function isLlmTokenSlot(value: unknown): value is LlmTokenSlot {
@@ -72,6 +72,10 @@ export function isLlmTokenSlot(value: unknown): value is LlmTokenSlot {
 
 export function speechTokenSlot(provider: SpeechProviderId): LlmTokenSlot {
     return `speech-${provider}`;
+}
+
+export function mangaTokenSlot(provider: LlmProviderId): LlmTokenSlot {
+    return provider === 'custom' ? 'manga-custom' : provider;
 }
 
 export type LlmErrorCode = 'INVALID_TOKEN' | 'RATE_LIMITED' | 'QUOTA_EXCEEDED' | 'MODEL_NOT_FOUND' | 'THINKING_LEVEL' | 'NETWORK' | 'BAD_RESPONSE' | 'CANCELLED' | 'NO_TIMESTAMPS';
@@ -102,6 +106,9 @@ export function translationSetupGap(setup: TranslationSetup, hasToken: boolean):
     }
     return null;
 }
+
+export type LlmUserPart = { type: 'text'; text: string } | { type: 'image'; mime: string; base64: string };
+export type LlmUserContent = string | readonly LlmUserPart[];
 
 export type LlmCompletionResult ={ ok: true; text: string } | { ok: false; error: LlmError };
 

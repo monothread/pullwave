@@ -1,10 +1,23 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IPC } from '@shared/constants';
+import type { LlmTokenSlot } from '@shared/llm';
+import { resolveLanguage } from '@shared/i18n/core';
 import { hasChapterFile, isMangaSupported } from '@shared/manga';
+import { mangaTranslationTargetOf } from '@shared/subtitleTarget';
+import { mangaModelOf } from '@shared/translationModel';
 import type { Settings, SiteBrowser } from '@shared/types';
 import type { MangaHandlerDependencies } from './ipc/registerMangaHandlers';
 import { isInsideDirectory } from './services/animeFiles';
+import { createLlmAccess } from './services/llmAccess';
+import type { LlmFetch } from './services/llmProviders';
+import { createModelLoader } from './services/manga/mangaModels';
+import { MangaStudio, type OpenStudioWindow } from './services/manga/mangaStudio';
+import { MangaTranslationQueue } from './services/manga/mangaTranslationQueue';
+import { MangaTranslations } from './services/manga/mangaTranslations';
+import { MangaTranslationStore } from './services/manga/mangaTranslationStore';
+import { MangaTranslationWork } from './services/manga/mangaTranslationWork';
+import { MangaTranslator, pageHash } from './services/manga/mangaTranslator';
 import { MangaChapterDownloader } from './services/manga/mangaChapterDownloader';
 import { MangaDb } from './services/manga/mangaDb';
 import { MangaDownloadQueue } from './services/manga/mangaDownloadQueue';
@@ -50,6 +63,13 @@ export interface MangaRuntimeOptions {
     scanFiles?: MangaScanFileSystem;
     externalBaseUrl?: string | null;
     coverFallbackUrl?: string;
+    systemLocale?: string;
+    getLlmToken?: (slot: LlmTokenSlot) => string | null;
+    llmFetch?: LlmFetch;
+    openStudioWindow?: OpenStudioWindow;
+    bubbleDetectorPath?: string;
+    drawingRestorerPath?: string;
+    onDiagnostic?: (message: string) => void;
     toolDependencies?: Partial<ToolInstallerDependencies>;
     serverDependencies?: Partial<SuwayomiServerDependencies>;
     helperDependencies?: FlareSolverrDockerDependencies;
@@ -368,7 +388,93 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         },
         fetchImpl: options.fetchImpl
     });
+    const llm = createLlmAccess({
+        getModel: () => {
+            return mangaModelOf(options.getSettings());
+        },
+        getToken: options.getLlmToken,
+        fetchImpl: options.llmFetch
+    });
+    const translationStore = new MangaTranslationStore(new MangaTranslationWork(join(root, 'translations')));
+    const modelInstaller = new ToolInstaller({
+        rootDirectory: join(root, 'tools'),
+        onState: (state) => {
+            translationQueue.showDownload(state.status === 'downloading' ? state.percent : null);
+        },
+        ...options.toolDependencies
+    });
+    const studio = new MangaStudio({
+        openWindow: options.openStudioWindow ?? (() => {
+            return Promise.reject(new Error('The page editor is not available'));
+        }),
+        loadDetector: createModelLoader('detector', { installer: modelInstaller, customPath: options.bubbleDetectorPath }),
+        loadRestorer: createModelLoader('restorer', { installer: modelInstaller, customPath: options.drawingRestorerPath })
+    });
+    const translator = new MangaTranslator({
+        sourceOf: (chapterId) => {
+            const path = fileOf(chapterId);
+            const chapter = db.getChapter(chapterId);
+            const manga = chapter === null ? null : db.getManga(chapter.mangaId);
+            if (path === null || chapter === null || manga === null || !existsSync(path)) {
+                return null;
+            }
+            return { path, pageCount: chapter.status === 'incomplete' ? chapter.pageCount : null, manga };
+        },
+        localPages,
+        store: translationStore,
+        studio,
+        llm,
+        overArt: () => {
+            return options.getSettings().mangaTranslateOverArt;
+        },
+        onPageSaved: (translation) => {
+            send(IPC.eventMangaTranslation, translation);
+        }
+    });
+    const translationQueue = new MangaTranslationQueue({
+        translate: (request, onProgress, signal) => {
+            return translator.translate(request, onProgress, signal);
+        },
+        onJobUpdate: (job) => {
+            send(IPC.eventMangaTranslationJob, job);
+            if (job.status === 'error') {
+                options.onDiagnostic?.(`The translation of the manga chapter ${String(job.chapterId)} stopped after ${String(job.pagesDone)} of ${String(job.pageCount)} pages: ${job.reason ?? 'unknown'}`);
+            }
+        },
+        onIdle: () => {
+            studio.close();
+        }
+    });
+    const translations = new MangaTranslations({
+        queue: translationQueue,
+        store: translationStore,
+        llm,
+        chapters: () => {
+            return db.list().flatMap((manga) => {
+                return manga.chapters.flatMap((chapter) => {
+                    return hasChapterFile(chapter.status) && chapter.filePath !== null ? [{ id: chapter.id, path: chapter.filePath }] : [];
+                });
+            });
+        },
+        fileOf,
+        pathExists: existsSync,
+        hashOf: async (chapter, index) => {
+            try {
+                return pageHash(await localPages.read(chapter.path, index));
+            } catch {
+                return null;
+            }
+        },
+        isKnown: (chapterId) => {
+            return db.getChapter(chapterId) !== null;
+        },
+        language: () => {
+            const settings = options.getSettings();
+            return mangaTranslationTargetOf(settings, resolveLanguage(settings.language, options.systemLocale));
+        }
+    });
     const handlers: MangaHandlerDependencies = {
+        translations,
         service,
         updates,
         covers,
@@ -448,6 +554,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 pathSize,
                 onMangaSaved: refreshMetadata
             });
+            await translations.relink();
             return { ok: true, ...summary };
         },
         refreshMetadata,
@@ -557,6 +664,12 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 read: (path) => {
                     return icons.read(path);
                 }
+            },
+            {
+                read: ({ chapterId, language, index }) => {
+                    const path = fileOf(chapterId);
+                    return path === null ? Promise.reject(new Error('The chapter has no file')) : translationStore.overlay({ id: chapterId, path, language }, index);
+                }
             }
         ),
         hasProcessesToEnd: () => {
@@ -572,10 +685,13 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 }
             });
             checker.start();
+            void translations.storeUnfinished();
         },
         shutdown: async () => {
             closed = true;
             checker.stop();
+            translationQueue.cancel(null);
+            studio.close();
             await Promise.all([queue.shutdown(), repair.shutdown(), service.shutdown(), monitor?.stop()]);
         }
     };

@@ -102,6 +102,10 @@ function isKeyOf<Key extends string>(keys: Record<Key, MessageKey>, value: strin
     return Object.hasOwn(keys, value);
 }
 
+export function llmErrorText(code: string, t: Translator): string | null {
+    return isKeyOf(LLM_ERROR_KEYS, code) ? t(LLM_ERROR_KEYS[code]) : null;
+}
+
 export function generateReasonText(reason: string, t: Translator): string {
     const code = reason.split(':', 1)[0] ?? reason;
     if (isKeyOf(LLM_ERROR_KEYS, code)) {

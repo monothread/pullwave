@@ -9,7 +9,7 @@ import { INITIAL_SEARCH, useAnimeStore, type AnimeSelection } from '@renderer/st
 import { useAppStore } from '@renderer/store/appStore';
 import { useCutStore, type CutPreviewState } from '@renderer/store/cutStore';
 import { useExplorerStore } from '@renderer/store/explorerStore';
-import { useMangaStore } from '@renderer/store/mangaStore';
+import { useMangaStore, type ReaderChapter } from '@renderer/store/mangaStore';
 import { makeDetails, makeSource, makeSummary } from '../../helpers/mangaFixtures';
 import { makeAnime } from '../../helpers/animeFixtures';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
@@ -82,7 +82,7 @@ function mount(): { unmount: () => void } {
 }
 
 describe('snapshotKey', () => {
-    const manga: MangaPage = { view: 'browse', previousView: 'browse', sourceId: null, mode: 'popular', settingsOpen: false, selection: null, selectionFrom: 'browse', librarySeries: null, libraryGroup: null };
+    const manga: MangaPage = { view: 'browse', previousView: 'browse', sourceId: null, mode: 'popular', settingsOpen: false, selection: null, selectionFrom: 'browse', librarySeries: null, libraryGroup: null, reader: null };
     const base: NavigationSnapshot = { tab: 'anime', downloadsView: 'queue', toolsMode: 'cut', view: 'library', returnView: 'library', selection: null, libraryFocus: null, librarySeries: null, librarySeason: null, manga };
 
     it('joins the parts that make a page', () => {
@@ -107,6 +107,10 @@ describe('snapshotKey', () => {
             return snapshotKey({ ...base, manga: page });
         });
         expect(new Set([key, ...keys]).size).toBe(10);
+    });
+
+    it('does not change when the reader opens over the page', () => {
+        expect(snapshotKey({ ...base, manga: { ...manga, reader: { status: 'ready', mangaTitle: 'One Piece', chapters: [], index: 0, pages: [], local: false, missing: [], error: null } } })).toBe(snapshotKey(base));
     });
 
     it('does not change when the content of the same manga loads', () => {
@@ -935,6 +939,90 @@ describe('useMouseNavigation', () => {
             mock.api.manga.library.mockClear();
             press(MOUSE_BACK_BUTTON);
             expect(mock.api.manga.library).toHaveBeenCalledTimes(1);
+        });
+
+        describe('with the reader left open for another screen', () => {
+            const CHAPTERS: ReaderChapter[] = [
+                { remoteId: 11, name: 'One', number: 1, libraryChapterId: 5 },
+                { remoteId: 12, name: 'Two', number: 2, libraryChapterId: 6 }
+            ];
+            const reader = () => {
+                return useMangaStore.getState().reader;
+            };
+
+            beforeEach(async () => {
+                mock.api.manga.readPages.mockResolvedValue({ ok: true, value: { pages: ['a', 'b'], local: true, missing: [] } });
+                useAppStore.setState({ tab: 'manga' });
+                useMangaStore.setState({ view: 'library' });
+                mount();
+                await act(async () => {
+                    await useMangaStore.getState().openReader('One Piece', CHAPTERS, 1, false, 'end', makeSummary());
+                });
+                mock.api.manga.readPages.mockClear();
+            });
+
+            it.each([
+                ['the downloads', 'downloads'],
+                ['the translations', 'downloads'],
+                ['the history', 'history']
+            ] as const)('opens it again where it was when coming back from %s, and goes forward again', async (screen, view) => {
+                act(() => {
+                    const { openDownloads, openTranslations, setView: show } = useMangaStore.getState();
+                    ({ 'the downloads': openDownloads, 'the translations': openTranslations, 'the history': () => {
+                        show('history');
+                    } })[screen]();
+                });
+                expect(reader().status).toBe('closed');
+                press(MOUSE_BACK_BUTTON);
+                await vi.waitFor(() => {
+                    expect(reader()).toMatchObject({ status: 'ready', mangaTitle: 'One Piece', chapters: CHAPTERS, index: 1, resume: true, pages: ['a', 'b'], manga: makeSummary() });
+                });
+                expect(reader().entry).toBeUndefined();
+                expect(useMangaStore.getState().view).toBe('library');
+                expect(mock.api.manga.readPages.mock.calls).toEqual([[{ chapterRemoteId: 12, libraryChapterId: 6 }]]);
+                press(MOUSE_FORWARD_BUTTON);
+                expect(reader().status).toBe('closed');
+                expect(useMangaStore.getState().view).toBe(view);
+            });
+
+            it('comes back to it at once from another section, without reading the chapter again', () => {
+                setTab('anime');
+                expect(reader().status).toBe('ready');
+                press(MOUSE_BACK_BUTTON);
+                expect(useAppStore.getState().tab).toBe('manga');
+                expect(reader()).toMatchObject({ status: 'ready', index: 1, resume: true });
+                expect(reader().entry).toBeUndefined();
+                expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+                press(MOUSE_FORWARD_BUTTON);
+                expect(useAppStore.getState().tab).toBe('anime');
+            });
+
+            it('closes it on the next press, and does not go forward once the chapter was opened again by hand', async () => {
+                act(() => {
+                    useMangaStore.getState().openDownloads();
+                });
+                press(MOUSE_BACK_BUTTON);
+                press(MOUSE_BACK_BUTTON);
+                expect(reader().status).toBe('closed');
+                expect(useMangaStore.getState().view).toBe('library');
+                await act(async () => {
+                    await useMangaStore.getState().openReader('One Piece', CHAPTERS, 0);
+                });
+                press(MOUSE_FORWARD_BUTTON);
+                expect(reader()).toMatchObject({ status: 'ready', index: 0 });
+                expect(useMangaStore.getState().view).toBe('library');
+            });
+
+            it('does not open it when the page it goes to was left with it closed', () => {
+                act(() => {
+                    useMangaStore.getState().closeReader();
+                    useMangaStore.getState().openDownloads();
+                });
+                press(MOUSE_BACK_BUTTON);
+                expect(reader().status).toBe('closed');
+                expect(useMangaStore.getState().view).toBe('library');
+                expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+            });
         });
 
         it('closes the reader first: going back from it does not leave the page', () => {

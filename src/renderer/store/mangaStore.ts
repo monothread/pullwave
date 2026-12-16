@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { useFxStore } from '../fx/fxStore';
 import { batchNavigation } from '../navigation/navigationBatch';
+import { isMangaTranslationActive, type MangaChapterTranslation, type MangaTranslationJob } from '@shared/mangaTranslation';
 import { hasChapterFile, IDLE_MANGA_CHECK_STATE, LOCAL_MANGA_SOURCE_ID, MAX_READING_KEPT } from '@shared/manga';
+import type { TranslationLanguage } from '@shared/anime';
 import type { MessageKey, MessageParams } from '@shared/i18n/core';
 import { createTranslator } from '../i18n/catalogs';
 import type {
@@ -42,6 +44,7 @@ import type {
     MangaSummary
 } from '@shared/manga';
 import { resolveAppLanguage, systemLocale } from '../i18n/language';
+import { mangaTranslationFailureText } from '../components/mangaTranslationText';
 import { activeGroup, adjacentSeason, ALL_LANGUAGES, chapterMovesByNumber, chapterState, downloadablePicks, libraryChapterIds, libraryEntry, listedSources, localDetails, readerChapters, resolveMangaLanguage, withLibraryChapters, type ExtensionFilter, type LibraryGenreMode } from '../components/mangaText';
 import { activateFilter, type TermKind } from '../components/mangaFilterSearch';
 import { RESULTS_PER_SOURCE, runLimited, SEARCH_CONCURRENCY, searchableSources, sourceLanguages } from '../components/mangaSearchSources';
@@ -217,7 +220,17 @@ interface MangaState {
     history: ReadingEntry[];
     checkingNew: number | 'all' | null;
     checkState: MangaCheckState;
+    translations: MangaChapterTranslation[];
+    translationJobs: MangaTranslationJob[];
+    showTranslation: boolean;
 
+    refreshTranslations: () => Promise<void>;
+    translateChapter: (chapterId: number, again?: boolean) => Promise<void>;
+    retryTranslation: (chapterId: number, language: TranslationLanguage) => Promise<void>;
+    cancelTranslation: (chapterId: number) => Promise<void>;
+    dismissTranslation: (chapterId: number) => void;
+    openTranslations: () => void;
+    setShowTranslation: (showTranslation: boolean) => void;
     loadUpdates: () => Promise<void>;
     clearUpdates: () => Promise<void>;
     checkNewChapters: (mangaId: number | null) => Promise<void>;
@@ -334,6 +347,46 @@ function toast(key: MessageKey, params?: MessageParams): void {
     useAppStore.getState().pushToast(translateNow(key, params));
 }
 
+function toastTranslationFailure(reason: string): void {
+    const t = createTranslator(resolveAppLanguage(useAppStore.getState().settings.language));
+    useAppStore.getState().pushToast(mangaTranslationFailureText(reason, t));
+}
+
+function announceTranslation(job: MangaTranslationJob): void {
+    if (job.status === 'error') {
+        toastTranslationFailure(job.reason ?? '');
+    } else if (job.status === 'done') {
+        toast(job.kept > 0 ? 'manga.translate.doneKept' : 'manga.translate.done', { count: job.kept });
+    }
+}
+
+function upsertTranslation(translations: readonly MangaChapterTranslation[], translation: MangaChapterTranslation): MangaChapterTranslation[] {
+    const others = translations.filter((candidate) => {
+        return candidate.chapterId !== translation.chapterId || candidate.language !== translation.language;
+    });
+    return [...others, translation];
+}
+
+function withoutTranslationJob(jobs: readonly MangaTranslationJob[], chapterId: number): MangaTranslationJob[] {
+    return jobs.filter((job) => {
+        return job.chapterId !== chapterId;
+    });
+}
+
+function upsertTranslationJob(jobs: readonly MangaTranslationJob[], job: MangaTranslationJob): MangaTranslationJob[] {
+    if (!isMangaTranslationActive(job) && job.status !== 'error') {
+        return withoutTranslationJob(jobs, job.chapterId);
+    }
+    const isListed = jobs.some((candidate) => {
+        return candidate.chapterId === job.chapterId;
+    });
+    return isListed
+        ? jobs.map((candidate) => {
+              return candidate.chapterId === job.chapterId ? job : candidate;
+          })
+        : [...jobs, job];
+}
+
 const MIGRATION_ERRORS: Record<Exclude<MangaMigrationFailure, 'cancelled'>, MessageKey> = {
     busy: 'manga.migrate.error.busy',
     same: 'manga.migrate.error.same',
@@ -360,6 +413,17 @@ export function upsertMangaJob(jobs: readonly MangaJob[], job: MangaJob): MangaJ
     return jobs.map((candidate, position) => {
         return position === index ? job : candidate;
     });
+}
+
+function withKnownPages(items: MangaSummary[], { sourceId, remoteId, pages }: MangaSummary): MangaSummary[] {
+    const index = items.findIndex((item) => {
+        return item.sourceId === sourceId && item.remoteId === remoteId && item.pages !== pages;
+    });
+    return index === -1
+        ? items
+        : items.map((item, position) => {
+              return position === index ? { ...item, pages } : item;
+          });
 }
 
 function summaryOf(selection: MangaSelection, library: readonly LibraryManga[]): MangaSummary {
@@ -489,6 +553,34 @@ export const useMangaStore = create<MangaState>((set, get) => {
         }
     }
 
+    let translationEvents = 0;
+
+    async function readWithoutEvents<T>(read: () => Promise<T>): Promise<T> {
+        let seen: number;
+        let value: T;
+        do {
+            seen = translationEvents;
+            value = await read();
+        } while (seen !== translationEvents);
+        return value;
+    }
+
+    function showKnownPages(details: MangaDetails): void {
+        if (details.pages === undefined) {
+            return;
+        }
+        const { browse, search } = get();
+        set({
+            browse: { ...browse, items: withKnownPages(browse.items, details) },
+            search: {
+                ...search,
+                results: search.results.map((result) => {
+                    return result.source.id === details.sourceId ? { ...result, items: withKnownPages(result.items, details) } : result;
+                })
+            }
+        });
+    }
+
     async function repairReading(manga: MangaSummary, source: MangaDetailsWithChapters): Promise<void> {
         const saved = libraryEntry(get().library, manga.sourceId, manga.remoteId);
         if (saved === null) {
@@ -542,6 +634,9 @@ export const useMangaStore = create<MangaState>((set, get) => {
         history: [],
         checkingNew: null,
         checkState: IDLE_MANGA_CHECK_STATE,
+        translations: [],
+        translationJobs: [],
+        showTranslation: true,
         extensions: { ...EMPTY_EXTENSIONS, filter: { ...EMPTY_EXTENSIONS.filter, onlyInstalled: initialPrefs.onlyInstalled } },
         cloudflare: [],
 
@@ -554,7 +649,13 @@ export const useMangaStore = create<MangaState>((set, get) => {
                     return undefined;
                 };
             }
-            const [library, jobs, groups, queueHeld, checkState] = await Promise.all([api.library(), api.jobs(), api.groups(), api.queueHeld(), api.checkState()]);
+            const [library, jobs, groups, queueHeld, checkState] = await Promise.all([
+                api.library(),
+                api.jobs(),
+                api.groups(),
+                api.queueHeld(),
+                api.checkState()
+            ]);
             set({ library, jobs, groups, queueHeld, checkState });
             let active = true;
             let extensionsChecked = false;
@@ -635,11 +736,25 @@ export const useMangaStore = create<MangaState>((set, get) => {
                         return { jobs: upsertMangaJob(state.jobs, job) };
                     });
                 }),
+                api.onTranslation((translation) => {
+                    translationEvents += 1;
+                    set((state) => {
+                        return { translations: upsertTranslation(state.translations, translation) };
+                    });
+                }),
+                api.onTranslationJob((job) => {
+                    translationEvents += 1;
+                    set((state) => {
+                        return { translationJobs: upsertTranslationJob(state.translationJobs, job) };
+                    });
+                    announceTranslation(job);
+                }),
                 api.onQueueHeld((queueHeld) => {
                     set({ queueHeld });
                 }),
                 api.onLibraryChanged(() => {
                     void get().refreshLibrary();
+                    void get().refreshTranslations();
                     if (get().view === 'updates') {
                         void get().loadUpdates();
                     }
@@ -662,6 +777,10 @@ export const useMangaStore = create<MangaState>((set, get) => {
                     toast('manga.notice.newChapters', { count: news.count, titles: news.titles.join(', ') });
                 })
             ];
+            const [translations, translationJobs] = await readWithoutEvents(() => {
+                return Promise.all([api.translations(), api.translationJobs()]);
+            });
+            set({ translations, translationJobs });
             await get().refreshStatus();
             if (get().status.server === 'running') {
                 void refreshInstalledExtensionsOnStart();
@@ -672,6 +791,47 @@ export const useMangaStore = create<MangaState>((set, get) => {
                     unsubscribe();
                 });
             };
+        },
+
+        refreshTranslations: async () => {
+            const translations = await readWithoutEvents(() => {
+                return window.api.manga.translations();
+            });
+            set({ translations });
+        },
+
+        translateChapter: async (chapterId, again = false) => {
+            const start = await window.api.manga.translateChapter(chapterId, again, null);
+            if (!start.ok) {
+                toastTranslationFailure(start.reason);
+                return;
+            }
+            get().openTranslations();
+        },
+
+        retryTranslation: async (chapterId, language) => {
+            const start = await window.api.manga.translateChapter(chapterId, false, language);
+            if (!start.ok) {
+                toastTranslationFailure(start.reason);
+            }
+        },
+
+        openTranslations: () => {
+            get().openDownloads();
+        },
+
+        cancelTranslation: async (chapterId) => {
+            await window.api.manga.cancelTranslation(chapterId);
+        },
+
+        dismissTranslation: (chapterId) => {
+            set((state) => {
+                return { translationJobs: withoutTranslationJob(state.translationJobs, chapterId) };
+            });
+        },
+
+        setShowTranslation: (showTranslation) => {
+            set({ showTranslation });
         },
 
         loadUpdates: async () => {
@@ -738,7 +898,7 @@ export const useMangaStore = create<MangaState>((set, get) => {
                       }) ?? null);
             const summary: MangaSummary = { remoteId: entry.mangaRemoteId, sourceId: entry.sourceId, title: saved?.title ?? entry.title, thumbnailUrl: saved?.thumbnailUrl ?? entry.thumbnailUrl };
             await asOnePage(() => {
-                set({ view: saved === null ? 'browse' : 'library', librarySeries: null, selection: null });
+                set({ view: saved === null ? 'browse' : 'library', librarySeries: null, selection: null, reader: CLOSED_READER });
                 return get().openManga(summary);
             });
         },
@@ -755,7 +915,7 @@ export const useMangaStore = create<MangaState>((set, get) => {
                 return;
             }
             await asOnePage(() => {
-                set({ view: 'library', librarySeries: null, selection: null });
+                set({ view: 'library', librarySeries: null, selection: null, reader: CLOSED_READER });
                 return get().openManga({ remoteId: saved.remoteId, sourceId: saved.sourceId, title: saved.title, thumbnailUrl: saved.thumbnailUrl });
             });
         },
@@ -861,12 +1021,12 @@ export const useMangaStore = create<MangaState>((set, get) => {
         },
 
         setView: (view) => {
-            set({ view });
+            set({ view, reader: CLOSED_READER });
         },
 
         openDownloads: () => {
             set((state) => {
-                return { view: 'downloads', previousView: state.view === 'downloads' ? state.previousView : state.view };
+                return { view: 'downloads', previousView: state.view === 'downloads' ? state.previousView : state.view, reader: CLOSED_READER };
             });
         },
 
@@ -1184,6 +1344,7 @@ export const useMangaStore = create<MangaState>((set, get) => {
                 return;
             }
             set({ selection: { ...current, status: 'ready', details: result.value.details, chapters: result.value.chapters }, selectionRefresh: { loading: false, error: null } });
+            showKnownPages(result.value.details);
             await repairReading(manga, result.value);
         },
 

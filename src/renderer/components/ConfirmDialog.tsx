@@ -50,6 +50,6 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, onCon
                 </div>
             </div>
         </div>,
-        document.body
+        document.fullscreenElement ?? document.body
     );
 }

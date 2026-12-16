@@ -1,6 +1,6 @@
 import type { LibraryManga, MangaSummary } from '@shared/manga';
 import { useTranslator } from '../i18n/useTranslator';
-import { MangaCover } from './MangaCover';
+import { MangaCoverWithPages } from './MangaCoverWithPages';
 import { libraryEntriesByTitle, libraryEntry } from './mangaText';
 import { RowLink } from './RowLink';
 
@@ -16,7 +16,7 @@ export function MangaResultCard({ item, library, onOpen }: MangaResultCardProps)
     const inOtherSource = saved === null && libraryEntriesByTitle(library, item.title, item.sourceId).length > 0;
     return (
         <li className="history__item cover-card row--link">
-            <MangaCover url={item.thumbnailUrl} />
+            <MangaCoverWithPages url={item.thumbnailUrl} pages={item.pages ?? 0} />
             <div className="history__main">
                 <span className="history__title">
                     <RowLink

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, shell, type Display } from 'electron';
 import { MANGA_PAGE_SCHEME } from '@shared/manga';
+import { STUDIO_SCHEME } from '@shared/mangaStudio';
 import { ANIME_MEDIA_SCHEME, ANIME_STREAM_SCHEME, isAnimeSupported } from '@shared/anime';
 import { CUT_MEDIA_SCHEME } from '@shared/cut';
 import { EXPLORER_MEDIA_SCHEME } from '@shared/explorer';
@@ -46,6 +47,7 @@ import { defaultFileProbe, detectBrowsers, type DetectionEnvironment } from './s
 import { listRegisteredBrowsers } from './services/browserRegistry';
 import { defaultExecFile } from './services/binaryLocator';
 import { Autostart, defaultAutostartFiles } from './services/autostart';
+import { createStudioOpener } from './services/electronMangaStudio';
 import { createElectronTray } from './services/electronTray';
 import { getElectronUpdater } from './services/electronUpdater';
 import { findPartialFiles, removeFiles } from './services/partialFiles';
@@ -73,6 +75,7 @@ const PRODUCTION_CSP =
     `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.anilist.co https://media.kitsu.app http://127.0.0.1:* ${MANGA_PAGE_SCHEME}: ${CUT_MEDIA_SCHEME}: ${EXPLORER_MEDIA_SCHEME}: ${VIDEO_THUMBNAIL_SCHEME}:; connect-src 'self' ${ANIME_STREAM_SCHEME}:; media-src 'self' blob: ${ANIME_MEDIA_SCHEME}: ${ANIME_STREAM_SCHEME}: ${CUT_MEDIA_SCHEME}: ${EXPLORER_MEDIA_SCHEME}:`;
 
 protocol.registerSchemesAsPrivileged([
+    { scheme: STUDIO_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
     { scheme: MANGA_PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     { scheme: CUT_MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
     { scheme: EXPLORER_MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -499,6 +502,17 @@ function bootstrap(): BootstrapResult {
             settingsStore.save({ ...settingsStore.get(), mangaDirectory: directory });
         },
         checkTimes: Number(process.env.PULLWAVE_MANGA_CHECK_MS) > 0 ? { firstMs: Number(process.env.PULLWAVE_MANGA_CHECK_MS), everyMs: Number(process.env.PULLWAVE_MANGA_CHECK_MS) } : undefined,
+        systemLocale: app.getLocale(),
+        getLlmToken: (provider) => {
+            return llmTokens.get(provider);
+        },
+        llmFetch: fetchWithoutTimeLimit,
+        openStudioWindow: createStudioOpener(join(__dirname, '..')),
+        bubbleDetectorPath: process.env.PULLWAVE_BUBBLE_DETECTOR,
+        drawingRestorerPath: process.env.PULLWAVE_DRAWING_RESTORER,
+        onDiagnostic: (message) => {
+            diagnosticLog?.write(message);
+        },
         externalBaseUrl: process.env.PULLWAVE_MANGA_URL ?? null,
         coverFallbackUrl: process.env.PULLWAVE_COVER_FALLBACK_URL
     });

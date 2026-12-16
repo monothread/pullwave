@@ -208,6 +208,9 @@ body::after {
 .btn:disabled { opacity: 0.5; cursor: progress; }
 .btn:focus-visible, .tab:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .btn--small { padding: 4px 10px; font-size: 12px; letter-spacing: 1px; }
+.btn.translation-card { position: relative; overflow: hidden; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.translation-card__bar { position: absolute; inset: 0 auto 0 0; background: var(--cyan); opacity: 0.22; transition: width 0.3s ease; }
+.translation-card__pages { position: relative; }
 .btn--primary { color: var(--bg); background: var(--yellow); border-color: var(--yellow); font-weight: 700; }
 .btn--primary:hover:not(:disabled) { background: var(--magenta); border-color: var(--magenta); color: var(--on-accent); box-shadow: var(--glow-hot); }
 .btn--hot { color: var(--magenta); border-color: var(--magenta); }
@@ -799,6 +802,12 @@ body::after {
 .series__cover { width: 90px; margin-bottom: 8px; }
 .season__cover { flex: none; width: 40px; }
 .manga__head .cover { width: 72px; }
+.cover-frame { position: relative; display: block; flex: none; align-self: flex-start; width: 100%; }
+.cover-frame > .cover { display: block; width: 100%; box-sizing: border-box; }
+.cover-frame > .cover--none { display: flex; }
+.cover-frame__pages { position: absolute; right: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 7px; overflow: hidden; color: #fff; background: rgba(0, 0, 0, 0.72); border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.4; letter-spacing: 0.3px; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.manga__head .cover-frame { width: 72px; }
+.manga__head .cover-frame > .cover { width: 100%; }
 .manga__head { align-items: flex-start; }
 .manga__updates, .manga__history { display: flex; flex-direction: column; gap: 12px; }
 .manga__updates-day, .manga__history-day { display: flex; flex-direction: column; gap: 8px; }
@@ -1345,6 +1354,7 @@ body::after {
 .reader__progress { flex: 1 1 100%; order: 10; margin-top: 2px; }
 .reader__chapters { max-width: 200px; padding: 4px 8px; }
 .reader__bar .job__actions { margin-top: 0; align-items: center; }
+.reader__bar .job__actions:empty { display: none; }
 .reader__bar .btn, .reader__bar .input { min-height: var(--control-height); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
 .reader__bar .input { width: auto; }
 .reader__bar .manga__gear { min-width: var(--control-height); padding: 0; }
@@ -1368,6 +1378,7 @@ body::after {
 .reader__stage--screen .reader__img { max-width: 100%; max-height: calc(100vh / var(--ui-zoom, 1) - 160px); width: auto; height: auto; object-fit: contain; }
 .reader__stage--original .reader__img { max-width: none; width: auto; height: auto; }
 .reader__stage--original { overflow: auto; align-items: safe center; }
+.reader__img--translated { background-position: center; background-size: contain; background-repeat: no-repeat; }
 .reader__spread { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; }
 .reader__spread[data-direction='rtl'] { flex-direction: row-reverse; }
 .reader__spread--pair .reader__img { min-width: 0; }

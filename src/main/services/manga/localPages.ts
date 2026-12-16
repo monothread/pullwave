@@ -52,7 +52,7 @@ async function cbzNames(file: string): Promise<string[]> {
     });
 }
 
-async function readCbzEntry(file: string, name: string): Promise<Buffer> {
+export async function readCbzEntry(file: string, name: string): Promise<Buffer> {
     const zip = await openZip(file);
     return new Promise((resolve, reject) => {
         const fail = (error: Error): void => {

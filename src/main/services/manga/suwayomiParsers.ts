@@ -28,6 +28,8 @@ export const MAX_GENRES = 100;
 
 type Raw = Record<string, unknown>;
 
+const DESCRIBED_PAGES = /^[^\w\n\r]*(?:pages[ \t*_]*:|length(?=:? *\d+ pages)|pages(?=\n))[\s*_:]{0,6}(\d{1,5})(?!\d|[.,]\d|\s*[-–—]\s*\d| \d)/im;
+
 export function record(value: unknown, what: string): Raw {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         throw new ParseError(`${what} must be an object`);
@@ -149,13 +151,34 @@ export function parseSource(value: unknown, baseUrl: string): MangaSource {
     };
 }
 
+function chapterPageCounts(value: unknown): number[] {
+    const nodes = typeof value === 'object' && value !== null ? (value as Raw)['nodes'] : undefined;
+    return (Array.isArray(nodes) ? nodes : []).map((node: unknown) => {
+        const count = typeof node === 'object' && node !== null ? (node as Raw)['pageCount'] : undefined;
+        return typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 0;
+    });
+}
+
+export function knownPages(description: unknown, chapters: unknown): number | null {
+    const counts = chapterPageCounts(chapters);
+    if (counts.length > 0 && !counts.includes(0)) {
+        return counts.reduce((total, count) => {
+            return total + count;
+        }, 0);
+    }
+    const told = counts.length <= 1 && typeof description === 'string' ? Number(DESCRIBED_PAGES.exec(description.slice(0, MAX_DESCRIPTION_LENGTH))?.[1]) : 0;
+    return told > 0 ? told : null;
+}
+
 export function parseSummary(value: unknown, baseUrl: string): MangaSummary {
     const raw = record(value, 'A manga');
+    const pages = knownPages(raw['description'], raw['chapters']);
     return {
         remoteId: integer(raw['id'], 'The id of a manga'),
         sourceId: requiredText(raw['sourceId'], 'The source of a manga'),
         title: requiredText(raw['title'], 'The title of a manga'),
-        thumbnailUrl: resolveAddress(raw['thumbnailUrl'], baseUrl)
+        thumbnailUrl: resolveAddress(raw['thumbnailUrl'], baseUrl),
+        ...(pages === null ? {} : { pages })
     };
 }
 

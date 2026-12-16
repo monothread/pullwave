@@ -1,6 +1,6 @@
 import type { ErrorDetails } from './errorDetails';
 
-export type ToolId = 'suwayomi' | 'flaresolverr' | ProgramId;
+export type ToolId = 'suwayomi' | 'flaresolverr' | 'bubble-detector' | 'drawing-restorer' | ProgramId;
 
 export const PROGRAM_IDS = ['ytdlp', 'deno', 'ffmpeg', 'anicli', 'busybox', 'curl'] as const;
 export type ProgramId = (typeof PROGRAM_IDS)[number];

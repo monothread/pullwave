@@ -6,7 +6,7 @@ import {
     type SubtitleTranslateResponse,
     type TranslationLanguage
 } from '@shared/anime';
-import type { LlmCompletionResult } from '@shared/llm';
+import type { LlmAccess } from './llmAccess';
 import type { AnimeSubtitleContext } from './animeSubtitleContext';
 import { defaultSubtitleFileSystem, hasTranslatedSubtitle, listSubtitleFiles, toWebVtt, translatedSubtitlePath, type SubtitleFile, type SubtitleFileSystem } from './subtitleFiles';
 import { hasSubtitleIn } from './subtitleLanguage';
@@ -15,7 +15,7 @@ import { parseVtt, serializeVtt, type ParsedVtt } from './vttCues';
 
 const ENGLISH = /english/i;
 
-export type LlmAccess = { ok: true; ask: (system: string, user: string, signal?: AbortSignal) => Promise<LlmCompletionResult> } | { ok: false; reason: 'no-token' | 'no-model' | 'no-address' };
+export type { LlmAccess };
 
 export interface SubtitleTranslationDependencies {
     llm: () => LlmAccess;

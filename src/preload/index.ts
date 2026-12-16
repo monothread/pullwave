@@ -4,6 +4,7 @@ import type { AnimeCheckState, AnimeCoverUpdate, AnimeJob, AnimeMigrationProgres
 import type { ConvertRun } from '@shared/convert';
 import type { CutRun } from '@shared/cut';
 import type { LogBatch } from '@shared/logs';
+import type { MangaChapterTranslation, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MergeRun } from '@shared/merge';
 import type { ToolState } from '@shared/tools';
@@ -214,6 +215,24 @@ const manga: CyberApi['manga'] = {
     },
     restartPrograms: () => {
         return ipcRenderer.invoke(IPC.mangaRestartPrograms);
+    },
+    translateChapter: (chapterId, again, language) => {
+        return ipcRenderer.invoke(IPC.mangaTranslateStart, chapterId, again, language);
+    },
+    cancelTranslation: (chapterId) => {
+        return ipcRenderer.invoke(IPC.mangaTranslateCancel, chapterId);
+    },
+    translationJobs: () => {
+        return ipcRenderer.invoke(IPC.mangaTranslationJobs);
+    },
+    translations: () => {
+        return ipcRenderer.invoke(IPC.mangaTranslations);
+    },
+    onTranslationJob: (listener) => {
+        return subscribe<MangaTranslationJob>(IPC.eventMangaTranslationJob, listener);
+    },
+    onTranslation: (listener) => {
+        return subscribe<MangaChapterTranslation>(IPC.eventMangaTranslation, listener);
     },
     onMigrationProgress: (listener) => {
         return subscribe<MangaMigrationProgress>(IPC.eventMangaMigration, listener);

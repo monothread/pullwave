@@ -1,5 +1,5 @@
 import { ANIME_SUBTITLE_LANGUAGES, ANIME_SUBTITLE_SETTINGS, TRANSLATION_LANGUAGES } from '@shared/anime';
-import { SUBTITLE_FALLBACK_LABEL, SUBTITLE_LABEL_OF_LANGUAGE, translationTargetOf } from '@shared/subtitleTarget';
+import { isWrittenIn, mangaTranslationTargetOf, SUBTITLE_FALLBACK_LABEL, SUBTITLE_LABEL_OF_LANGUAGE, translationTargetOf } from '@shared/subtitleTarget';
 import type { LanguageCode } from '@shared/types';
 
 const APP_LANGUAGES: LanguageCode[] = ['en', 'pt', 'es', 'ja', 'zh'];
@@ -65,6 +65,55 @@ describe('translationTargetOf', () => {
             APP_LANGUAGES.forEach((language) => {
                 expect(translationTargetOf(setting, language)).not.toBe('Portuguese');
             });
+        });
+    });
+});
+
+describe('mangaTranslationTargetOf', () => {
+    it('follows the anime subtitles until a language is chosen', () => {
+        expect(mangaTranslationTargetOf({ mangaTranslationLanguage: 'subtitles', animeSubtitles: 'Portuguese' }, 'en')).toBe('Portuguese (Brazil)');
+        expect(mangaTranslationTargetOf({ mangaTranslationLanguage: 'subtitles', animeSubtitles: 'default' }, 'es')).toBe('Spanish');
+    });
+
+    it.each(TRANSLATION_LANGUAGES)('is the language chosen for the manga (%s), whatever the subtitles are', (language) => {
+        expect(mangaTranslationTargetOf({ mangaTranslationLanguage: language, animeSubtitles: 'French' }, 'en')).toBe(language);
+    });
+});
+
+describe('isWrittenIn', () => {
+    it.each([
+        ['en', 'English'],
+        ['pt-BR', 'Portuguese (Brazil)'],
+        ['pt', 'Portuguese (Brazil)'],
+        ['pt-BR', 'Portuguese'],
+        ['es-419', 'Spanish'],
+        ['zh-Hans', 'Chinese'],
+        ['ZH_hant', 'Chinese'],
+        ['ja', 'Japanese'],
+        ['ko', 'Korean']
+    ] as const)('takes a source in %s as written in %s', (source, target) => {
+        expect(isWrittenIn(source, target)).toBe(true);
+    });
+
+    it.each([
+        ['ja', 'Portuguese (Brazil)'],
+        ['en', 'Spanish'],
+        ['all', 'English'],
+        ['other', 'Korean'],
+        ['', 'English']
+    ] as const)('does not take a source in %j as written in %s', (source, target) => {
+        expect(isWrittenIn(source, target)).toBe(false);
+    });
+
+    it('knows every language something can be translated into', () => {
+        const codes = ['pt', 'es', 'en', 'fr', 'de', 'it', 'ru', 'ja', 'zh', 'ko', 'ar', 'tr', 'id'];
+        TRANSLATION_LANGUAGES.forEach((target) => {
+            expect(
+                codes.filter((code) => {
+                    return isWrittenIn(code, target);
+                }),
+                target
+            ).toHaveLength(1);
         });
     });
 });

@@ -1,5 +1,7 @@
 import type { ToolState } from './tools';
 import type { ErrorDetails } from './errorDetails';
+import type { TranslationLanguage } from './anime';
+import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from './mangaTranslation';
 
 export const MANGA_STATUSES = ['unknown', 'ongoing', 'completed', 'hiatus', 'cancelled'] as const;
 export type MangaStatus = (typeof MANGA_STATUSES)[number];
@@ -82,6 +84,7 @@ export interface MangaSummary {
     sourceId: string;
     title: string;
     thumbnailUrl: string | null;
+    pages?: number;
 }
 
 export interface MangaListing {
@@ -509,6 +512,12 @@ export interface MangaApi {
     updateHelper: () => Promise<MangaToolUpdateResult>;
     health: (start: boolean) => Promise<MangaHealth>;
     restartPrograms: () => Promise<MangaHealth>;
+    translateChapter: (chapterId: number, again: boolean, language: TranslationLanguage | null) => Promise<MangaTranslateStart>;
+    cancelTranslation: (chapterId: number) => Promise<void>;
+    translationJobs: () => Promise<MangaTranslationJob[]>;
+    translations: () => Promise<MangaChapterTranslation[]>;
+    onTranslationJob: (listener: (job: MangaTranslationJob) => void) => () => void;
+    onTranslation: (listener: (translation: MangaChapterTranslation) => void) => () => void;
     onMigrationProgress: (listener: (progress: MangaMigrationProgress) => void) => () => void;
     onNewChapters: (listener: (news: MangaNewChapters) => void) => () => void;
     onCheckState: (listener: (state: MangaCheckState) => void) => () => void;

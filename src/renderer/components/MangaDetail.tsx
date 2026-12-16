@@ -10,15 +10,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { hasChapterFile } from '@shared/manga';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConfirmButton } from './ConfirmButton';
-import { MangaCover } from './MangaCover';
+import { MangaCoverWithPages } from './MangaCoverWithPages';
 import { activateFilter, type TermKind } from './mangaFilterSearch';
 import { MangaGroupChips } from './MangaGroupChips';
 import { MangaMigrateSource } from './MangaMigrateSource';
 import { MangaSeriesSettings } from './MangaSeriesSettings';
+import { MangaTranslateButton } from './MangaTranslateButton';
 import { loadAllProgress, loadLastChapter, progressKey } from './readerPrefs';
 import { RowLink } from './RowLink';
 import { SETTINGS_ICON } from './TabButton';
-import { canDownload, compareChaptersAscending, withLibraryChapters, chapterState, chapterStatusKey, continueIndex, downloadablePicks, isNewChapter, isCloudflareError, libraryEntriesByTitle, libraryEntry, mangaErrorReport, mangaStatusKey, otherSourceNames, sourceIsMissing } from './mangaText';
+import { canDownload, compareChaptersAscending, withLibraryChapters, chapterState, chapterStatusKey, continueIndex, downloadablePicks, isNewChapter, isCloudflareError, libraryEntriesByTitle, libraryEntry, mangaErrorReport, mangaStatusKey, otherSourceNames, sourceIsMissing, pagesOf } from './mangaText';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { ErrorNotice } from './ErrorNotice';
 import { WatchedMark } from './WatchedMark';
@@ -279,7 +280,7 @@ export function MangaDetail() {
                         <span aria-hidden="true">{SETTINGS_ICON}</span>
                     </button>
                 )}
-                <MangaCover url={saved?.thumbnailUrl ?? shown.thumbnailUrl} />
+                <MangaCoverWithPages url={saved?.thumbnailUrl ?? shown.thumbnailUrl} pages={(saved === null ? 0 : pagesOf([saved])) || (shown.pages ?? 0)} />
                 <div className="history__main">
                     <h2 className="history__title">{shown.title}</h2>
                     {details?.author && (
@@ -638,6 +639,7 @@ export function MangaDetail() {
                                                 {t('manga.jobs.retry')}
                                             </button>
                                         )}
+                                        {inLibraryPage && state && hasChapterFile(state.status) && <MangaTranslateButton chapterId={state.id} sourceId={manga.sourceId} label={label} canRepeat />}
                                         {inLibraryPage && state && hasChapterFile(state.status) && (
                                             <ConfirmButton
                                                 className="btn btn--small btn--ghost"
