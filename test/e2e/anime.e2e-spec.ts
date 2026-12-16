@@ -4421,6 +4421,7 @@ test.describe('translating subtitles with a language model', () => {
     let answerWith: number;
     let refusal: string;
     let hold: boolean;
+    let held: Array<() => void>;
 
     test.beforeAll(async () => {
         received = [];
@@ -4432,18 +4433,22 @@ test.describe('translating subtitles with a language model', () => {
             request.on('end', () => {
                 const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as LlmRequest['body'];
                 received.push({ method: request.method, path: request.url ?? '', authorization: request.headers.authorization, contentType: request.headers['content-type'], body });
+                const answer = (): void => {
+                    if (answerWith !== 200) {
+                        response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end(refusal);
+                        return;
+                    }
+                    const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
+                    const translated = texts.map((text) => {
+                        return `ES: ${text}`;
+                    });
+                    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }));
+                };
                 if (hold) {
+                    held.push(answer);
                     return;
                 }
-                if (answerWith !== 200) {
-                    response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end(refusal);
-                    return;
-                }
-                const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
-                const translated = texts.map((text) => {
-                    return `ES: ${text}`;
-                });
-                response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }));
+                answer();
             });
         });
         await new Promise<void>((resolveListening) => {
@@ -4466,6 +4471,7 @@ test.describe('translating subtitles with a language model', () => {
         answerWith = 200;
         refusal = 'the provider says no';
         hold = false;
+        held = [];
         const { userData } = session;
         await session.app.close();
         session = await launch(userData, { translateProvider: 'custom', translateModel: 'fake-model', translateBaseUrl: `${baseUrl}/v1`, animeSubtitles: 'Spanish' }, { PULLWAVE_FAKE_SECRETS: '1' });
@@ -4810,6 +4816,103 @@ test.describe('translating subtitles with a language model', () => {
 
         await page.getByRole('button', { name: 'BACK', exact: true }).click();
         await expect(page.getByRole('navigation', { name: 'Anime' }).getByRole('button', { name: 'LIBRARY', exact: true })).toHaveAttribute('aria-current', 'page');
+    });
+
+    function shownTracks(player: Locator): Promise<string[]> {
+        return player.locator('video').evaluate((video: HTMLVideoElement) => {
+            return Array.from(video.textTracks)
+                .filter((track) => {
+                    return track.mode === 'showing';
+                })
+                .map((track) => {
+                    return track.id;
+                });
+        });
+    }
+
+    async function expectShown(player: Locator, tracks: string[]): Promise<void> {
+        await expect
+            .poll(() => {
+                return shownTracks(player);
+            })
+            .toEqual(tracks);
+    }
+
+    test('opens an episode with the subtitle in the language of the anime subtitles showing, and keeps the one the viewer chooses the next time', async () => {
+        const { page } = session;
+        await downloadWithSubtitles(page, [1]);
+        writeFileSync(translatedFile(1), SPANISH_SUBTITLE);
+        const dialog = await openPlayer(page);
+        const menu = dialog.getByRole('combobox', { name: 'Subtitles' });
+
+        await expectShown(dialog, ['translated-Spanish']);
+        await dialog.getByRole('button', { name: 'Settings' }).click();
+        await expect(menu).toHaveValue('translated-Spanish');
+        await expect(menu.locator('option')).toHaveText(['Off', 'Default', 'English', 'Spanish']);
+
+        await menu.selectOption({ label: 'English' });
+        await expectShown(dialog, ['subtitle-English']);
+        await dialog.getByRole('button', { name: 'CLOSE', exact: true }).click();
+        await expect(dialog).toBeHidden();
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+
+        await expectShown(dialog, ['subtitle-English']);
+        expect(received).toEqual([]);
+    });
+
+    test('opens an episode with the full subtitle when the one that came as the default has only the forced lines', async () => {
+        const { page } = session;
+        await downloadWithSubtitles(page, [1]);
+        const base = join(episodeFolder(1), 'Fake Anime Episode 1');
+        const forced = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\nLetrero\n';
+        writeFileSync(`${base}.vtt`, forced);
+        writeFileSync(`${base}.subtitle-Spanish (Forced).vtt`, forced);
+        writeFileSync(`${base}.subtitle-Spanish.vtt`, SPANISH_SUBTITLE);
+        const dialog = await openPlayer(page);
+
+        await expectShown(dialog, ['subtitle-Spanish']);
+        await dialog.getByRole('button', { name: 'Settings' }).click();
+        const menu = dialog.getByRole('combobox', { name: 'Subtitles' });
+        await expect(menu.locator('option')).toHaveText(['Off', 'Spanish · Forced', 'English', 'Spanish']);
+        await expect(menu).toHaveValue('subtitle-Spanish');
+    });
+
+    test('shows in the open player the subtitle whose translation ends, and again at the opening when it is made once more after being deleted', async () => {
+        const { page } = session;
+        await saveToken(page);
+        await downloadWithSubtitles(page, [1]);
+        await showEpisodes(page);
+        hold = true;
+        await confirmSeasonTranslation(page);
+        await expect.poll(() => {
+            return held.length;
+        }).toBe(1);
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Fake Anime · EP 1' });
+        await expectShown(dialog, ['default']);
+
+        hold = false;
+        held[0]?.();
+        await expectShown(dialog, ['translated-Spanish']);
+        expect(readFileSync(translatedFile(1), 'utf-8')).toBe(SPANISH_SUBTITLE);
+
+        const manager = await openSubtitleManager(dialog);
+        await manager.getByRole('button', { name: 'DELETE Spanish', exact: true }).click();
+        await answerConfirm(page, 'Delete translated subtitle', 'DELETE');
+        await expectShown(dialog, ['default']);
+        expect(existsSync(translatedFile(1))).toBe(false);
+        await manager.getByRole('button', { name: 'CLOSE' }).click();
+        await dialog.getByRole('button', { name: 'CLOSE', exact: true }).click();
+        await expect(dialog).toBeHidden();
+
+        await showEpisodes(page);
+        await confirmSeasonTranslation(page);
+        await expect.poll(() => {
+            return existsSync(translatedFile(1));
+        }).toBe(true);
+        await page.getByRole('button', { name: 'PLAY: Fake Anime EP 1' }).click();
+        await expectShown(dialog, ['translated-Spanish']);
+        expect(received).toHaveLength(2);
     });
 
     const OLD_SPANISH_SUBTITLE = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\nHola de antes\n';

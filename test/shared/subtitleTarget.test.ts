@@ -1,5 +1,5 @@
 import { ANIME_SUBTITLE_LANGUAGES, ANIME_SUBTITLE_SETTINGS, TRANSLATION_LANGUAGES } from '@shared/anime';
-import { isWrittenIn, mangaTranslationTargetOf, SUBTITLE_FALLBACK_LABEL, SUBTITLE_LABEL_OF_LANGUAGE, translationTargetOf } from '@shared/subtitleTarget';
+import { isWrittenIn, mangaTranslationTargetOf, preferredSubtitleLanguageOf, SUBTITLE_FALLBACK_LABEL, SUBTITLE_LABEL_OF_LANGUAGE, translationTargetOf } from '@shared/subtitleTarget';
 import type { LanguageCode } from '@shared/types';
 
 const APP_LANGUAGES: LanguageCode[] = ['en', 'pt', 'es', 'ja', 'zh'];
@@ -13,6 +13,36 @@ describe('the subtitles the source is asked for in each language of the app', ()
     it('asks only for languages the anime subtitles offer', () => {
         Object.values(SUBTITLE_LABEL_OF_LANGUAGE).forEach((label) => {
             expect(ANIME_SUBTITLE_LANGUAGES).toContain(label);
+        });
+    });
+});
+
+describe('preferredSubtitleLanguageOf', () => {
+    it.each(APP_LANGUAGES)('has no language when the choice is left to ani-cli, with the app in %s', (language) => {
+        expect(preferredSubtitleLanguageOf('default', language)).toBeNull();
+    });
+
+    it.each([
+        ['en', 'English'],
+        ['pt', 'Portuguese (Brazil)'],
+        ['es', 'Spanish'],
+        ['zh', 'English'],
+        ['ja', 'English']
+    ] as const)('follows the language of the app (%s → %s), with English for the ones the source has none in', (language, expected) => {
+        expect(preferredSubtitleLanguageOf('auto', language)).toBe(expected);
+    });
+
+    it.each([
+        ['English', 'English'],
+        ['Portuguese', 'Portuguese (Brazil)'],
+        ['Spanish', 'Spanish'],
+        ['French', 'French'],
+        ['German', 'German'],
+        ['Italian', 'Italian'],
+        ['Russian', 'Russian']
+    ] as const)('gives the language chosen for the anime subtitles (%s → %s), whatever the language of the app', (setting, expected) => {
+        APP_LANGUAGES.forEach((language) => {
+            expect(preferredSubtitleLanguageOf(setting, language)).toBe(expected);
         });
     });
 });

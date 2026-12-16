@@ -1,9 +1,9 @@
-import { TRANSLATION_LANGUAGES, type TranslationLanguage } from '@shared/anime';
-import { labelIsInLanguage } from '@main/services/subtitleLanguage';
+import { TRANSLATION_LANGUAGES, type AnimeSubtitleTrack, type TranslationLanguage } from '@shared/anime';
+import { findSubtitleIn, hasSubtitleIn, labelIsInLanguage } from '@shared/subtitleLanguage';
 import { sourceLabelOf } from '@main/services/subtitleFiles';
 
 const LABELS: Record<TranslationLanguage, readonly string[]> = {
-    'Portuguese (Brazil)': ['Portuguese (Brazil)', 'Portuguese - Brazilian Portuguese', 'Brazilian', 'Português (Brasil)', 'Portugu_s (Brasil)', 'pt-BR', 'pt', 'por', 'PORTUGUESE'],
+    'Portuguese (Brazil)': ['Portuguese (Brazil)', 'Portuguese - Brazilian Portuguese', 'Brazilian', 'Português (Brasil)', 'Portugu_s (Brasil)', 'pt-BR', 'pt', 'por', 'pob', 'PORTUGUESE'],
     Portuguese: ['Portuguese', 'Portuguese (Brazil)', 'Português', 'Portugu_s', 'pt-PT', 'pt'],
     Spanish: ['Spanish', 'Spanish - Latin America', 'Español', 'Espa_ol', 'Espanol', 'Castellano', 'Latino', 'Español (España)', 'es', 'es-419', 'es_ES', 'spa', 'spanish'],
     English: ['English', 'English (CC)', 'ENGLISH', 'Inglés', 'Ingl_s', 'en', 'en-US', 'eng'],
@@ -56,6 +56,7 @@ describe('labelIsInLanguage', () => {
 
     it('finds the names of the source once the patch of ani-cli wrote them in a file name', () => {
         expect(labelIsInLanguage('Espa_ol', 'Spanish')).toBe(true);
+        expect(labelIsInLanguage('Espa__ol', 'Spanish')).toBe(true);
         expect(labelIsInLanguage('Portugu_s - Brasil', 'Portuguese (Brazil)')).toBe(true);
         expect(labelIsInLanguage('Fran_ais', 'French')).toBe(true);
         expect(labelIsInLanguage(sourceLabelOf('Español'), 'Spanish')).toBe(true);
@@ -83,5 +84,50 @@ describe('labelIsInLanguage', () => {
     it('ignores the spaces around the label', () => {
         expect(labelIsInLanguage('  es  ', 'Spanish')).toBe(true);
         expect(labelIsInLanguage('  Spanish ', 'Spanish')).toBe(true);
+    });
+});
+
+describe('findSubtitleIn', () => {
+    const ENGLISH: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+    const FULL: AnimeSubtitleTrack = { id: 'subtitle-Portuguese - Brazilian', label: 'Portuguese - Brazilian', kind: 'source' };
+    const TRANSLATED: AnimeSubtitleTrack = { id: 'translated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'translated' };
+    const FORCED: AnimeSubtitleTrack = { id: '', label: 'Portuguese - Brazilian (Forced)', kind: 'default' };
+
+    it('gives the first subtitle in the language', () => {
+        expect(findSubtitleIn([ENGLISH, FULL, TRANSLATED], 'Portuguese (Brazil)')).toBe(FULL);
+        expect(findSubtitleIn([ENGLISH, TRANSLATED, FULL], 'Portuguese (Brazil)')).toBe(TRANSLATED);
+    });
+
+    it.each(['Portuguese - Brazilian (Forced)', 'Portuguese (Brazilian (FORCED))', 'Portuguese (Signs_Songs)', 'Portuguese (Signs & Songs)'])('gives the full subtitle that comes after the partial one %j', (label) => {
+        expect(findSubtitleIn([{ ...FORCED, label }, ENGLISH, FULL], 'Portuguese (Brazil)')).toBe(FULL);
+    });
+
+    it('gives the first partial subtitle when there is no full one in the language', () => {
+        const signs: AnimeSubtitleTrack = { id: 'subtitle-Portuguese (Signs)', label: 'Portuguese (Signs)', kind: 'source' };
+        expect(findSubtitleIn([ENGLISH, FORCED, signs], 'Portuguese (Brazil)')).toBe(FORCED);
+    });
+
+    it('gives none when no subtitle is in the language', () => {
+        expect(findSubtitleIn([], 'Spanish')).toBeUndefined();
+        expect(findSubtitleIn([ENGLISH, FULL], 'Spanish')).toBeUndefined();
+    });
+});
+
+describe('hasSubtitleIn', () => {
+    it('finds a subtitle in the language wherever it is in the list, of any kind', () => {
+        expect(
+            hasSubtitleIn(
+                [
+                    { id: '', label: 'English', kind: 'default' },
+                    { id: 'translated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'translated' }
+                ],
+                'Portuguese (Brazil)'
+            )
+        ).toBe(true);
+    });
+
+    it('finds none without subtitles, or when all are in other languages', () => {
+        expect(hasSubtitleIn([], 'Spanish')).toBe(false);
+        expect(hasSubtitleIn([{ id: '', label: 'English', kind: 'default' }], 'Spanish')).toBe(false);
     });
 });

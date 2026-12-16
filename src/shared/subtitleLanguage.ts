@@ -1,5 +1,4 @@
-import type { AnimeSubtitleTrack, TranslationLanguage } from '@shared/anime';
-import { asciiLabelKey } from './subtitleFiles';
+import type { AnimeSubtitleTrack, TranslationLanguage } from './anime';
 
 const PORTUGUESE_NAMES = ['portuguese', 'português', 'brazil', 'brasil', 'brasileiro'];
 
@@ -20,7 +19,7 @@ const NAMES: Record<TranslationLanguage, readonly string[]> = {
     Indonesian: ['indonesian', 'indonesia', 'bahasa']
 };
 
-const PORTUGUESE_CODES = ['pt', 'por'];
+const PORTUGUESE_CODES = ['pt', 'por', 'pob'];
 
 const CODES: Record<TranslationLanguage, readonly string[]> = {
     'Portuguese (Brazil)': PORTUGUESE_CODES,
@@ -41,7 +40,13 @@ const CODES: Record<TranslationLanguage, readonly string[]> = {
 
 const CODE_LABEL = /^([a-z]{2,3})(?:[-_ ][a-z0-9]{2,4})?$/;
 
+const PARTIAL_SUBTITLE = /forced|signs/i;
+
 const MIN_ASCII_LETTERS = 3;
+
+function asciiLabelKey(label: string): string {
+    return label.replace(/[^A-Za-z0-9 ._()-]/g, '_').replace(/ +$/, '').replace(/_+/g, '_').toLowerCase();
+}
 
 function withoutAccents(text: string): string {
     return text.normalize('NFD').replace(/\p{Mn}/gu, '');
@@ -85,8 +90,19 @@ export function labelIsInLanguage(label: string, language: TranslationLanguage):
     return code !== undefined && CODES[language].includes(code);
 }
 
+export function findSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: TranslationLanguage): AnimeSubtitleTrack | undefined {
+    let partial: AnimeSubtitleTrack | undefined;
+    for (const track of tracks) {
+        if (labelIsInLanguage(track.label, language)) {
+            if (!PARTIAL_SUBTITLE.test(track.label)) {
+                return track;
+            }
+            partial ??= track;
+        }
+    }
+    return partial;
+}
+
 export function hasSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: TranslationLanguage): boolean {
-    return tracks.some((track) => {
-        return labelIsInLanguage(track.label, language);
-    });
+    return findSubtitleIn(tracks, language) !== undefined;
 }

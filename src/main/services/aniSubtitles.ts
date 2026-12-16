@@ -69,6 +69,11 @@ pullwave_language() {
     esac
 }
 
+pullwave_full_subtitles() {
+    _pw_full="$(printf "%s\\n" "$1" | grep -Eiv '"label":"[^"]*(forced|signs)')"
+    printf "%s\\n" "\${_pw_full:-$1}"
+}
+
 pullwave_pick_subtitle() {
     _subs="$1"
     [ -n "$_subs" ] || return 0
@@ -78,6 +83,7 @@ pullwave_pick_subtitle() {
     for _label in $${SUBTITLE_LABELS_VARIABLE}; do
         pullwave_language "$_label"
         _matches="$(printf "%s\\n" "$_subs" | grep -Ei "\\"label\\":\\"([^\\"]*($_pw_names)|($_pw_codes)([-_][a-z0-9]{2,4})?\\")")"
+        _matches="$(pullwave_full_subtitles "$_matches")"
         _pw_preferred="$(printf "%s\\n" "$_matches" | grep -Ei "\\"label\\":\\"([^\\"]*($_pw_first)|(pt|por)[-_]br\\")")"
         [ -n "$_pw_preferred" ] && _matches="$_pw_preferred"
         _pick="$(printf "%s\\n" "$_matches" | grep -m 1 '"default":true')"
@@ -87,6 +93,7 @@ pullwave_pick_subtitle() {
     IFS="$_old_ifs"
     if [ -z "$_pick" ]; then
         _matches="$(printf "%s\\n" "$_subs" | grep -Ei '"label":"([^"]*english|(en(-[^"]+)?|eng)")')"
+        _matches="$(pullwave_full_subtitles "$_matches")"
         _pick="$(printf "%s\\n" "$_matches" | grep -m 1 '"default":true')"
         [ -n "$_pick" ] || _pick="$(printf "%s\\n" "$_matches" | head -n 1)"
     fi

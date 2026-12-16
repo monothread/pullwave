@@ -157,6 +157,21 @@ describe('patchSubtitleSelection', () => {
             expect(pick(offering(...subtitles), labels)).toBe(`https://s/${String(expected)}.vtt`);
         });
 
+        it.each([
+            ['the first of the list', '{label:"Portuguese - Brazilian (Forced)",file:"https://s/forced.vtt",default:false},{label:"Portuguese - Brazilian",file:"https://s/full.vtt",default:false}', 'Portuguese'],
+            ['the default of the source', '{label:"Portuguese - Brazilian",file:"https://s/full.vtt",default:false},{label:"Portuguese - Brazilian (Forced)",file:"https://s/forced.vtt",default:true}', 'Portuguese'],
+            ['the only one of Brazil', '{label:"Portuguese (Brazil) (Forced)",file:"https://s/forced.vtt",default:true},{label:"Portuguese (Portugal)",file:"https://s/full.vtt",default:false}', 'Portuguese'],
+            ['one with only the signs and songs', '{label:"English (Signs & Songs)",file:"https://s/signs.vtt",default:true},{label:"English",file:"https://s/full.vtt",default:false}', 'English'],
+            ['the English taken when the language is missing', '{label:"English (Forced)",file:"https://s/forced.vtt",default:true},{label:"English",file:"https://s/full.vtt",default:false}', 'Portuguese']
+        ])('takes the full subtitle instead of the partial one that is %s', (_case, subtitles, labels) => {
+            expect(pick(`{provider:"hop",subtitles:[${subtitles}]}`, labels)).toBe('https://s/full.vtt');
+        });
+
+        it('takes the partial subtitle of the language when there is no full one in it', () => {
+            const onlyForced = '{provider:"hop",subtitles:[{label:"English",file:"https://s/en.vtt",default:true},{label:"Portuguese (Brazil) (Forced)",file:"https://s/forced.vtt",default:false}]}';
+            expect(pick(onlyForced, 'Portuguese|English')).toBe('https://s/forced.vtt');
+        });
+
         it('ignores the case of the language', () => {
             expect(pick(inlineProv, 'portuguese')).toBe('https://s/pt.vtt');
         });

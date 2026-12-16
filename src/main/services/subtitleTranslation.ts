@@ -9,7 +9,7 @@ import {
 import type { LlmAccess } from './llmAccess';
 import type { AnimeSubtitleContext } from './animeSubtitleContext';
 import { defaultSubtitleFileSystem, hasTranslatedSubtitle, listSubtitleFiles, toWebVtt, translatedSubtitlePath, type SubtitleFile, type SubtitleFileSystem } from './subtitleFiles';
-import { hasSubtitleIn } from './subtitleLanguage';
+import { hasSubtitleIn } from '@shared/subtitleLanguage';
 import { estimateTranslation, translateTexts, type TranslatedBatches } from './subtitleTranslator';
 import { parseVtt, serializeVtt, type ParsedVtt } from './vttCues';
 

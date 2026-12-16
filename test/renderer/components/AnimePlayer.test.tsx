@@ -46,11 +46,23 @@ beforeEach(() => {
 });
 
 const JAPANESE: AnimeSubtitleTrack = { id: 'subtitle-Japanese', label: 'Japanese', kind: 'source' };
+const ARABIC: AnimeSubtitleTrack = { id: 'subtitle-Arabic', label: 'Arabic', kind: 'source' };
+const GERMAN: AnimeSubtitleTrack = { id: 'translated-German', label: 'German', kind: 'translated' };
 const IMPORTED: AnimeSubtitleTrack = { id: 'import-aula', label: 'aula', kind: 'imported' };
 const ENGLISH: AnimeSubtitleTrack = { id: '', label: 'English', kind: 'default' };
 
 function trackElements(): HTMLTrackElement[] {
     return Array.from(document.querySelectorAll('track'));
+}
+
+function shownTracks(): string[] {
+    return trackElements()
+        .filter((track) => {
+            return track.hasAttribute('default');
+        })
+        .map((track) => {
+            return track.id;
+        });
 }
 
 function getVideo(): HTMLVideoElement {
@@ -587,6 +599,7 @@ describe('AnimePlayer', () => {
         });
 
         it('adds a track for each subtitle of the episode, the first one showing', async () => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeSubtitles: 'default' } });
             mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH, JAPANESE, IMPORTED]);
             render(<AnimePlayer />);
             await subtitleOption('Japanese');
@@ -649,11 +662,134 @@ describe('AnimePlayer', () => {
         });
 
         it('falls back to the first subtitle when the one chosen before is gone', async () => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeSubtitles: 'default' } });
             window.localStorage.setItem('pullwave-subtitle-1', 'subtitle-Korean');
             mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH, JAPANESE]);
             render(<AnimePlayer />);
             await subtitleOption('Japanese');
             expect(openedSubtitleMenu()).toHaveValue('default');
+        });
+
+        describe('in the language of the settings', () => {
+            const SOURCE_ENGLISH: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+
+            it('opens with the subtitle in that language, wherever it is in the list, and does not take it for a choice of the viewer', async () => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'German' } });
+                mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH, ARABIC, GERMAN]);
+                render(<AnimePlayer />);
+                await subtitleOption('German');
+
+                expect(openedSubtitleMenu()).toHaveValue('translated-German');
+                expect(shownTracks()).toEqual(['translated-German']);
+                expect(window.localStorage.getItem('pullwave-subtitle-1')).toBeNull();
+            });
+
+            it('follows the language of the app when the settings say so', async () => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'auto' } });
+                mock.api.listAnimeSubtitles.mockResolvedValue([ARABIC, SOURCE_ENGLISH]);
+                render(<AnimePlayer />);
+                await subtitleOption('English');
+
+                expect(openedSubtitleMenu()).toHaveValue('subtitle-English');
+                expect(shownTracks()).toEqual(['subtitle-English']);
+            });
+
+            it('opens with the first subtitle when the settings leave the choice to ani-cli', async () => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'default' } });
+                mock.api.listAnimeSubtitles.mockResolvedValue([ARABIC, SOURCE_ENGLISH]);
+                render(<AnimePlayer />);
+                await subtitleOption('English');
+
+                expect(openedSubtitleMenu()).toHaveValue('subtitle-Arabic');
+                expect(shownTracks()).toEqual(['subtitle-Arabic']);
+            });
+
+            it('follows a change of the settings while the episode is open', async () => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'English' } });
+                mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH, ARABIC, GERMAN]);
+                render(<AnimePlayer />);
+                await subtitleOption('German');
+                expect(shownTracks()).toEqual(['default']);
+
+                act(() => {
+                    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'German' } });
+                });
+
+                await vi.waitFor(() => {
+                    expect(shownTracks()).toEqual(['translated-German']);
+                });
+            });
+
+            describe('translated while the episode is open', () => {
+                function translation(status: 'running' | 'done' | 'error'): void {
+                    useAnimeStore.setState({ translationUpdates: { 1: { episodeId: 1, language: 'German', status, done: 0, total: 1, reason: null } } });
+                }
+
+                async function openedWhileTranslating(): Promise<void> {
+                    useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'German' } });
+                    mock.api.listAnimeSubtitles.mockResolvedValueOnce([ENGLISH, ARABIC]).mockResolvedValueOnce([ENGLISH, ARABIC, GERMAN]);
+                    translation('running');
+                    render(<AnimePlayer />);
+                    await subtitleOption('Arabic');
+                }
+
+                it('shows the subtitle once the translation ends, without taking it for a choice of the viewer', async () => {
+                    await openedWhileTranslating();
+                    expect(shownTracks()).toEqual(['default']);
+
+                    act(() => {
+                        translation('done');
+                    });
+
+                    await vi.waitFor(() => {
+                        expect(shownTracks()).toEqual(['translated-German']);
+                    });
+                    expect(mock.api.listAnimeSubtitles.mock.calls).toEqual([[1], [1]]);
+                    expect(window.localStorage.getItem('pullwave-subtitle-1')).toBeNull();
+                });
+
+                it.each([
+                    ['subtitle-Arabic', ['subtitle-Arabic']],
+                    ['off', []]
+                ] as const)('only adds it to the list when the viewer chose %s', async (choice, shown) => {
+                    window.localStorage.setItem('pullwave-subtitle-1', choice);
+                    await openedWhileTranslating();
+
+                    act(() => {
+                        translation('done');
+                    });
+
+                    await vi.waitFor(() => {
+                        expect(
+                            trackElements().map((track) => {
+                                return track.id;
+                            })
+                        ).toEqual(['default', 'subtitle-Arabic', 'translated-German']);
+                    });
+                    expect(shownTracks()).toEqual(shown);
+                    expect(window.localStorage.getItem('pullwave-subtitle-1')).toBe(choice);
+                });
+
+                it('does not read the subtitles again when the translation fails', async () => {
+                    await openedWhileTranslating();
+                    await act(async () => {
+                        translation('error');
+                        await Promise.resolve();
+                    });
+                    expect(mock.api.listAnimeSubtitles.mock.calls).toEqual([[1]]);
+                });
+            });
+
+            it('keeps what the viewer chose for the episode in another language', async () => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'German' } });
+                window.localStorage.setItem('pullwave-subtitle-1', 'subtitle-Arabic');
+                mock.api.listAnimeSubtitles.mockResolvedValue([ENGLISH, ARABIC, GERMAN]);
+                render(<AnimePlayer />);
+                await subtitleOption('German');
+
+                expect(openedSubtitleMenu()).toHaveValue('subtitle-Arabic');
+                expect(shownTracks()).toEqual(['subtitle-Arabic']);
+            });
         });
 
         it('does not use a list that arrives after the player was closed', async () => {
@@ -1571,7 +1707,66 @@ describe('AnimePlayer: deleting a translated subtitle', () => {
             expect(mock.api.deleteAnimeSubtitle).toHaveBeenCalledWith(1, 'translated-Spanish');
         });
         expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: 'TRANSLATED SUBTITLE DELETED.' });
-        expect(window.localStorage.getItem('pullwave-subtitle-1')).toBe('subtitle-English');
+        expect(shownTracks()).toEqual(['subtitle-English']);
+        expect(window.localStorage.getItem('pullwave-subtitle-1')).toBe('translated-Spanish');
         expect(screen.queryByRole('button', { name: 'DELETE Spanish' })).not.toBeInTheDocument();
+    });
+
+    describe('with a language in the settings', () => {
+        const SOURCE_GERMAN: AnimeSubtitleTrack = { id: 'subtitle-German', label: 'German', kind: 'source' };
+
+        beforeEach(() => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'German' } });
+        });
+
+        async function deleteGerman(before: AnimeSubtitleTrack[], after: AnimeSubtitleTrack[]): Promise<() => void> {
+            mock.api.listAnimeSubtitles.mockResolvedValue(before);
+            mock.api.deleteAnimeSubtitle.mockResolvedValue({ ok: true, tracks: after });
+            const user = userEvent.setup();
+            const { unmount } = render(<AnimePlayer />);
+            const manager = await openManager();
+            await user.click(within(manager).getByRole('button', { name: 'DELETE German' }));
+            await user.click(within(screen.getByRole('dialog', { name: 'Delete translated subtitle' })).getByRole('button', { name: 'DELETE' }));
+            await vi.waitFor(() => {
+                expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: 'TRANSLATED SUBTITLE DELETED.' });
+            });
+            expect(mock.api.deleteAnimeSubtitle.mock.calls).toEqual([[1, 'translated-German']]);
+            return unmount;
+        }
+
+        it('goes to the one in that language that is left', async () => {
+            window.localStorage.setItem('pullwave-subtitle-1', 'translated-German');
+            await deleteGerman([ARABIC, SOURCE_GERMAN, GERMAN], [ARABIC, SOURCE_GERMAN]);
+            expect(shownTracks()).toEqual(['subtitle-German']);
+        });
+
+        it('goes to the first one when none is left in that language, and shows the translation made again later', async () => {
+            const close = await deleteGerman([ENGLISH, ARABIC, GERMAN], [ENGLISH, ARABIC]);
+            expect(shownTracks()).toEqual(['default']);
+            expect(window.localStorage.getItem('pullwave-subtitle-1')).toBeNull();
+
+            close();
+            render(<AnimePlayer />);
+            await subtitleOption('German');
+            expect(shownTracks()).toEqual(['translated-German']);
+        });
+
+        it('does not leave the subtitles off for the episode when the only one is deleted', async () => {
+            const close = await deleteGerman([GERMAN], []);
+            expect(trackElements()).toEqual([]);
+            expect(window.localStorage.getItem('pullwave-subtitle-1')).toBeNull();
+
+            close();
+            render(<AnimePlayer />);
+            await subtitleOption('German');
+            expect(shownTracks()).toEqual(['translated-German']);
+        });
+
+        it('keeps the one the viewer chose when another is deleted', async () => {
+            window.localStorage.setItem('pullwave-subtitle-1', 'subtitle-Arabic');
+            await deleteGerman([ENGLISH, ARABIC, GERMAN], [ENGLISH, ARABIC]);
+            expect(shownTracks()).toEqual(['subtitle-Arabic']);
+            expect(window.localStorage.getItem('pullwave-subtitle-1')).toBe('subtitle-Arabic');
+        });
     });
 });

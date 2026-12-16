@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { TRANSLATION_LANGUAGES, type AnimeSubtitleTrack, type AutoTranslateOffReason, type SubtitleTranslateRequest, type SubtitleTranslateResponse, type TranslationLanguage } from '@shared/anime';
 import type { LlmErrorCode, TranslationSetupGap } from '@shared/llm';
 import { AutoSubtitleTranslator, isAccountRefusal, offReasonOf, type AutoSubtitleDependencies } from '@main/services/autoSubtitles';
-import { hasSubtitleIn } from '@main/services/subtitleLanguage';
+import { hasSubtitleIn } from '@shared/subtitleLanguage';
 import { listSubtitleTracks, type SubtitleFileSystem } from '@main/services/subtitleFiles';
 import { translateEpisodeSubtitle } from '@main/services/subtitleTranslation';
 

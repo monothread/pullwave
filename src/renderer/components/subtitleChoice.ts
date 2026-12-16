@@ -1,5 +1,6 @@
-import type { AnimeStream, AnimeStreamSubtitle, AnimeSubtitleImportResponse, AnimeSubtitleKind, AnimeSubtitleTrack } from '@shared/anime';
+import type { AnimeStream, AnimeStreamSubtitle, AnimeSubtitleImportResponse, AnimeSubtitleKind, AnimeSubtitleTrack, TranslationLanguage } from '@shared/anime';
 import type { MessageKey, Translator } from '@shared/i18n';
+import { findSubtitleIn } from '@shared/subtitleLanguage';
 import type { LanguageCode } from '@shared/types';
 import { subtitleDisplayNames } from './subtitleName';
 import type { SubtitleOption } from './VideoControls';
@@ -120,12 +121,14 @@ export function saveSubtitleChoice(episodeId: number, choice: string | null): vo
     }
 }
 
-export function initialSubtitle(options: readonly SubtitleOption[], stored: string | null | undefined): string | null {
+export function initialSubtitle(tracks: readonly AnimeSubtitleTrack[], stored: string | null | undefined, language: TranslationLanguage | null): string | null {
     if (stored === null) {
         return null;
     }
-    const found = options.find((option) => {
-        return option.id === stored;
+    const chosen = tracks.find((track) => {
+        return optionIdOf(track) === stored;
     });
-    return found ? found.id : (options[0]?.id ?? null);
+    const preferred = language === null ? undefined : findSubtitleIn(tracks, language);
+    const track = chosen ?? preferred ?? tracks[0];
+    return track === undefined ? null : optionIdOf(track);
 }

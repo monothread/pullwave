@@ -176,10 +176,6 @@ export function sourceLabelKey(label: string): string {
     return sourceLabelOf(label).replace(/_+/g, '_').toLowerCase();
 }
 
-export function asciiLabelKey(label: string): string {
-    return label.replace(/[^A-Za-z0-9 ._()-]/g, '_').replace(/ +$/, '').replace(/_+/g, '_').toLowerCase();
-}
-
 export function sourceSubtitlePath(videoPath: string, label: string): string {
     return join(dirname(videoPath), `${baseNameOf(videoPath)}.${SOURCE_SUBTITLE_PREFIX}${sourceLabelOf(label)}.vtt`);
 }

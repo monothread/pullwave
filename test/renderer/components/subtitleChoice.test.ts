@@ -11,12 +11,18 @@ import {
     streamOptionsOf,
     streamTracks
 } from '@renderer/components/subtitleChoice';
+import type { AnimeSubtitleTrack } from '@shared/anime';
 import { createTranslator } from '@shared/i18n';
 
-const OPTIONS = [
-    { id: 'default', label: 'English' },
-    { id: 'subtitle-Japanese', label: 'Japanese' }
-];
+const ENGLISH: AnimeSubtitleTrack = { id: '', label: 'English', kind: 'default' };
+const ARABIC: AnimeSubtitleTrack = { id: 'subtitle-Arabic', label: 'Arabic', kind: 'source' };
+const JAPANESE: AnimeSubtitleTrack = { id: 'subtitle-Japanese', label: 'Japanese', kind: 'source' };
+const PORTUGUESE: AnimeSubtitleTrack = { id: 'subtitle-Portuguese (- Portugu__s (Brasil))', label: 'Portuguese (- Portugu__s (Brasil))', kind: 'source' };
+const GENERATED: AnimeSubtitleTrack = { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' };
+const TRANSLATED: AnimeSubtitleTrack = { id: 'translated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'translated' };
+const IMPORTED: AnimeSubtitleTrack = { id: 'import-Portuguese', label: 'Portuguese', kind: 'imported' };
+const FORCED: AnimeSubtitleTrack = { id: '', label: 'Portuguese - Brazilian (Forced)', kind: 'default' };
+const TRACKS = [ENGLISH, JAPANESE];
 
 beforeEach(() => {
     window.localStorage.clear();
@@ -195,21 +201,53 @@ describe('the choice of an episode', () => {
 
 describe('initialSubtitle', () => {
     it('keeps what was chosen when it is still there', () => {
-        expect(initialSubtitle(OPTIONS, 'subtitle-Japanese')).toBe('subtitle-Japanese');
+        expect(initialSubtitle(TRACKS, 'subtitle-Japanese', null)).toBe('subtitle-Japanese');
     });
 
     it('keeps the subtitles off when they were turned off', () => {
-        expect(initialSubtitle(OPTIONS, null)).toBeNull();
+        expect(initialSubtitle(TRACKS, null, null)).toBeNull();
     });
 
     it('takes the first subtitle when nothing was chosen or the choice is gone', () => {
-        expect(initialSubtitle(OPTIONS, undefined)).toBe('default');
-        expect(initialSubtitle(OPTIONS, 'subtitle-Korean')).toBe('default');
+        expect(initialSubtitle(TRACKS, undefined, null)).toBe('default');
+        expect(initialSubtitle(TRACKS, 'subtitle-Korean', null)).toBe('default');
     });
 
     it('has nothing to show without subtitles', () => {
-        expect(initialSubtitle([], undefined)).toBeNull();
-        expect(initialSubtitle([], 'default')).toBeNull();
+        expect(initialSubtitle([], undefined, null)).toBeNull();
+        expect(initialSubtitle([], 'default', null)).toBeNull();
+        expect(initialSubtitle([], undefined, 'Portuguese (Brazil)')).toBeNull();
+    });
+
+    describe('with the language of the settings', () => {
+        it.each([
+            ['translated by the app', [ENGLISH, JAPANESE, TRANSLATED], 'translated-Portuguese (Brazil)'],
+            ['loaded by the viewer', [ENGLISH, IMPORTED], 'import-Portuguese'],
+            ['that is full, when the default one has only the forced lines', [FORCED, ENGLISH, PORTUGUESE], 'subtitle-Portuguese (- Portugu__s (Brasil))'],
+            ['created from the audio', [ENGLISH, GENERATED], 'generated-Portuguese (Brazil)'],
+            ['of the source, in an episode with no default subtitle', [ARABIC, JAPANESE, PORTUGUESE], 'subtitle-Portuguese (- Portugu__s (Brasil))'],
+            ['of the source before the one translated by the app', [ENGLISH, PORTUGUESE, TRANSLATED], 'subtitle-Portuguese (- Portugu__s (Brasil))']
+        ] as const)('takes the one in that language %s', (_name, tracks, expected) => {
+            expect(initialSubtitle(tracks, undefined, 'Portuguese (Brazil)')).toBe(expected);
+        });
+
+        it('gives the id of the menu to the default subtitle that is in that language', () => {
+            expect(initialSubtitle([ENGLISH, { id: 'subtitle-English - Canadian', label: 'English - Canadian', kind: 'source' }], undefined, 'English')).toBe('default');
+        });
+
+        it('takes the first subtitle when none is in that language', () => {
+            expect(initialSubtitle(TRACKS, undefined, 'Portuguese (Brazil)')).toBe('default');
+            expect(initialSubtitle([ARABIC, JAPANESE], undefined, 'Portuguese (Brazil)')).toBe('subtitle-Arabic');
+        });
+
+        it('takes the one in that language when the choice is gone', () => {
+            expect(initialSubtitle([ENGLISH, TRANSLATED], 'subtitle-Korean', 'Portuguese (Brazil)')).toBe('translated-Portuguese (Brazil)');
+        });
+
+        it('keeps what the viewer chose, also when they turned the subtitles off', () => {
+            expect(initialSubtitle([ENGLISH, TRANSLATED], 'default', 'Portuguese (Brazil)')).toBe('default');
+            expect(initialSubtitle([ENGLISH, TRANSLATED], null, 'Portuguese (Brazil)')).toBeNull();
+        });
     });
 });
 

@@ -4,6 +4,7 @@ import { episodeVideoUrl, subtitleTrackUrl, type AnimeEpisodeRecord, type AnimeS
 import type { Translator } from '@shared/i18n';
 import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import type { LanguageCode } from '@shared/types';
+import { usePreferredSubtitleLanguage } from '../hooks/usePreferredSubtitleLanguage';
 import { useAnimeStore } from '../store/animeStore';
 import { isGenerationInQueue } from '../store/subtitleActivity';
 import { useAppStore, type Notice } from '../store/appStore';
@@ -52,6 +53,7 @@ interface PlayerViewProps {
 function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewProps) {
     const t = useTranslator();
     const language = useAppLanguage();
+    const preferredLanguage = usePreferredSubtitleLanguage();
     const play = useAnimeStore((state) => {
         return state.play;
     });
@@ -63,6 +65,9 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     });
     const subtitleCreated = useAnimeStore((state) => {
         return state.generationUpdates[episode.id]?.status === 'done';
+    });
+    const subtitleTranslated = useAnimeStore((state) => {
+        return state.translationUpdates[episode.id]?.status === 'done';
     });
     const creatingSubtitle = useAnimeStore((state) => {
         const job = state.generationUpdates[episode.id];
@@ -105,13 +110,13 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             if (current) {
                 setTracks(found);
                 setTracksLoaded(true);
-                setSubtitle(initialSubtitle(optionsOf(found), readSubtitleChoice(episode.id)));
+                setSubtitle(initialSubtitle(found, readSubtitleChoice(episode.id), preferredLanguage));
             }
         });
         return () => {
             current = false;
         };
-    }, [episode.id, subtitleCreated]);
+    }, [episode.id, subtitleCreated, subtitleTranslated, preferredLanguage]);
 
     function chooseSubtitle(choice: string | null): void {
         setSubtitle(choice);
@@ -161,9 +166,9 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             return;
         }
         setTracks(result.tracks);
-        if (subtitle === trackId) {
-            chooseSubtitle(initialSubtitle(optionsOf(result.tracks, language), undefined));
-        }
+        setSubtitle((current) => {
+            return current === trackId ? initialSubtitle(result.tracks, undefined, preferredLanguage) : current;
+        });
         setNotice({ kind: 'info', message: t('anime.player.deleteSubtitle.done') });
     }
 

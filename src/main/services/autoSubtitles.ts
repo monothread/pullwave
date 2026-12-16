@@ -6,7 +6,7 @@ import {
     type TranslationLanguage
 } from '@shared/anime';
 import type { LlmErrorCode, TranslationSetupGap } from '@shared/llm';
-import { hasSubtitleIn } from './subtitleLanguage';
+import { hasSubtitleIn } from '@shared/subtitleLanguage';
 
 const REFUSALS: Partial<Record<LlmErrorCode, AutoTranslateOffReason>> = {
     QUOTA_EXCEEDED: 'quota',

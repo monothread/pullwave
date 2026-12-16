@@ -42,6 +42,10 @@ export function translationTargetOf(setting: AnimeSubtitleSetting, appLanguage: 
     return TRANSLATION_OF_SUBTITLE[setting];
 }
 
+export function preferredSubtitleLanguageOf(setting: AnimeSubtitleSetting, appLanguage: LanguageCode): TranslationLanguage | null {
+    return setting === 'default' ? null : translationTargetOf(setting, appLanguage);
+}
+
 export function mangaTranslationTargetOf({ mangaTranslationLanguage, animeSubtitles }: Pick<Settings, 'mangaTranslationLanguage' | 'animeSubtitles'>, appLanguage: LanguageCode): TranslationLanguage {
     return mangaTranslationLanguage === SAME_AS_SUBTITLES ? translationTargetOf(animeSubtitles, appLanguage) : mangaTranslationLanguage;
 }
