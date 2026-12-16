@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import { SeriesCover } from '@renderer/components/SeriesCover';
+import { PICTURE_RETRY_MS } from '@renderer/hooks/useRetriedPicture';
 import { useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
@@ -24,6 +25,19 @@ function answers(table: Record<string, string | null>): void {
     mock.api.findAnimeCover.mockImplementation(async (title: string) => {
         return table[title] ?? null;
     });
+}
+
+function failTwice(container: HTMLElement): void {
+    vi.useFakeTimers();
+    try {
+        fireEvent.error(container.querySelector('img.cover') as HTMLImageElement);
+        act(() => {
+            vi.advanceTimersByTime(PICTURE_RETRY_MS);
+        });
+        fireEvent.error(container.querySelector('img.cover') as HTMLImageElement);
+    } finally {
+        vi.useRealTimers();
+    }
 }
 
 describe('SeriesCover', () => {
@@ -58,14 +72,14 @@ describe('SeriesCover', () => {
         expect(mock.api.findAnimeCover.mock.calls).toEqual([['Season One'], ['Season Two'], ['Season Three']]);
     });
 
-    it('goes on to the next season when the first has a cover whose picture does not load', async () => {
+    it('goes on to the next season when the first has a cover whose picture does not load, nor when it is asked for again', async () => {
         answers({ 'Season One': ONE, 'Season Two': TWO });
         const { container } = render(<SeriesCover titles={['Season One', 'Season Two']} name="Series" />);
         await waitFor(() => {
             expect(container.querySelector('img.cover')).toHaveAttribute('src', ONE);
         });
 
-        fireEvent.error(container.querySelector('img.cover') as HTMLImageElement);
+        failTwice(container);
 
         await waitFor(() => {
             expect(container.querySelector('img.cover')).toHaveAttribute('src', TWO);

@@ -1,5 +1,6 @@
 import type { AppUpdateState } from '@shared/types';
 import { translateMain } from './language';
+import { isNetworkChange, retryOnNetworkChange } from './networkChange';
 
 export interface UpdateInfoLike {
     version: string;
@@ -60,7 +61,9 @@ export class AppUpdateService {
         }
         this.setState({ status: 'checking', message: null });
         try {
-            await this.updater.checkForUpdates();
+            await retryOnNetworkChange(() => {
+                return this.updater.checkForUpdates();
+            });
         } catch (error) {
             this.setState({ status: 'error', message: errorMessage(error) });
         }
@@ -72,7 +75,9 @@ export class AppUpdateService {
         }
         this.setState({ status: 'downloading', percent: 0, message: null });
         try {
-            await this.updater.downloadUpdate();
+            await retryOnNetworkChange(() => {
+                return this.updater.downloadUpdate();
+            });
         } catch (error) {
             this.setState({ status: 'error', message: errorMessage(error) });
         }
@@ -112,6 +117,9 @@ export class AppUpdateService {
             this.setState({ status: 'downloaded', version: info.version, percent: 100, message: null });
         });
         this.updater.on('error', (error) => {
+            if (isNetworkChange(error)) {
+                return;
+            }
             this.setState({ status: 'error', message: errorMessage(error) });
         });
     }

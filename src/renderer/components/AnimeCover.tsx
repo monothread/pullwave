@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useRetriedPicture } from '../hooks/useRetriedPicture';
 import { useTranslator } from '../i18n/useTranslator';
 import { coverKey, useAnimeStore } from '../store/animeStore';
 
@@ -16,7 +17,6 @@ export function AnimeCover({ title, url, onBroken }: AnimeCoverProps) {
     const found = useAnimeStore((state) => {
         return state.covers[coverKey(title)];
     });
-    const [failedUrl, setFailedUrl] = useState<string | null>(null);
     const lookUp = url === undefined;
 
     useEffect(() => {
@@ -26,7 +26,8 @@ export function AnimeCover({ title, url, onBroken }: AnimeCoverProps) {
     }, [lookUp, loadCover, title]);
 
     const source = lookUp ? (found?.status === 'found' ? found.url : null) : url;
-    if (typeof source === 'string' && source !== failedUrl) {
+    const picture = useRetriedPicture(source, onBroken);
+    if (source !== null && picture.visible) {
         return (
             <img
                 className="cover"
@@ -35,10 +36,7 @@ export function AnimeCover({ title, url, onBroken }: AnimeCoverProps) {
                 loading="lazy"
                 width={90}
                 height={128}
-                onError={() => {
-                    setFailedUrl(source);
-                    onBroken?.();
-                }}
+                onError={picture.onError}
             />
         );
     }

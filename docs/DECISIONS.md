@@ -1537,3 +1537,10 @@ Six reviews before the release (data, security, pictures, interface, providers a
 - **The dot of the highlights** animated its `width`, which laid the page out at every frame, every 5 s on the home. It stretches by a transform now.
 - **Left out after measuring:** covers that come in when a grid is drawn or with the scroll, an aurora or a wave that moves forever, and a shimmer on the covers that load (numbers in `PERFORMANCE.md`).
 - **Limit:** what React takes off the page (windows, toasts) goes at once, since CSS alone cannot animate it out.
+
+## D-228 · 2026-12-16 — A container that starts changes the network, and Chromium drops what it is loading
+- **Problem:** with `npm run dev` the window stayed black. The container of FlareSolverr started with the app, and its network interface got an address about 2 s later. Chromium then drops requests with `ERR_NETWORK_CHANGED`: 84 to 103 of the 316 of the page, so `main.tsx` never ran. The window only showed its background colour.
+- **The start of the manga section** (`manga.prepare()`) waits for the page to load, or to fail, so the section always starts (`pageSettled.ts`). With a stand-in for Docker that changes the network, the old code was black 3 times out of 3 and the new one opened 3 out of 3.
+- **The covers of AniList** were dropped too (30 of 30 over HTTP/2), in the installed app as well, and said COVER NOT FOUND until the screen was opened again. `useRetriedPicture` asks for the picture once more after 2.5 s. A cover that fails twice is given up, and only then does a series go on to the cover of its next season.
+- **The updates of the app** use the network of Chromium and were dropped too. The check and the download try up to three times, only for this error (`networkChange.ts`).
+- **Checked and not touched:** the pictures of the local manga server (30 of 30 arrived), and the videos, streams and downloaded pages, which the main process reads with the `fetch` of Node.

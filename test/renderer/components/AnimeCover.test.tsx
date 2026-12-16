@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import { AnimeCover } from '@renderer/components/AnimeCover';
+import { PICTURE_RETRY_MS } from '@renderer/hooks/useRetriedPicture';
 import { useAnimeStore } from '@renderer/store/animeStore';
 import { useAppStore } from '@renderer/store/appStore';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
@@ -22,12 +23,25 @@ function image(container: HTMLElement): HTMLImageElement | null {
     return container.querySelector('img');
 }
 
+function failTwice(container: HTMLElement): void {
+    vi.useFakeTimers();
+    try {
+        fireEvent.error(container.querySelector('img.cover') as HTMLImageElement);
+        act(() => {
+            vi.advanceTimersByTime(PICTURE_RETRY_MS);
+        });
+        fireEvent.error(container.querySelector('img.cover') as HTMLImageElement);
+    } finally {
+        vi.useRealTimers();
+    }
+}
+
 describe('AnimeCover telling that its picture is broken', () => {
-    it('tells when the picture of the address it was given does not load', () => {
+    it('tells when the picture of the address it was given does not load, nor when it is asked for again', () => {
         const onBroken = vi.fn();
         const { container } = render(<AnimeCover title="Naruto" url={COVER} onBroken={onBroken} />);
 
-        fireEvent.error(image(container) as HTMLImageElement);
+        failTwice(container);
 
         expect(onBroken).toHaveBeenCalledTimes(1);
         expect(onBroken).toHaveBeenCalledWith();
@@ -42,9 +56,29 @@ describe('AnimeCover telling that its picture is broken', () => {
             expect(image(container)).toHaveAttribute('src', COVER);
         });
         expect(onBroken).not.toHaveBeenCalled();
-        fireEvent.error(image(container) as HTMLImageElement);
+        failTwice(container);
 
         expect(onBroken).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for the picture again by itself when it fails once, as when the network changes while it loads, and tells nobody', () => {
+        vi.useFakeTimers();
+        try {
+            const onBroken = vi.fn();
+            const { container } = render(<AnimeCover title="Naruto" url={COVER} onBroken={onBroken} />);
+
+            fireEvent.error(image(container) as HTMLImageElement);
+            expect(image(container)).toBeNull();
+            act(() => {
+                vi.advanceTimersByTime(PICTURE_RETRY_MS);
+            });
+
+            expect(image(container)).toHaveAttribute('src', COVER);
+            expect(screen.queryByText('COVER NOT FOUND')).not.toBeInTheDocument();
+            expect(onBroken).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('does not tell anything while the picture loads, or when there is no cover', () => {

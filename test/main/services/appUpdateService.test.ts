@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { Mock } from 'vitest';
 import { en } from '@shared/i18n/en';
 import { applyLanguage } from '@main/services/language';
+import { NETWORK_CHANGE_ATTEMPTS, NETWORK_CHANGE_DELAY_MS } from '@main/services/networkChange';
 import type { AppUpdateState } from '@shared/types';
 import {
     AppUpdateService,
@@ -213,6 +214,60 @@ describe('AppUpdateService.download', () => {
         updater.downloadUpdate.mockRejectedValueOnce(new Error('disk full'));
         await service.download();
         expect(service.getState()).toEqual({ ...IDLE, status: 'error', version: '0.2.0', message: 'disk full' });
+    });
+});
+
+describe('AppUpdateService when the network changes', () => {
+    const CHANGED = new Error('net::ERR_NETWORK_CHANGED');
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('checks again by itself, and never shows the error', async () => {
+        const { service, updater, states } = setup();
+        updater.checkForUpdates.mockImplementationOnce(async () => {
+            updater.emitter.emit('error', CHANGED);
+            throw CHANGED;
+        });
+        updater.checkForUpdates.mockImplementationOnce(async () => {
+            updater.emitter.emit('update-available', { version: '0.2.0' });
+            return null;
+        });
+        const checked = service.check();
+        await vi.advanceTimersByTimeAsync(NETWORK_CHANGE_DELAY_MS);
+        await checked;
+        expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+        expect(states.map((state) => {
+            return state.status;
+        })).toEqual(['checking', 'available']);
+    });
+
+    it('downloads again by itself', async () => {
+        const { service, updater, states } = setup();
+        updater.emitter.emit('update-available', { version: '0.2.0' });
+        updater.downloadUpdate.mockRejectedValueOnce(CHANGED);
+        const downloaded = service.download();
+        await vi.advanceTimersByTimeAsync(NETWORK_CHANGE_DELAY_MS);
+        await downloaded;
+        expect(updater.downloadUpdate).toHaveBeenCalledTimes(2);
+        expect(states.map((state) => {
+            return state.status;
+        })).toEqual(['available', 'downloading']);
+    });
+
+    it('shows the error when every attempt fails', async () => {
+        const { service, updater } = setup();
+        updater.checkForUpdates.mockRejectedValue(CHANGED);
+        const checked = service.check();
+        await vi.advanceTimersByTimeAsync(NETWORK_CHANGE_DELAY_MS * NETWORK_CHANGE_ATTEMPTS);
+        await checked;
+        expect(updater.checkForUpdates).toHaveBeenCalledTimes(NETWORK_CHANGE_ATTEMPTS);
+        expect(service.getState()).toEqual({ ...IDLE, status: 'error', message: 'net::ERR_NETWORK_CHANGED' });
     });
 });
 

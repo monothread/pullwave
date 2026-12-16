@@ -346,3 +346,4 @@
 ## 2026-12-16 · Entrances and lights in CSS only (D-227)
 - Added light effects that play once, only with `opacity` and `transform`, in the style sheets only; the numbers are in `PERFORMANCE.md`.
 - The dot of the highlights no longer animates its `width` (21 layouts for each slide, now 2).
+- The black window of `npm run dev`, and the covers and updates lost when the container of FlareSolverr starts (D-228).

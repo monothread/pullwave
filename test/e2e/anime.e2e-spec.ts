@@ -3138,9 +3138,18 @@ test.describe('covers', () => {
     let kitsuAsked: string[];
     let mode: 'ok' | 'error';
     let withoutCover: string[];
+    let coverAddress: string;
+    let pictureAnswers: number[];
+    let picturesAsked: number;
 
     async function startAniList(port = 0): Promise<void> {
         aniList = createServer((request, response) => {
+            if (request.method === 'GET' && request.url === '/cover.gif') {
+                const status = pictureAnswers[picturesAsked] ?? 200;
+                picturesAsked += 1;
+                response.writeHead(status, { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' }).end(status === 200 ? Buffer.from(COVER.split(',')[1] ?? '', 'base64') : undefined);
+                return;
+            }
             if (request.method === 'GET') {
                 kitsuAsked.push(request.url ?? '');
                 response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [] }));
@@ -3165,7 +3174,7 @@ test.describe('covers', () => {
                 }
                 const data = Object.fromEntries(
                     names.map((name, index) => {
-                        return [`a${String(index)}`, { media: withoutCover.includes(name) ? [] : [{ coverImage: { large: COVER } }] }];
+                        return [`a${String(index)}`, { media: withoutCover.includes(name) ? [] : [{ coverImage: { large: coverAddress } }] }];
                     })
                 );
                 response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
@@ -3199,6 +3208,9 @@ test.describe('covers', () => {
         kitsuAsked = [];
         mode = 'ok';
         withoutCover = ['Fake Anime 2'];
+        coverAddress = COVER;
+        pictureAnswers = [];
+        picturesAsked = 0;
         await startAniList();
         await relaunchWithAniList();
     });
@@ -3222,6 +3234,43 @@ test.describe('covers', () => {
             return [...names].sort();
         })).toEqual([['Fake Anime', 'Fake Anime 2']]);
         expect(kitsuAsked).toEqual(['/kitsu/anime?filter%5Btext%5D=Fake+Anime+2&page%5Blimit%5D=5&fields%5Banime%5D=canonicalTitle%2Ctitles%2CabbreviatedTitles%2CposterImage']);
+    });
+
+    test('asks for the picture of a cover again by itself when it fails while it loads, and shows it', async () => {
+        const { page } = session;
+        coverAddress = `${fallbackUrl}/cover.gif`;
+        pictureAnswers = [503, 200];
+        await openAnimeTab(page);
+        await search(page, 'fake');
+
+        const card = page.getByRole('listitem').nth(0);
+        await expect(card.locator('.cover--none')).toHaveText('COVER NOT FOUND');
+        await expect(card.locator('img.cover')).toHaveAttribute('src', coverAddress);
+        await expect
+            .poll(() => {
+                return card.locator('img.cover').evaluate((picture) => {
+                    return (picture as HTMLImageElement).naturalWidth;
+                });
+            })
+            .toBe(1);
+        expect(picturesAsked).toBe(2);
+    });
+
+    test('says there is no cover when its picture fails twice, and does not ask for it again', async () => {
+        const { page } = session;
+        coverAddress = `${fallbackUrl}/cover.gif`;
+        pictureAnswers = [503, 503];
+        await openAnimeTab(page);
+        await search(page, 'fake');
+
+        await expect
+            .poll(() => {
+                return picturesAsked;
+            })
+            .toBe(2);
+        await expect(page.getByRole('listitem').nth(0).locator('.cover--none')).toHaveText('COVER NOT FOUND');
+        await page.waitForTimeout(3000);
+        expect(picturesAsked).toBe(2);
     });
 
     test('shows the covers in the library and in the history too, without asking for them again', async () => {

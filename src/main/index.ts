@@ -39,6 +39,7 @@ import { LlmTokenStore, type SecretCipher } from './services/llmTokenStore';
 import { fetchWithoutTimeLimit } from './services/unlimitedFetch';
 import { createDiagnosticLog, type DiagnosticLog } from './services/diagnosticLog';
 import { attachWindowDiagnostics } from './services/windowDiagnostics';
+import { whenPageSettles } from './services/pageSettled';
 import { paintWindowBackground, windowBackground } from './services/windowBackground';
 import { AppUpdateService } from './services/appUpdateService';
 import { BinaryResolver } from './services/binaryResolver';
@@ -307,6 +308,7 @@ function createAutostart(): Autostart {
 interface BootstrapResult {
     startMinimized: boolean;
     trayReady: Promise<void>;
+    prepareManga: () => void;
 }
 
 function bootstrap(): BootstrapResult {
@@ -798,7 +800,6 @@ function bootstrap(): BootstrapResult {
     if (process.env.PULLWAVE_NO_TOOLS !== '1') {
         void programs.prepare();
     }
-    manga?.prepare();
     registerLlmHandlers(ipcMain, {
         tokens: llmTokens,
         onChanged: () => {
@@ -843,7 +844,15 @@ function bootstrap(): BootstrapResult {
         },
         defaultDownloadDir: app.getPath('downloads')
     });
-    return { startMinimized: settingsStore.get().startMinimized, trayReady };
+    return {
+        startMinimized: settingsStore.get().startMinimized,
+        trayReady,
+        prepareManga: () => {
+            if (!quitting) {
+                manga?.prepare();
+            }
+        }
+    };
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -860,9 +869,10 @@ if (!app.requestSingleInstanceLock()) {
         diagnosticLog = createDiagnosticLog(join(app.getPath('userData'), 'diagnostic.log'));
         applyContentSecurityPolicy();
         const autostart = isAutostartLaunch(process.argv);
-        const { startMinimized, trayReady } = bootstrap();
+        const { startMinimized, trayReady, prepareManga } = bootstrap();
         const hidden = shouldStartHidden({ autostart, startMinimized });
         mainWindow = createWindow({ hidden });
+        void whenPageSettles(mainWindow.webContents).then(prepareManga);
         nativeTheme.on('updated', repaintWindowBackground);
         void trayReady.then(() => {
             if (hidden && !trayManager?.canHideToTray()) {

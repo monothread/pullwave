@@ -23,6 +23,8 @@ src/
       explorerService.ts / explorerThumbnails.ts   # filtered directory listing, file operations, cached thumbnails and fallback preview transcoding
       jsonStore.ts / settingsSanitizer.ts / settingsStore.ts / historyStore.ts
       appUpdateService.ts       # app self-update state machine (electron-updater)
+      networkChange.ts          # asks again when Chromium drops a request because the network changed (D-228)
+      pageSettled.ts            # when the page of the window has loaded, failed or gone: the manga section starts then (D-228)
       electronUpdater.ts        # thin adapter around electron-updater's autoUpdater
       trayAvailability.ts       # is a system tray available? (SNI watcher on the session bus + desktop heuristic)
       trayManager.ts            # creates/destroys the tray according to the closeToTray setting
