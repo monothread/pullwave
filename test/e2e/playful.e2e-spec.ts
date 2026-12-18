@@ -305,27 +305,37 @@ test('a change of theme takes effect at once, with no circle over the screen', a
     expect(await page.evaluate(() => { return document.documentElement.dataset.themeStyle; })).toBe('flat');
 });
 
-test('no bar has a comet at its head: not the bar of a download, of the reader or the timeline of the player', async () => {
+test('active download bars and playing player timelines shimmer while reader, paused and hidden player timelines stay still', async () => {
     const { page } = session;
     const heads = await page.evaluate(() => {
         const host = document.createElement('div');
         host.innerHTML = [
             '<div id="probe-download" class="progress"><div class="progress__bar" style="width: 40%"></div></div>',
             '<div id="probe-reader" class="progress reader__progress"><div class="progress__bar" style="width: 100%"></div></div>',
-            '<div id="probe-player" class="player__timeline"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div>'
+            '<div id="probe-player-playing" class="player__controls" data-playing="true" data-hidden="false"><div class="player__timeline"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div></div>',
+            '<div id="probe-player-paused" class="player__controls" data-playing="false" data-hidden="false"><div class="player__timeline"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div></div>',
+            '<div id="probe-player-hidden" class="player__controls" data-playing="true" data-hidden="true"><div class="player__timeline"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div></div>'
         ].join('');
         document.body.append(host);
         const headOf = (selector: string) => {
             const style = getComputedStyle(document.querySelector(`${selector} .progress__bar`) as Element, '::after');
             return { content: style.content, animation: style.animationName };
         };
-        const result = { download: headOf('#probe-download'), reader: headOf('#probe-reader'), player: headOf('#probe-player') };
+        const result = {
+            download: headOf('#probe-download'),
+            reader: headOf('#probe-reader'),
+            playerPlaying: headOf('#probe-player-playing'),
+            playerPaused: headOf('#probe-player-paused'),
+            playerHidden: headOf('#probe-player-hidden')
+        };
         host.remove();
         return result;
     });
     expect(heads).toEqual({
-        download: { content: 'none', animation: 'none' },
+        download: { content: '""', animation: 'progress-shimmer' },
         reader: { content: 'none', animation: 'none' },
-        player: { content: 'none', animation: 'none' }
+        playerPlaying: { content: '""', animation: 'progress-shimmer' },
+        playerPaused: { content: 'none', animation: 'none' },
+        playerHidden: { content: 'none', animation: 'none' }
     });
 });

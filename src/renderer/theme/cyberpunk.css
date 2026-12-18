@@ -653,10 +653,48 @@ body::after {
 
 .field__warning { margin: 0; color: var(--yellow); font-size: 12px; }
 
-.progress--live .progress__bar {
+@keyframes progress-shimmer {
+    0% { transform: translateX(-100%); opacity: 0; }
+    10% { opacity: 1; }
+    65% { transform: translateX(100%); opacity: 1; }
+    70%, 100% { transform: translateX(100%); opacity: 0; }
+}
+
+@keyframes progress-stripes {
+    from { transform: translateX(calc(-1 * var(--bar-stripe-shift))); }
+    to { transform: translateX(0); }
+}
+
+.progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::after,
+.progress--verify .progress__bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.38) 50%, transparent 70%);
+    animation: progress-shimmer 2s ease-in-out infinite;
+}
+
+:is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare) .progress__bar {
     width: 100%;
+    background: transparent;
+}
+
+:is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare) .progress__bar::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(100% + var(--bar-stripe-shift));
+    pointer-events: none;
+    animation: progress-stripes var(--bar-stripe-duration, 1s) linear infinite;
+}
+
+.progress--live .progress__bar::before {
+    --bar-stripe-shift: 28.2843px;
+    --bar-stripe-duration: 0.9s;
     background: repeating-linear-gradient(45deg, var(--red) 0 10px, var(--magenta) 10px 20px);
-    background-size: 28px 28px;
 }
 .job__live { color: var(--red); font-weight: 700; letter-spacing: 1px; }
 
@@ -665,34 +703,34 @@ body::after {
 }
 .job__verifying { color: var(--yellow); font-weight: 700; letter-spacing: 1px; }
 
-.progress--waiting .progress__bar {
-    width: 100%;
+.progress--waiting .progress__bar::before {
+    --bar-stripe-shift: 24px;
+    --bar-stripe-duration: 1.4s;
     background: repeating-linear-gradient(90deg, var(--magenta) 0 4px, transparent 4px 12px);
-    opacity: 0.55;
 }
 .job__waiting { color: var(--magenta); font-weight: 700; letter-spacing: 1px; }
 .job__waiting::after { content: '...'; display: inline-block; width: 1.5em; text-align: left; overflow: hidden; vertical-align: bottom; }
 
-.progress--processing .progress__bar {
-    width: 100%;
+.progress--processing .progress__bar::before {
+    --bar-stripe-shift: 28px;
+    --bar-stripe-duration: 1s;
     background: repeating-linear-gradient(90deg, var(--magenta) 0 10px, transparent 10px 14px);
-    opacity: 0.6;
 }
 .job__processing { color: var(--magenta); font-weight: 700; letter-spacing: 1px; }
 .job__processing::after { content: '...'; display: inline-block; width: 1.5em; text-align: left; overflow: hidden; vertical-align: bottom; }
 
-.progress--saving .progress__bar {
-    width: 100%;
+.progress--saving .progress__bar::before {
+    --bar-stripe-shift: 28px;
+    --bar-stripe-duration: 1s;
     background: repeating-linear-gradient(90deg, var(--cyan) 0 10px, transparent 10px 14px);
-    opacity: 0.6;
 }
 .job__saving { color: var(--cyan); font-weight: 700; letter-spacing: 1px; }
 .job__saving::after { content: '...'; display: inline-block; width: 1.5em; text-align: left; overflow: hidden; vertical-align: bottom; }
 
-.progress--merging .progress__bar {
-    width: 100%;
+.progress--merging .progress__bar::before {
+    --bar-stripe-shift: 28px;
+    --bar-stripe-duration: 1s;
     background: repeating-linear-gradient(90deg, var(--green) 0 10px, transparent 10px 14px);
-    opacity: 0.6;
 }
 .job__merging { color: var(--green); font-weight: 700; letter-spacing: 1px; }
 .job__merging::after { content: '...'; display: inline-block; width: 1.5em; text-align: left; overflow: hidden; vertical-align: bottom; }
@@ -700,6 +738,7 @@ body::after {
 .progress .progress__bar {
     --bar-glow: var(--cyan);
     position: relative;
+    overflow: hidden;
 }
 
 :root[data-theme-style='neon'] .progress .progress__bar {
@@ -713,6 +752,15 @@ body::after {
 .progress--waiting .progress__bar, .progress--processing .progress__bar { --bar-glow: var(--magenta); }
 
 .progress--waiting .progress__bar, .progress--processing .progress__bar, .progress--saving .progress__bar, .progress--merging .progress__bar { opacity: 0.9; }
+
+:is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done, .player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::after {
+    content: none;
+    animation: none;
+}
+
+:is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done) .progress .progress__bar::before {
+    animation: none;
+}
 
 .player__range { box-shadow: 0 0 3px var(--cyan), 0 0 10px var(--cyan), 0 0 20px color-mix(in srgb, var(--cyan) 60%, transparent); }
 
@@ -1332,10 +1380,25 @@ body::after {
 .manga__gear { min-width: 40px; min-height: 40px; padding: 0; font-size: 24px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 
 .progress--cloudflare .progress__bar {
-    width: 100%;
+    opacity: 1;
+}
+
+.progress--cloudflare .progress__bar::before {
+    --bar-stripe-shift: 160px;
+    --bar-stripe-duration: 1.4s;
     background: linear-gradient(90deg, var(--cyan), var(--magenta) 35%, color-mix(in srgb, var(--magenta) 80%, white) 50%, var(--magenta) 65%, var(--cyan));
     background-size: 160px 100%;
-    opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .progress .progress__bar::before {
+        animation: none;
+    }
+
+    .progress .progress__bar::after {
+        content: none;
+        animation: none;
+    }
 }
 
 .manga__filters { display: flex; flex-direction: column; gap: 10px; }

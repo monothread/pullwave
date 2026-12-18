@@ -165,7 +165,7 @@ describe('the glow of every bar', () => {
     });
 
     it('gives the bars of the neon themes one soft, still glow in the colour of their state, and none to the flat themes', () => {
-        expect(styleOf(cyberpunk, '.progress .progress__bar')).toEqual({ '--bar-glow': 'var(--cyan)', position: 'relative' });
+        expect(styleOf(cyberpunk, '.progress .progress__bar')).toEqual({ '--bar-glow': 'var(--cyan)', position: 'relative', overflow: 'hidden' });
         expect(styleOf(cyberpunk, ":root[data-theme-style='neon'] .progress .progress__bar")).toEqual({ 'box-shadow': '0 0 8px color-mix(in srgb, var(--bar-glow) 55%, transparent)' });
         expect(styleOf(cyberpunk, '.progress__bar')['box-shadow']).toBeUndefined();
         ['live', 'verify', 'waiting', 'processing', 'saving', 'merging', 'cloudflare'].forEach((kind) => {
@@ -197,19 +197,25 @@ describe('the glow of every bar', () => {
         });
     });
 
-    it('draws nothing over a bar: no layer before or after it', () => {
+    it('draws no extra pseudo-element on tracks and uses no removed bar variables', () => {
         BAR_SHEETS.forEach((sheet) => {
-            expect(sheet.rules.filter((rule) => { return /\.progress[\w-]*(\s+\.progress__bar)?::(before|after)/.test(rule.selector); }).map((rule) => { return rule.selector; })).toEqual([]);
+            expect(
+                sheet.rules
+                    .filter((rule) => {
+                        return /\.progress/.test(rule.selector) && /::(before|after)/.test(rule.selector) && !/\.progress__bar::(before|after)/.test(rule.selector);
+                    })
+                    .map((rule) => { return rule.selector; })
+            ).toEqual([]);
         });
         expect(cyberpunk.text).not.toMatch(/--bar-pulses|--bar-band|--bar-neon/);
     });
 });
 
-describe('the bars stay still', () => {
-    it('animates no bar and no track: none runs a wave, a stripe, a pulse, a sweep or a drain', () => {
+describe('the GPU-only effects on active progress bars', () => {
+    it('animates no bar or track directly, and restricts bar pseudo-element keyframes to transform and opacity', () => {
         BAR_SHEETS.forEach((sheet) => {
             sheet.rules
-                .filter((rule) => { return /\.progress/.test(rule.selector); })
+                .filter((rule) => { return /\.progress/.test(rule.selector) && !/::(before|after)$/.test(rule.selector); })
                 .forEach((rule) => {
                     expect(rule.declarations['animation'], rule.selector).toBeUndefined();
                     expect(rule.declarations['animation-name'], rule.selector).toBeUndefined();
@@ -218,31 +224,83 @@ describe('the bars stay still', () => {
         ['bar-wave-flow', 'live-stripes', 'verify-drain', 'scan-sweep', 'bar-pulse', 'bar-pulse-count', 'badge-blink', 'wait-dots'].forEach((name) => {
             expect(keyframesOf(cyberpunk, name), name).toBeUndefined();
         });
+        const shimmer = keyframesOf(cyberpunk, 'progress-shimmer');
+        const stripes = keyframesOf(cyberpunk, 'progress-stripes');
+        expect(shimmer).toBeDefined();
+        expect(stripes).toBeDefined();
+        expect(shimmer?.body).toContain('transform');
+        expect(shimmer?.body).toContain('opacity');
+        expect(shimmer?.body).not.toMatch(/background-position|width|box-shadow|filter|clip-path/);
+        expect(stripes?.body).toContain('transform');
+        expect(stripes?.body).not.toMatch(/background-position|width|box-shadow|filter|clip-path/);
     });
 
-    it('draws a download that grows as a still gradient of the two colours of the theme', () => {
+    it('draws a download that grows as a still gradient of the two colours of the theme with a GPU shimmer over active bars', () => {
         expect(styleOf(cyberpunk, PLAIN_BAR)).toEqual({ background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 50%, var(--cyan))', 'background-size': '100% 100%' });
-    });
-
-    it('draws a live recording as still stripes and the check of Cloudflare as a still wave, across the whole track', () => {
-        expect(styleOf(cyberpunk, '.progress--live .progress__bar')).toMatchObject({ width: '100%', background: 'repeating-linear-gradient(45deg, var(--red) 0 10px, var(--magenta) 10px 20px)' });
-        expect(styleOf(cyberpunk, '.progress--cloudflare .progress__bar')).toMatchObject({
-            width: '100%',
-            background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 35%, color-mix(in srgb, var(--magenta) 80%, white) 50%, var(--magenta) 65%, var(--cyan))',
-            'background-size': '160px 100%'
+        const shimmerSelector = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::after";
+        expect(styleOf(cyberpunk, shimmerSelector)).toMatchObject({
+            content: "''",
+            position: 'absolute',
+            inset: '0',
+            'pointer-events': 'none',
+            animation: 'progress-shimmer 2s ease-in-out infinite'
+        });
+        expect(styleOf(cyberpunk, '.progress--verify .progress__bar::after')).toMatchObject({
+            content: "''",
+            position: 'absolute',
+            inset: '0',
+            'pointer-events': 'none',
+            animation: 'progress-shimmer 2s ease-in-out infinite'
         });
     });
 
-    it('gives the waiting, processing, saving and merging bars a stripe pattern of their colour across the whole track', () => {
-        ['waiting', 'processing', 'saving', 'merging'].forEach((kind) => {
-            const style = styleOf(cyberpunk, `.progress--${kind} .progress__bar`);
-            expect(style['width'], kind).toBe('100%');
+    it('slides live, waiting, processing, saving, merging and cloudflare patterns on a ::before layer using transform', () => {
+        const indeterminate = ':is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare)';
+        expect(styleOf(cyberpunk, `${indeterminate} .progress__bar`)).toEqual({ width: '100%', background: 'transparent' });
+        expect(styleOf(cyberpunk, `${indeterminate} .progress__bar::before`)).toEqual({
+            content: "''",
+            position: 'absolute',
+            top: '0',
+            bottom: '0',
+            left: '0',
+            width: 'calc(100% + var(--bar-stripe-shift))',
+            'pointer-events': 'none',
+            animation: 'progress-stripes var(--bar-stripe-duration, 1s) linear infinite'
+        });
+        expect(styleOf(cyberpunk, '.progress--live .progress__bar::before')).toMatchObject({
+            '--bar-stripe-shift': '28.2843px',
+            '--bar-stripe-duration': '0.9s',
+            background: 'repeating-linear-gradient(45deg, var(--red) 0 10px, var(--magenta) 10px 20px)'
+        });
+        expect(styleOf(cyberpunk, '.progress--cloudflare .progress__bar')).toEqual({ opacity: '1' });
+        expect(styleOf(cyberpunk, '.progress--cloudflare .progress__bar::before')).toMatchObject({
+            '--bar-stripe-shift': '160px',
+            '--bar-stripe-duration': '1.4s',
+            background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 35%, color-mix(in srgb, var(--magenta) 80%, white) 50%, var(--magenta) 65%, var(--cyan))',
+            'background-size': '160px 100%'
+        });
+        expect(styleOf(cyberpunk, '.progress--waiting .progress__bar::before')).toMatchObject({
+            '--bar-stripe-shift': '24px',
+            '--bar-stripe-duration': '1.4s',
+            background: 'repeating-linear-gradient(90deg, var(--magenta) 0 4px, transparent 4px 12px)'
+        });
+        ['processing', 'saving', 'merging'].forEach((kind) => {
+            const style = styleOf(cyberpunk, `.progress--${kind} .progress__bar::before`);
+            expect(style['--bar-stripe-shift'], kind).toBe('28px');
+            expect(style['--bar-stripe-duration'], kind).toBe('1s');
             expect(style['background'], kind).toMatch(/^repeating-linear-gradient\(90deg, var\(--(magenta|cyan|green)\) 0 /);
         });
         expect(styleOf(cyberpunk, '.progress--waiting .progress__bar')['opacity']).toBe('0.9');
     });
 
-    it('gives a finished or failed download the colour of its state', () => {
+    it('keeps done, error, paused, cancelled and paused or hidden player bars still with no shimmer or sliding stripes', () => {
+        expect(styleOf(cyberpunk, ":is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done, .player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::after")).toEqual({
+            content: 'none',
+            animation: 'none'
+        });
+        expect(styleOf(cyberpunk, ':is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done) .progress .progress__bar::before')).toEqual({
+            animation: 'none'
+        });
         expect(styleOf(cyberpunk, '.job--done .progress .progress__bar')).toEqual({ background: 'var(--green)' });
         expect(styleOf(cyberpunk, '.job--error .progress .progress__bar')).toEqual({ background: 'var(--red)' });
     });
@@ -253,8 +311,15 @@ describe('the bars stay still', () => {
         expect(styleOf(cyberpunk, '.progress--verify .progress__bar')).toEqual({ background: 'var(--yellow)', '--bar-glow': 'var(--yellow)' });
     });
 
-    it('has no rule for less motion (D-130), and keeps the spinner of the player turning while it loads', () => {
-        [cyberpunk, themes, responsive, consoleLayer].forEach((sheet) => {
+    it('stops progress bar animations when reduced motion is preferred, while keeping the player spinner turning', () => {
+        const reducedRules = cyberpunk.rules.filter((rule) => {
+            return rule.media?.includes(REDUCED_MOTION) === true;
+        });
+        expect(reducedRules).toEqual([
+            { selector: '.progress .progress__bar::before', declarations: { animation: 'none' }, media: '@media (prefers-reduced-motion: reduce)' },
+            { selector: '.progress .progress__bar::after', declarations: { content: 'none', animation: 'none' }, media: '@media (prefers-reduced-motion: reduce)' }
+        ]);
+        [themes, responsive, consoleLayer].forEach((sheet) => {
             expect(sheet.text).not.toContain('prefers-reduced-motion');
         });
         expect(styleOf(cyberpunk, '.player__spinner')['animation']).toBe('player-spin 0.9s linear infinite');

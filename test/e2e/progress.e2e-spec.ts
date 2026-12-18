@@ -46,20 +46,39 @@ interface BarProbe {
     trackAnimation: string;
     masks: number;
     layersOver: string[];
+    pseudoAnimation: string;
+    animatedProperties: string[];
 }
 
-const BARS = ['plain', 'live', 'verify', 'waiting', 'processing', 'saving', 'merging', 'cloudflare', 'done', 'error'] as const;
+const BARS = ['plain', 'live', 'verify', 'waiting', 'processing', 'saving', 'merging', 'cloudflare', 'done', 'error', 'paused', 'cancelled'] as const;
+const SHIMMER_BARS = new Set<string>(['plain', 'verify']);
+const STRIPE_BARS = new Set<string>(['live', 'waiting', 'processing', 'saving', 'merging', 'cloudflare']);
+const IGNORED_KEYFRAME_KEYS = ['offset', 'computedOffset', 'easing', 'composite'];
+
+interface TimelineProbe {
+    filter: string;
+    sliderShadow: string;
+    clip: string;
+    animation: string;
+    layersOver: string[];
+    pseudoAnimation: string;
+    animatedProperties: string[];
+    buffered: { height: number; trackInside: number };
+}
 
 interface Probes {
     neon: boolean;
     bars: Record<(typeof BARS)[number], BarProbe>;
-    timeline: { filter: string; sliderShadow: string; clip: string; animation: string; buffered: { height: number; trackInside: number } };
+    reader: { animation: string; layersOver: string[] };
+    timeline: TimelineProbe;
+    timelinePaused: { animation: string; layersOver: string[]; pseudoAnimation: string; animatedProperties: string[] };
+    timelineHidden: { animation: string; layersOver: string[]; pseudoAnimation: string; animatedProperties: string[] };
     volume: { layers: number; glow: boolean };
     loops: number;
 }
 
 async function probeBars(target: Page): Promise<Probes> {
-    return target.evaluate(async () => {
+    return target.evaluate(async (ignoredKeys) => {
         const HTML: Record<string, string> = {
             plain: '<div class="progress"><div class="progress__bar" style="width: 40%"></div></div>',
             live: '<div class="progress progress--live"><div class="progress__bar"></div></div>',
@@ -70,7 +89,9 @@ async function probeBars(target: Page): Promise<Probes> {
             merging: '<div class="progress progress--merging"><div class="progress__bar"></div></div>',
             cloudflare: '<div class="progress progress--cloudflare"><div class="progress__bar"></div></div>',
             done: '<div class="job job--done"><div class="progress"><div class="progress__bar" style="width: 100%"></div></div></div>',
-            error: '<div class="job job--error"><div class="progress"><div class="progress__bar" style="width: 60%"></div></div></div>'
+            error: '<div class="job job--error"><div class="progress"><div class="progress__bar" style="width: 60%"></div></div></div>',
+            paused: '<div class="job job--paused"><div class="progress"><div class="progress__bar" style="width: 50%"></div></div></div>',
+            cancelled: '<div class="job job--cancelled"><div class="progress"><div class="progress__bar" style="width: 50%"></div></div></div>'
         };
         const GLOW: Record<string, string> = { live: '--red', error: '--red', done: '--green', merging: '--green', verify: '--yellow', waiting: '--magenta', processing: '--magenta' };
         const colourOf = (variable: string, share = 55): string => {
@@ -96,6 +117,20 @@ async function probeBars(target: Page): Promise<Probes> {
             const content = getComputedStyle(element, pseudo).content;
             return content !== 'none' && content !== 'normal';
         };
+        const animatedPropertiesFor = (element: Element): string[] => {
+            const properties = document.getAnimations().flatMap((animation) => {
+                const effect = animation.effect;
+                if (!(animation instanceof CSSAnimation) || !(effect instanceof KeyframeEffect) || effect.target !== element) {
+                    return [];
+                }
+                return effect.getKeyframes().flatMap((keyframe) => {
+                    return Object.keys(keyframe).filter((key) => {
+                        return !ignoredKeys.includes(key);
+                    });
+                });
+            });
+            return [...new Set(properties)].sort();
+        };
         const host = document.createElement('div');
         host.style.cssText = 'position: fixed; left: 20px; top: 20px; width: 400px; z-index: 9999; display: flex; flex-direction: column; gap: 20px';
         document.body.append(host);
@@ -116,6 +151,15 @@ async function probeBars(target: Page): Promise<Probes> {
         });
         const bars = Object.fromEntries(Object.entries(mounted).map(([kind, { track, bar }]) => {
             const style = getComputedStyle(bar);
+            const layersOver = [[bar, '::before'], [bar, '::after'], [track, '::before'], [track, '::after']]
+                .filter(([element, pseudo]) => {
+                    return drawn(element as Element, pseudo as string);
+                })
+                .map(([, pseudo]) => {
+                    return pseudo as string;
+                });
+            const pseudo = layersOver[0];
+            const pseudoAnimation = pseudo === undefined ? 'none' : getComputedStyle(bar, pseudo).animationName;
             return [kind, {
                 animation: style.animationName,
                 moves: pictureOf(bar) !== before[kind],
@@ -126,24 +170,62 @@ async function probeBars(target: Page): Promise<Probes> {
                 trackHeight: getComputedStyle(track).height,
                 trackAnimation: getComputedStyle(track).animationName,
                 masks: layersOf(style.maskImage),
-                layersOver: [[bar, '::before'], [bar, '::after'], [track, '::before'], [track, '::after']].filter(([element, pseudo]) => {
-                    return drawn(element as Element, pseudo as string);
-                }).map(([, pseudo]) => { return pseudo as string; })
+                layersOver,
+                pseudoAnimation,
+                animatedProperties: animatedPropertiesFor(bar)
             }];
         }));
-        const timelineBox = document.createElement('div');
-        timelineBox.className = 'player__timeline';
-        timelineBox.innerHTML = '<div class="progress"><div class="player__buffered" style="width: 70%"></div><div class="progress__bar" style="width: 40%"></div></div><input type="range" class="player__range player__seek">';
-        host.append(timelineBox);
-        const timelineStyle = getComputedStyle(timelineBox.querySelector('.progress__bar')!);
-        const buffered = timelineBox.querySelector('.player__buffered')!;
+        const readerBox = document.createElement('div');
+        readerBox.innerHTML = '<div class="progress reader__progress"><div class="progress__bar" style="width: 60%"></div></div>';
+        host.append(readerBox);
+        const readerBar = readerBox.querySelector('.progress__bar')!;
+        const reader = {
+            animation: getComputedStyle(readerBar).animationName,
+            layersOver: ['::before', '::after'].filter((pseudo) => {
+                return drawn(readerBar, pseudo);
+            })
+        };
+        const mountTimeline = (playing: boolean, hidden: boolean): HTMLElement => {
+            const controls = document.createElement('div');
+            controls.className = 'player__controls';
+            controls.dataset.playing = String(playing);
+            controls.dataset.hidden = String(hidden);
+            controls.innerHTML = '<div class="player__timeline"><div class="progress"><div class="player__buffered" style="width: 70%"></div><div class="progress__bar" style="width: 40%"></div></div><input type="range" class="player__range player__seek"></div>';
+            host.append(controls);
+            return controls;
+        };
+        const timelineControls = mountTimeline(true, false);
+        const timelineBar = timelineControls.querySelector('.progress__bar')!;
+        const timelineStyle = getComputedStyle(timelineBar);
+        const buffered = timelineControls.querySelector('.player__buffered')!;
+        const timelineLayers = ['::before', '::after'].filter((pseudo) => {
+            return drawn(timelineBar, pseudo);
+        });
         const timeline = {
             filter: timelineStyle.filter,
-            sliderShadow: getComputedStyle(timelineBox.querySelector('.player__seek')!).boxShadow,
+            sliderShadow: getComputedStyle(timelineControls.querySelector('.player__seek')!).boxShadow,
             clip: timelineStyle.clipPath,
             animation: timelineStyle.animationName,
-            buffered: { height: buffered.getBoundingClientRect().height, trackInside: timelineBox.querySelector('.progress')!.clientHeight }
+            layersOver: timelineLayers,
+            pseudoAnimation: timelineLayers[0] === undefined ? 'none' : getComputedStyle(timelineBar, timelineLayers[0]).animationName,
+            animatedProperties: animatedPropertiesFor(timelineBar),
+            buffered: { height: buffered.getBoundingClientRect().height, trackInside: timelineControls.querySelector('.progress')!.clientHeight }
         };
+        const probeStillTimeline = (playing: boolean, hidden: boolean) => {
+            const controls = mountTimeline(playing, hidden);
+            const bar = controls.querySelector('.progress__bar')!;
+            const layersOver = ['::before', '::after'].filter((pseudo) => {
+                return drawn(bar, pseudo);
+            });
+            return {
+                animation: getComputedStyle(bar).animationName,
+                layersOver,
+                pseudoAnimation: layersOver[0] === undefined ? 'none' : getComputedStyle(bar, layersOver[0]).animationName,
+                animatedProperties: animatedPropertiesFor(bar)
+            };
+        };
+        const timelinePaused = probeStillTimeline(false, false);
+        const timelineHidden = probeStillTimeline(true, true);
         const input = document.createElement('input');
         input.type = 'range';
         input.className = 'player__range player__volume';
@@ -151,11 +233,11 @@ async function probeBars(target: Page): Promise<Probes> {
         const volumeShadow = getComputedStyle(input).boxShadow;
         const volume = { layers: layersOf(volumeShadow), glow: volumeShadow.includes(colourOf('--cyan', 100)) };
         const loops = document.getAnimations().filter((animation) => {
-            return animation.effect?.getTiming().iterations === Infinity;
+            return animation.effect?.getTiming().iterations === Infinity && animation.playState === 'running';
         }).length;
         host.remove();
-        return { neon: document.documentElement.dataset.themeStyle === 'neon', bars, timeline, volume, loops } as unknown as Probes;
-    });
+        return { neon: document.documentElement.dataset.themeStyle === 'neon', bars, reader, timeline, timelinePaused, timelineHidden, volume, loops } as unknown as Probes;
+    }, IGNORED_KEYFRAME_KEYS);
 }
 
 for (const theme of THEMES) {
@@ -164,10 +246,13 @@ for (const theme of THEMES) {
             await launch(theme);
         });
 
-        test('every bar stays still inside its track, filtered, masked and covered by nothing, and glows softly in the colour of its state only in a neon theme', async () => {
+        test('every active bar animates only on the GPU compositor inside its track, while done, error, paused and cancelled bars stay still', async () => {
             const probes = await probeBars(page);
             BARS.forEach((kind) => {
                 const bar = probes.bars[kind];
+                const expectedLayers = SHIMMER_BARS.has(kind) ? ['::after'] : STRIPE_BARS.has(kind) ? ['::before'] : [];
+                const expectedPseudoAnimation = SHIMMER_BARS.has(kind) ? 'progress-shimmer' : STRIPE_BARS.has(kind) ? 'progress-stripes' : 'none';
+                const expectedProperties = SHIMMER_BARS.has(kind) ? ['opacity', 'transform'] : STRIPE_BARS.has(kind) ? ['transform'] : [];
                 expect({ ...bar, boxShadow: '', glow: false }, kind).toEqual({
                     animation: 'none',
                     moves: false,
@@ -178,7 +263,9 @@ for (const theme of THEMES) {
                     trackHeight: '14px',
                     trackAnimation: 'none',
                     masks: 0,
-                    layersOver: []
+                    layersOver: expectedLayers,
+                    pseudoAnimation: expectedPseudoAnimation,
+                    animatedProperties: expectedProperties
                 });
                 if (probes.neon) {
                     expect(bar.glow, `${kind} glow`).toBe(true);
@@ -187,20 +274,35 @@ for (const theme of THEMES) {
                     expect(bar.boxShadow, `${kind} box shadow`).toBe('none');
                 }
             });
-            expect(probes.loops).toBe(0);
+            expect(probes.loops).toBe(SHIMMER_BARS.size + STRIPE_BARS.size + 1);
         });
 
-        test('the timeline of the player uses the still bar, and the volume keeps its still glow', async () => {
+        test('the reader bar stays still, the player timeline shimmers only while playing and visible, and the volume keeps its still glow', async () => {
             const probes = await probeBars(page);
-            expect(probes.timeline).toEqual({ filter: 'none', sliderShadow: 'none', clip: 'inset(-40px -40px -40px 0px)', animation: 'none', buffered: { height: 12, trackInside: 12 } });
+            expect(probes.reader).toEqual({ animation: 'none', layersOver: [] });
+            expect(probes.timeline).toEqual({
+                filter: 'none',
+                sliderShadow: 'none',
+                clip: 'inset(-40px -40px -40px 0px)',
+                animation: 'none',
+                layersOver: ['::after'],
+                pseudoAnimation: 'progress-shimmer',
+                animatedProperties: ['opacity', 'transform'],
+                buffered: { height: 12, trackInside: 12 }
+            });
+            expect(probes.timelinePaused).toEqual({ animation: 'none', layersOver: [], pseudoAnimation: 'none', animatedProperties: [] });
+            expect(probes.timelineHidden).toEqual({ animation: 'none', layersOver: [], pseudoAnimation: 'none', animatedProperties: [] });
             expect(probes.volume).toEqual({ layers: 3, glow: true });
         });
 
-        test('the bars stay still when the system asks for less motion too (D-130)', async () => {
+        test('every bar stops animating when the system asks for less motion', async () => {
             await page.emulateMedia({ reducedMotion: 'reduce' });
             const probes = await probeBars(page);
+            expect(probes.loops).toBe(0);
+            expect([probes.timeline.layersOver, probes.timeline.pseudoAnimation]).toEqual([[], 'none']);
             BARS.forEach((kind) => {
-                expect([probes.bars[kind].animation, probes.bars[kind].moves], kind).toEqual(['none', false]);
+                const expectedLayers = STRIPE_BARS.has(kind) ? ['::before'] : [];
+                expect([probes.bars[kind].animation, probes.bars[kind].moves, probes.bars[kind].pseudoAnimation, probes.bars[kind].layersOver], kind).toEqual(['none', false, 'none', expectedLayers]);
             });
         });
     });
