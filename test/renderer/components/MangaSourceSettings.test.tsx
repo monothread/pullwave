@@ -68,7 +68,10 @@ describe('MangaSourceSettings', () => {
     it('says while the settings are loading, and when there are none', () => {
         open({ status: 'loading', preferences: [] });
         const { rerender } = render(<MangaSourceSettings />);
-        expect(screen.getByText('LOADING SETTINGS…')).toBeInTheDocument();
+        const loading = screen.getByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING SETTINGS…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         open({ status: 'ready', preferences: [] });
         rerender(<MangaSourceSettings />);
         expect(screen.getByText('This source has no settings.')).toBeInTheDocument();

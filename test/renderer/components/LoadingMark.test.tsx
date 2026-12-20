@@ -19,6 +19,12 @@ describe('LoadingMark', () => {
     it('takes the words it is given', () => {
         render(<LoadingMark label="CANCELLING…" />);
         expect(screen.getByRole('status')).toHaveTextContent('CANCELLING…');
+        expect(screen.getByRole('status')).not.toHaveClass('loading-mark--centered');
+    });
+
+    it('can be centered as a block when replacing a full-area loading message', () => {
+        render(<LoadingMark label="LOADING…" centered />);
+        expect(screen.getByRole('status')).toHaveClass('loading-mark', 'loading-mark--centered');
     });
 });
 
@@ -31,6 +37,13 @@ describe('the style of the LoadingMark', () => {
         expect(ring['will-change']).toBe('transform');
         expect(ring['border-radius']).toBe('50%');
         expect(sheet.atRules.some((block) => { return block.prelude === '@keyframes player-spin'; })).toBe(true);
+    });
+
+    it('centers the centered variant with flex layout and vertical padding', () => {
+        const centered = styleOf(sheet, '.loading-mark--centered');
+        expect(centered['display']).toBe('flex');
+        expect(centered['justify-content']).toBe('center');
+        expect(centered['padding']).toBe('32px 0');
     });
 
     it('turns it at its pace whatever the system says about motion (D-130)', () => {

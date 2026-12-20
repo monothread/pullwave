@@ -394,7 +394,11 @@ describe('AnimeSearch the next results', () => {
 
         reachTheEnd();
 
-        expect(await within(screen.getByTestId('anime-end-of-list')).findByText('LOADING…')).toBeInTheDocument();
+        const loading = await within(screen.getByTestId('anime-end-of-list')).findByRole('status');
+        expect(loading).toHaveClass('loading-mark');
+        expect(loading).not.toHaveClass('loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         answer({ ok: true, results: [...RESULTS, THIRD], hasNextPage: false, limited: false });
         await waitFor(() => {
             expect(screen.queryByTestId('anime-end-of-list')).not.toBeInTheDocument();

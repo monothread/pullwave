@@ -193,7 +193,8 @@ describe('MangaPanel', () => {
         render(<MangaPanel />);
         const waiting = screen.getByRole('status');
         expect(waiting).toHaveTextContent('Starting the manga server…');
-        expect(waiting).toHaveClass('empty');
+        expect(waiting).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(waiting.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         expect(screen.getAllByText(/Starting the manga server|LOADING/)).toHaveLength(1);
         expect(screen.queryByRole('region', { name: region })).not.toBeInTheDocument();
         expect(mock.api.manga.sources).not.toHaveBeenCalled();

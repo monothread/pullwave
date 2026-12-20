@@ -55,7 +55,10 @@ describe('MangaFilters', () => {
     it('says while they are read and when they could not be', () => {
         setBrowse({ filtersStatus: 'loading', filtersOpen: true });
         const { rerender } = render(<MangaFilters onApply={() => {return undefined}} />);
-        expect(screen.getByText('Loading the filters…')).toBeInTheDocument();
+        const loading = screen.getByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('Loading the filters…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         setBrowse({ filtersStatus: 'error', filtersOpen: true });
         rerender(<MangaFilters onApply={() => {return undefined}} />);
         expect(screen.getByRole('alert')).toHaveTextContent('The filters of this source could not be loaded.');

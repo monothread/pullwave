@@ -23,6 +23,7 @@ import { plainErrorReport } from './errorReport';
 import { isMangaTranslationActive } from '@shared/mangaTranslation';
 import { useShownJobs } from '../hooks/useShownManga';
 import { useShownTranslations } from '../hooks/useShownTranslations';
+import { LoadingMark } from './LoadingMark';
 
 const VIEWS: ReadonlyArray<{ id: MangaBrowseView; label: 'manga.nav.browse' | 'manga.nav.search' | 'manga.nav.updates' | 'manga.nav.library' | 'manga.nav.history' | 'manga.nav.extensions' | 'manga.nav.settings'; icon?: string }> = [
     { id: 'browse', label: 'manga.nav.browse' },
@@ -179,11 +180,7 @@ export function MangaPanel() {
             )}
             <MangaHelperNotice />
             <MangaCloudflareNotice />
-            {waitsForServer && status.server === 'starting' && (
-                <p className="empty" role="status">
-                    {t('manga.server.starting')}
-                </p>
-            )}
+            {waitsForServer && status.server === 'starting' && <LoadingMark label={t('manga.server.starting')} centered />}
             {view === 'browse' && !waitsForServer && <MangaBrowse />}
             {view === 'search' && !waitsForServer && <MangaSearch />}
             {view === 'updates' && <MangaUpdates />}

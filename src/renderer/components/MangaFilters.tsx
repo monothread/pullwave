@@ -4,6 +4,7 @@ import { useMangaStore } from '../store/mangaStore';
 import { TextField } from './fields';
 import { MangaOptionCombo } from './MangaOptionCombo';
 import { isPickable, MangaFilterPicker, type PickableFilter } from './MangaFilterPicker';
+import { LoadingMark } from './LoadingMark';
 
 const NEXT_STATE: Record<MangaTriState, MangaTriState> = { ignore: 'include', include: 'exclude', exclude: 'ignore' };
 const SYMBOL: Record<MangaTriState, string> = { ignore: '·', include: '+', exclude: '−' };
@@ -176,7 +177,7 @@ export function MangaFilters({ onApply }: { onApply: () => void }) {
                     {open ? t('manga.filters.hide') : t('manga.filters.show')}
                 </button>
             </div>
-            {open && status === 'loading' && <p className="empty">{t('manga.filters.loading')}</p>}
+            {open && status === 'loading' && <LoadingMark label={t('manga.filters.loading')} centered />}
             {open && status === 'error' && (
                 <p className="field__warning" role="alert">
                     {t('manga.filters.error')}

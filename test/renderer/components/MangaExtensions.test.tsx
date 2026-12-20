@@ -275,7 +275,10 @@ describe('MangaExtensions', () => {
             })
         );
         render(<MangaExtensions />);
-        expect(await screen.findByText('LOADING…')).toBeInTheDocument();
+        const loading = await screen.findByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         answer({ ok: false, error: { code: 'REQUEST_FAILED', message: 'offline' } });
         const alert = await screen.findByRole('alert');
         expect(alert).toHaveTextContent('The request to the manga server failed.');

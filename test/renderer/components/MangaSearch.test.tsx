@@ -290,7 +290,10 @@ describe('MangaSearch', () => {
     it('shows that the sources are being read', () => {
         useMangaStore.setState({ browse: { ...useMangaStore.getState().browse, sources: [], sourcesStatus: 'loading' } });
         render(<MangaSearch />);
-        expect(screen.getByText('LOADING…')).toBeInTheDocument();
+        const loading = screen.getByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
     });
 });
 

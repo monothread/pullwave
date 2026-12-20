@@ -10,6 +10,7 @@ import { bestLevelIndex } from './streamLevel';
 import { VideoControls } from './VideoControls';
 import { ErrorNotice } from './ErrorNotice';
 import { AutoNextPanel } from './AutoNextPanel';
+import { LoadingMark } from './LoadingMark';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 
 export const STREAM_BUFFER_SECONDS = 60;
@@ -176,7 +177,7 @@ function StreamView({ streaming }: { streaming: StreamingEpisode }) {
                         {t('anime.player.close')}
                     </button>
                 </header>
-                {streaming.status === 'loading' && !showStage && <p className="empty">{t('anime.stream.loading')}</p>}
+                {streaming.status === 'loading' && !showStage && <LoadingMark label={t('anime.stream.loading')} centered />}
                 {streaming.status === 'error' && streaming.error && (
                     <p className="field__warning" role="alert">
                         <ErrorNotice report={animeErrorReport(t, streaming.error)} />
@@ -184,7 +185,7 @@ function StreamView({ streaming }: { streaming: StreamingEpisode }) {
                 )}
                 {showStage && (
                     <div ref={setStageSlot} className="player__stage">
-                        {streaming.status === 'loading' && <p className="empty">{t('anime.stream.loading')}</p>}
+                        {streaming.status === 'loading' && <LoadingMark label={t('anime.stream.loading')} centered />}
                     </div>
                 )}
             </div>

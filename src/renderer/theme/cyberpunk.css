@@ -1510,6 +1510,7 @@ body::after {
 .episode-cards .anime__actions .badge { flex: none; }
 
 .loading-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--cyan); font-size: 12px; letter-spacing: 1px; }
+.loading-mark--centered { display: flex; justify-content: center; padding: 32px 0; }
 .loading-mark__ring {
     flex: none;
     width: 12px;

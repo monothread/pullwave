@@ -9,6 +9,7 @@ import { AnimeResults } from './AnimeResults';
 import { TextField } from './fields';
 import { ErrorNotice } from './ErrorNotice';
 import { NotFound } from './NotFound';
+import { LoadingMark } from './LoadingMark';
 
 export const OTHERS_THAT_END_A_SEARCH = 10;
 
@@ -91,7 +92,7 @@ export function AnimeSearch() {
                     {showsOthers && <AnimeResults results={others} listKey={`anime-search-others:${search.searchedQuery}`} />}
                     {wantsMore && (
                         <div ref={endOfList} className="manga__more" data-testid="anime-end-of-list">
-                            {search.loadingMore && <p className="empty">{t('anime.results.loading')}</p>}
+                            {search.loadingMore && <LoadingMark label={t('anime.results.loading')} />}
                         </div>
                     )}
                     {search.limited && (others.length === 0 || showsOthers) && (

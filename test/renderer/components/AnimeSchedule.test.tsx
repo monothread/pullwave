@@ -74,7 +74,10 @@ describe('AnimeSchedule', () => {
         });
         render(<AnimeSchedule />);
 
-        expect(await screen.findByText('LOADING THE SCHEDULE…')).toBeInTheDocument();
+        const loading = await screen.findByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING THE SCHEDULE…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         expect(screen.getByRole('button', { name: 'REFRESH' })).toBeDisabled();
         expect(screen.queryByText('// NOTHING AIRS IN THIS PERIOD.')).not.toBeInTheDocument();
     });

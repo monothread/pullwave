@@ -8,6 +8,7 @@ import { AddToLibraryDialog } from './AddToLibraryDialog';
 import { AnimeCover } from './AnimeCover';
 import { animeListKey, inListOrder, useListOrder } from '../store/sortPrefsStore';
 import { ListOrderSelect } from './ListOrderSelect';
+import { LoadingMark } from './LoadingMark';
 
 export function AnimeDetail() {
     const t = useTranslator();
@@ -138,7 +139,7 @@ export function AnimeDetail() {
                     }}
                 />
             )}
-            {selection.status === 'loading' && <p className="empty">{t('anime.episodes.loading')}</p>}
+            {selection.status === 'loading' && <LoadingMark label={t('anime.episodes.loading')} centered />}
             {selection.status === 'error' && selection.error && (
                 <p className="field__warning" role="alert" title={selection.error.raw}>
                     {t(animeErrorKey(selection.error.code))}

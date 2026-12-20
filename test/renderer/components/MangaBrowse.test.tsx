@@ -321,9 +321,13 @@ describe('MangaBrowse a source', () => {
             render(<MangaBrowse />);
             await openSourceNamed(user, 'Site A');
             await screen.findByText('Naruto', { selector: '.row-link__text' });
-            expect(within(screen.getByTestId('manga-end-of-list')).queryByText('LOADING…')).not.toBeInTheDocument();
+            expect(within(screen.getByTestId('manga-end-of-list')).queryByRole('status')).not.toBeInTheDocument();
             reachTheEnd();
-            expect(await within(screen.getByTestId('manga-end-of-list')).findByText('LOADING…')).toBeInTheDocument();
+            const loading = await within(screen.getByTestId('manga-end-of-list')).findByRole('status');
+            expect(loading).toHaveClass('loading-mark');
+            expect(loading).not.toHaveClass('loading-mark--centered');
+            expect(loading).toHaveTextContent('LOADING…');
+            expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
             answer({ ok: true, value: { items: [], hasNextPage: false } });
             await vi.waitFor(() => {
                 expect(screen.queryByTestId('manga-end-of-list')).not.toBeInTheDocument();

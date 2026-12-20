@@ -14,6 +14,7 @@ import { MangaErrorNotice } from './MangaErrorNotice';
 import { MangaResultCard } from './MangaResultCard';
 import { SETTINGS_ICON } from './TabButton';
 import { NotFound } from './NotFound';
+import { LoadingMark } from './LoadingMark';
 
 const MODES: ReadonlyArray<{ id: MangaListKind; label: 'manga.browse.mode.popular' | 'manga.browse.mode.latest' | 'manga.browse.mode.search' }> = [
     { id: 'popular', label: 'manga.browse.mode.popular' },
@@ -110,7 +111,7 @@ export function MangaBrowse() {
     if (sourceId === null || current === undefined) {
         return (
             <section className="manga__browse" aria-label={t('manga.nav.browse')}>
-                {sourcesStatus === 'loading' && <p className="empty">{t('manga.browse.loading')}</p>}
+                {sourcesStatus === 'loading' && <LoadingMark label={t('manga.browse.loading')} centered />}
                 {sourcesStatus === 'error' && browse.sourcesError && (
                     <MangaErrorNotice error={browse.sourcesError} />
                 )}
@@ -194,7 +195,7 @@ export function MangaBrowse() {
                     }}
                 />
             )}
-            {loading && <p className="empty">{t('manga.browse.loading')}</p>}
+            {loading && <LoadingMark label={t('manga.browse.loading')} centered />}
             {status === 'error' && error && (
                 <MangaErrorNotice error={error} />
             )}
@@ -215,7 +216,7 @@ export function MangaBrowse() {
                     />
                     {hasNextPage && (
                         <div ref={endOfList} className="manga__more" data-testid="manga-end-of-list">
-                            {loadingMore && <p className="empty">{t('manga.browse.loading')}</p>}
+                            {loadingMore && <LoadingMark label={t('manga.browse.loading')} />}
                         </div>
                     )}
                 </>

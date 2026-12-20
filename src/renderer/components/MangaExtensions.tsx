@@ -13,6 +13,7 @@ import { extensionLanguages, filterExtensions, isListed, libraryByExtension } fr
 import { MangaExtensionLibraryDialog } from './MangaExtensionLibraryDialog';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { NotFound } from './NotFound';
+import { LoadingMark } from './LoadingMark';
 
 interface LibraryCountButtonProps {
     extension: MangaExtension;
@@ -131,7 +132,7 @@ export function MangaExtensions() {
             {error && (
                 <MangaErrorNotice error={error} />
             )}
-            {status === 'loading' && <p className="empty">{t('manga.ext.loading')}</p>}
+            {status === 'loading' && <LoadingMark label={t('manga.ext.loading')} centered />}
             {stores.length > 0 && (
                 <>
                     <div className="field-row">

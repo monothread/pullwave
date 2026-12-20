@@ -11,6 +11,7 @@ import { SelectField, TextField } from './fields';
 import { RowLink } from './RowLink';
 import { matchesSearch } from './scheduleSearch';
 import { NotFound } from './NotFound';
+import { LoadingMark } from './LoadingMark';
 
 const VIEWS: readonly AnimeScheduleView[] = ['day', 'week'];
 
@@ -102,7 +103,7 @@ export function AnimeSchedule() {
                     {t(animeErrorKey(schedule.error.code))}
                 </p>
             )}
-            {loading && entries.length === 0 && <p className="empty">{t('anime.schedule.loading')}</p>}
+            {loading && entries.length === 0 && <LoadingMark label={t('anime.schedule.loading')} centered />}
             {status === 'ready' && schedule.entries.length === 0 && <p className="empty">{t('anime.schedule.empty')}</p>}
             {status === 'ready' && schedule.entries.length > 0 && entries.length === 0 && <NotFound text={t('anime.schedule.noMatch', { query: query.trim() })} />}
             {entries.length > 0 &&

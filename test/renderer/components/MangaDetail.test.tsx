@@ -83,7 +83,10 @@ describe('MangaDetail', () => {
         open({ status: 'loading', details: null, chapters: [] });
         render(<MangaDetail />);
         expect(screen.getByRole('heading', { name: 'One Piece' })).toBeInTheDocument();
-        expect(screen.getByText('LOADING CHAPTERS…')).toBeInTheDocument();
+        const loading = screen.getByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('LOADING CHAPTERS…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         expect(screen.queryByText(/Author:/)).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /DOWNLOAD SELECTED/ })).not.toBeInTheDocument();
     });

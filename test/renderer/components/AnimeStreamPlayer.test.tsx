@@ -124,7 +124,10 @@ describe('AnimeStreamPlayer', () => {
     it('says the video is being found', () => {
         stream({ status: 'loading', stream: null });
         render(<AnimeStreamPlayer />);
-        expect(screen.getByText('FINDING THE VIDEO…')).toBeInTheDocument();
+        const loading = screen.getByRole('status');
+        expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(loading).toHaveTextContent('FINDING THE VIDEO…');
+        expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         expect(document.querySelector('video')).toBeNull();
     });
 
@@ -650,7 +653,10 @@ describe('AnimeStreamPlayer', () => {
             stream({ status: 'loading', stream: null });
             render(<AnimeStreamPlayer />);
             expect(stageOf()).toBeNull();
-            expect(screen.getByText('FINDING THE VIDEO…')).toBeInTheDocument();
+            const loading = screen.getByRole('status');
+            expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+            expect(loading).toHaveTextContent('FINDING THE VIDEO…');
+            expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
 
             act(() => {
                 stream();
@@ -673,7 +679,10 @@ describe('AnimeStreamPlayer', () => {
                 expect(stageOf()).toBe(stage);
                 expect(stage.isConnected).toBe(true);
                 expect(first.isConnected).toBe(false);
-                expect(within(stage).getByText('FINDING THE VIDEO…')).toBeInTheDocument();
+                const loading = within(stage).getByRole('status');
+                expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+                expect(loading).toHaveTextContent('FINDING THE VIDEO…');
+                expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
                 expect(screen.getByRole('dialog', { name: 'The Apothecary Diaries · EP 4' })).toBeInTheDocument();
 
                 act(() => {
@@ -715,7 +724,10 @@ describe('AnimeStreamPlayer', () => {
                 stream({ episode: '5', status: 'loading', stream: null });
             });
             expect(stageOf()).toBeNull();
-            expect(screen.getByText('FINDING THE VIDEO…')).toBeInTheDocument();
+            const loading = screen.getByRole('status');
+            expect(loading).toHaveClass('loading-mark', 'loading-mark--centered');
+            expect(loading).toHaveTextContent('FINDING THE VIDEO…');
+            expect(loading.querySelector('.loading-mark__ring')).toHaveAttribute('aria-hidden', 'true');
         });
     });
 

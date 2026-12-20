@@ -12,6 +12,7 @@ import { MangaResultCard } from './MangaResultCard';
 import { searchableSources, sourceLanguages } from './mangaSearchSources';
 import { ALL_LANGUAGES, listedSources } from './mangaText';
 import { sourceLanguageLabel } from './MangaSources';
+import { LoadingMark } from './LoadingMark';
 
 const STATUS_KEYS: Record<MangaSearchSourceStatus, 'manga.search.status.waiting' | 'manga.search.status.searching' | 'manga.search.status.found' | 'manga.search.status.none' | 'manga.search.status.error'> = {
     waiting: 'manga.search.status.waiting',
@@ -92,7 +93,7 @@ export function MangaSearch() {
 
     return (
         <section className="manga__search" aria-label={t('manga.nav.search')}>
-            {sourcesStatus === 'loading' && <p className="empty">{t('manga.browse.loading')}</p>}
+            {sourcesStatus === 'loading' && <LoadingMark label={t('manga.browse.loading')} centered />}
             {sourcesStatus === 'error' && sourcesError && <MangaErrorNotice error={sourcesError} />}
             {sourcesStatus === 'ready' && targets === 0 && <p className="empty">{t('manga.search.noSources')}</p>}
             {sources.length > 0 && (

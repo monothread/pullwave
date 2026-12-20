@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimePanel } from './components/AnimePanel';
 import { DownloadsPanel } from './components/DownloadsPanel';
+import { LoadingMark } from './components/LoadingMark';
 import { MangaPanel } from './components/MangaPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SECTION_TABS, SideNav } from './components/SideNav';
@@ -176,7 +177,7 @@ export function App() {
             <UpdateBanner />
             <SideNav tabs={visibleTabs} active={tab} open={menuOpen} onSelect={setTab} onClose={closeMenu} />
             <main className="app__main" data-section={tab}>
-                {!ready && <p className="empty">{t('app.booting')}</p>}
+                {!ready && <LoadingMark label={t('app.booting')} centered />}
                 {ready && tab === 'home' && <HomePanel />}
                 {ready && tab === 'downloads' && <DownloadsPanel />}
                 {ready && tab === 'anime' && animeSupported && <AnimePanel />}

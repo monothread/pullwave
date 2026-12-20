@@ -14,6 +14,7 @@ import { ALL_LANGUAGES, mangaErrorKey } from './mangaText';
 
 import { RowLink } from './RowLink';
 import { NotFound } from './NotFound';
+import { LoadingMark } from './LoadingMark';
 
 const ALL_SOURCES = 'all';
 
@@ -177,7 +178,7 @@ export function MangaMigrateSource({ manga, onClose }: MangaMigrateSourceProps) 
                     </form>
                 )}
                 <div className="manga__migrate-body">
-                    {searching !== null && <p className="empty">{t('manga.migrateSource.searching', { name: searching.name, done: searching.done + 1, total: searching.total })}</p>}
+                    {searching !== null && <LoadingMark label={t('manga.migrateSource.searching', { name: searching.name, done: searching.done + 1, total: searching.total })} centered />}
                     {results !== null && searching === null && results.length === 0 && <NotFound text={t('manga.migrateSource.none')} size="small" />}
                     {results !== null && results.length > 0 && (
                         <ul className="history__list manga__candidates">
@@ -204,7 +205,7 @@ export function MangaMigrateSource({ manga, onClose }: MangaMigrateSourceProps) 
                             }} />
                         </ul>
                     )}
-                    {chosen?.status === 'loading' && <p className="empty">{t('manga.migrateSource.reading')}</p>}
+                    {chosen?.status === 'loading' && <LoadingMark label={t('manga.migrateSource.reading')} centered />}
                     {chosen?.status === 'error' && chosen.errorKey !== null && (
                         <p className="field__warning" role="alert">
                             {t(chosen.errorKey)}

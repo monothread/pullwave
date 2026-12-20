@@ -4,6 +4,7 @@ import { useTranslator } from '../i18n/useTranslator';
 import { useMangaStore } from '../store/mangaStore';
 import { FieldShell, SelectField, ToggleField } from './fields';
 import { MangaErrorNotice } from './MangaErrorNotice';
+import { LoadingMark } from './LoadingMark';
 
 interface PreferenceFieldProps {
     preference: MangaSourcePreference;
@@ -124,7 +125,7 @@ export function MangaSourceSettings() {
         <fieldset className="panel manga__source-settings" aria-label={t('manga.source.settings.title', { name: sourceName })}>
             <legend>{t('manga.source.settings.title', { name: sourceName })}</legend>
             <p className="field__hint">{t('manga.source.settings.hint')}</p>
-            {settings.status === 'loading' && <p className="empty">{t('manga.source.settings.loading')}</p>}
+            {settings.status === 'loading' && <LoadingMark label={t('manga.source.settings.loading')} centered />}
             {settings.status === 'ready' && settings.preferences.length === 0 && <p className="empty">{t('manga.source.settings.none')}</p>}
             {settings.error && (
                 <MangaErrorNotice error={settings.error} />

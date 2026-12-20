@@ -23,6 +23,7 @@ import { canDownload, compareChaptersAscending, withLibraryChapters, chapterStat
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { ErrorNotice } from './ErrorNotice';
 import { WatchedMark } from './WatchedMark';
+import { LoadingMark } from './LoadingMark';
 
 function chapterLabel(name: string, number: number | null): string {
     if (name.length > 0) {
@@ -373,7 +374,7 @@ export function MangaDetail() {
                     }}
                 />
             )}
-            {selection.status === 'loading' && <p className="empty">{t('manga.detail.loading')}</p>}
+            {selection.status === 'loading' && <LoadingMark label={t('manga.detail.loading')} centered />}
             {selection.status === 'error' && selection.error && (
                 <MangaErrorNotice error={selection.error} />
             )}
