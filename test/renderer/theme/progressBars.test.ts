@@ -237,7 +237,7 @@ describe('the GPU-only effects on active progress bars', () => {
 
     it('draws a download that grows with the sliding Cloudflare gradient on ::before and keeps shimmer for verify', () => {
         expect(styleOf(cyberpunk, PLAIN_BAR)).toEqual({ background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 50%, var(--cyan))', 'background-size': '100% 100%' });
-        const plainSelector = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar";
+        const plainSelector = ".progress:where(:not([class*='progress--'])) .progress__bar";
         expect(styleOf(cyberpunk, plainSelector)).toEqual({ background: 'transparent' });
         expect(styleOf(cyberpunk, `${plainSelector}::before`)).toMatchObject({
             '--bar-stripe-shift': '160px',
@@ -256,7 +256,7 @@ describe('the GPU-only effects on active progress bars', () => {
 
     it('slides live, waiting, processing, saving, merging, cloudflare and plain patterns on a ::before layer using transform', () => {
         const indeterminate = ':is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare)';
-        const plainBefore = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::before";
+        const plainBefore = ".progress:where(:not([class*='progress--'])) .progress__bar::before";
         expect(styleOf(cyberpunk, `${indeterminate} .progress__bar`)).toEqual({ width: '100%', background: 'transparent' });
         expect(styleOf(cyberpunk, `${indeterminate} .progress__bar::before`)).toEqual({
             content: "''",
@@ -316,7 +316,7 @@ describe('the GPU-only effects on active progress bars', () => {
         expect(styleOf(cyberpunk, ':is(.job--paused, .job--cancelled) .progress .progress__bar::before')).toEqual({
             animation: 'none'
         });
-        expect(styleOf(cyberpunk, ":is(.player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::before")).toEqual({
+        expect(styleOf(cyberpunk, ":is(.player__controls[data-playing='false'], .player__controls[data-hidden='true'], .reader__bar[data-hidden='true']) .progress .progress__bar::before")).toEqual({
             'animation-play-state': 'paused'
         });
         expect(styleOf(cyberpunk, '.job--done .progress .progress__bar')).toEqual({ background: 'var(--green)' });

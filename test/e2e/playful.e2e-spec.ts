@@ -333,7 +333,7 @@ test('active download bars and playing player timelines shimmer while reader, pa
     });
     expect(heads).toEqual({
         download: { content: '""', animation: 'progress-stripes', playState: 'running' },
-        reader: { content: 'none', animation: 'none', playState: 'running' },
+        reader: { content: '""', animation: 'progress-stripes', playState: 'running' },
         playerPlaying: { content: '""', animation: 'progress-stripes', playState: 'running' },
         playerPaused: { content: '""', animation: 'progress-stripes', playState: 'paused' },
         playerHidden: { content: '""', animation: 'progress-stripes', playState: 'paused' }

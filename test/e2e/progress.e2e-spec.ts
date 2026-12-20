@@ -275,12 +275,12 @@ for (const theme of THEMES) {
                     expect(bar.boxShadow, `${kind} box shadow`).toBe('none');
                 }
             });
-            expect(probes.loops).toBe(SHIMMER_BARS.size + STRIPE_BARS.size + 1);
+            expect(probes.loops).toBe(SHIMMER_BARS.size + STRIPE_BARS.size + 2);
         });
 
-        test('the reader bar stays still, the player timeline slides only while playing and visible, and the volume keeps its still glow', async () => {
+        test('the reader bar and playing player timeline slide, paused and hidden timelines pause, and the volume keeps its still glow', async () => {
             const probes = await probeBars(page);
-            expect(probes.reader).toEqual({ animation: 'none', layersOver: [] });
+            expect(probes.reader).toEqual({ animation: 'none', layersOver: ['::before'] });
             expect(probes.timeline).toEqual({
                 filter: 'none',
                 sliderShadow: 'none',
