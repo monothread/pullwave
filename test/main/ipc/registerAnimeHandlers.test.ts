@@ -127,10 +127,10 @@ function setup(available = true) {
     };
     const updates = {
         checkNow: vi.fn(async (): Promise<AnimeCheckResponse> => {
-            return { ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 };
+            return { ok: true, count: 0, titles: [], failed: 0, skipped: 0 };
         }),
         checkAnime: vi.fn(async (): Promise<AnimeCheckResponse> => {
-            return { ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 };
+            return { ok: true, count: 0, titles: [], failed: 0, skipped: 0 };
         }),
         state: vi.fn((): AnimeCheckState => {
             return { running: false, origin: null, done: 0, total: 0, current: null };
@@ -2143,7 +2143,7 @@ describe('registerAnimeHandlers the releases of an anime', () => {
 });
 
 describe('registerAnimeHandlers updates', () => {
-    const FOUND: AnimeCheckResponse = { ok: true, count: 2, titles: ['Naruto'], notDownloaded: [], failed: 1, skipped: 0 };
+    const FOUND: AnimeCheckResponse = { ok: true, count: 2, titles: ['Naruto'], failed: 1, skipped: 0 };
 
     it('lists the episodes that arrived, the newest first, from the library', () => {
         const { call, db } = setup();

@@ -505,6 +505,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         episodes: (query, index, sourceId) => {
             return service.episodes(query, index, sourceId);
         },
+        resolveStream: (request) => {
+            return service.resolveStream(request);
+        },
         sourceProvider: currentProvider,
         isEnabled: () => {
             return options.getSettings().animeCheckNewEpisodes;

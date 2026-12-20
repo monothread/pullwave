@@ -540,7 +540,6 @@ export const es: Messages = {
     'anime.notice.queueFailed': 'No se pudo poner en cola la descarga: {reason}',
     'anime.notice.added': 'Añadido a la biblioteca: {title} ({count} episodios).',
     'anime.notice.newEpisodes': '{count} episodio(s) nuevo(s) añadido(s) a la biblioteca: {titles}',
-    'anime.notice.newEpisodesNotDownloaded': 'Demasiados episodios nuevos a la vez para descargarlos solos: {titles}. Están en la biblioteca.',
     'anime.notice.autoTranslateOff.quota': 'Se desactivó la traducción automática de subtítulos: el proveedor de traducción no tiene créditos.',
     'anime.notice.autoTranslateOff.token': 'Se desactivó la traducción automática de subtítulos: el proveedor de traducción no aceptó el token.',
     'anime.notice.autoTranslateOff.model': 'Se desactivó la traducción automática de subtítulos: el proveedor de traducción no tiene el modelo.',

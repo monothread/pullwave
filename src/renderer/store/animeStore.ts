@@ -404,9 +404,6 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 }),
                 api.onAnimeNewEpisodes((news) => {
                     useAppStore.getState().pushToast(translateNow('anime.notice.newEpisodes', { count: news.count, titles: news.titles.join(', ') }));
-                    if (news.notDownloaded.length > 0) {
-                        useAppStore.getState().pushToast(translateNow('anime.notice.newEpisodesNotDownloaded', { titles: news.notDownloaded.join(', ') }));
-                    }
                 })
             ];
             return (): void => {

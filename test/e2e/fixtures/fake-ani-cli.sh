@@ -35,6 +35,10 @@ if [ "$download" = 1 ]; then
             printf '\033[2K\r\033[1;31mNo sources found for %s!\033[0m\n' "$ANI_CLI_MODE" >&2
             exit 1
             ;;
+        *blocked*)
+            printf '\033[2K\r\033[1;31mBlocked by cloudflare.\033[0m\n' >&2
+            exit 1
+            ;;
     esac
     case "$query" in
         *flaky*)

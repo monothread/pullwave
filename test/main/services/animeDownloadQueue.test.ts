@@ -3718,7 +3718,7 @@ describe('AnimeDownloadQueue does not press the source', () => {
 });
 
 describe('AnimeDownloadQueue hourly auto-retry for new episodes', () => {
-    const FINAL_ERROR = { status: 'error' as const, error: { code: 'NO_SOURCES' as const, raw: 'No sources found!' } };
+    const FINAL_ERROR = { status: 'error' as const, error: { code: 'INVALID_SELECTION' as const, raw: 'Invalid selection!' } };
     const BLOCKED_ERROR = { status: 'error' as const, error: { code: 'BLOCKED' as const, raw: 'Blocked by cloudflare.' } };
 
     function episodeIdOf(db: AnimeDb, animeId: number, number: string): number {
@@ -3779,6 +3779,39 @@ describe('AnimeDownloadQueue hourly auto-retry for new episodes', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it.each(['NO_SOURCES', 'NO_SERVERS', 'EPISODE_NOT_RELEASED'] as const)('does not schedule hourly auto-retry when a new-episode download fails with %s', async (code) => {
+        const { db, queue, downloads, updates } = autoSetup();
+        const anime = db.upsertAnime({ title: 'Heavy Knight', query: 'heavy knight', searchIndex: 1 });
+        queue.downloadEpisodes(anime.id, ['24']);
+        const episodeId = episodeIdOf(db, anime.id, '24');
+        const error = { code, raw: `Failure: ${code}` };
+
+        downloads[0]?.finish({ status: 'error', error });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(queue.list()).toEqual([
+            {
+                episodeId,
+                animeId: anime.id,
+                animeTitle: 'Heavy Knight',
+                episode: '24',
+                status: 'error',
+                percent: 0,
+                speed: '',
+                eta: '',
+                error,
+                parts: null,
+                postProcess: null,
+                postProcessSteps: []
+            }
+        ]);
+        expect(updates.at(-1)?.autoRetry).toBeUndefined();
+        expect(db.getAutoRetry(episodeId)).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(ANIME_AUTO_RETRY_INTERVAL_MS * 2);
+        expect(downloads).toHaveLength(1);
     });
 
     it('schedules hourly retries up to 24 attempts for failed new-episode downloads and stops after the 24th retry fails', async () => {

@@ -32,6 +32,10 @@ export function isSiteClosed(code: AniErrorCode): boolean {
     return code === 'BLOCKED' || code === 'HELPER_MISSING' || code === 'HELPER_FAILED' || code === 'TOO_MANY_REQUESTS';
 }
 
+export function isUnavailableSource(code: AniErrorCode): boolean {
+    return code === 'NO_SOURCES' || code === 'NO_SERVERS' || code === 'EPISODE_NOT_RELEASED';
+}
+
 export interface AniError {
     code: AniErrorCode;
     raw: string;
@@ -251,7 +255,6 @@ export interface AnimeUpdateEntry {
 export interface AnimeNewEpisodes {
     count: number;
     titles: string[];
-    notDownloaded: string[];
 }
 
 export interface AnimeCheckError {
@@ -270,7 +273,7 @@ export interface AnimeCheckState {
 export const IDLE_CHECK_STATE: AnimeCheckState = { running: false, origin: null, done: 0, total: 0, current: null };
 
 export type AnimeCheckResponse =
-    | { ok: true; count: number; titles: string[]; notDownloaded: string[]; failed: number; skipped: number }
+    | { ok: true; count: number; titles: string[]; failed: number; skipped: number }
     | { ok: false; error: AnimeCheckError };
 
 export interface AnimeProgressUpdate {

@@ -16,7 +16,7 @@ import type {
     AnimeSearchResult,
     LibraryAnime
 } from '@shared/anime';
-import { ANIME_AUTO_RETRY_INTERVAL_MS, ANIME_AUTO_RETRY_MAX_ATTEMPTS, ANIME_JOIN_STEP, isSiteClosed, NOT_MATCHED_ERROR } from '@shared/anime';
+import { ANIME_AUTO_RETRY_INTERVAL_MS, ANIME_AUTO_RETRY_MAX_ATTEMPTS, ANIME_JOIN_STEP, isSiteClosed, isUnavailableSource, NOT_MATCHED_ERROR } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
 import type { DownloadPart, Settings } from '@shared/types';
 import type { AnimeDb, EpisodeAutoRetryRecord } from './animeDb';
@@ -1109,11 +1109,15 @@ export class AnimeDownloadQueue {
         const replacement = this.pendingReplacements.get(job.episodeId);
         if (replacement === undefined) {
             this.deps.db.markFailed(job.episodeId, 'error', error);
-            const autoRetry = this.nextAutoRetry(job.episodeId);
-            if (autoRetry !== undefined) {
-                this.armAutoRetry(job.episodeId, autoRetry.nextAt);
-                this.update(job, { status: 'error', speed: '', eta: '', error, postProcess: null, autoRetry });
-                return;
+            if (isUnavailableSource(error.code)) {
+                this.clearAutoRetry(job.episodeId);
+            } else {
+                const autoRetry = this.nextAutoRetry(job.episodeId);
+                if (autoRetry !== undefined) {
+                    this.armAutoRetry(job.episodeId, autoRetry.nextAt);
+                    this.update(job, { status: 'error', speed: '', eta: '', error, postProcess: null, autoRetry });
+                    return;
+                }
             }
         } else {
             this.abandonReplacement(job.episodeId, replacement);

@@ -226,7 +226,7 @@ describe('AnimeUpdates', () => {
             expect(mock.api.checkNewAnimeEpisodes).toHaveBeenCalledWith(null);
             expect(screen.getByRole('button', { name: 'LOOKING…' })).toBeDisabled();
             mock.api.listAnimeUpdates.mockResolvedValue([entry({ animeTitle: 'Bleach', episodeNumber: '5' })]);
-            release({ ok: true, count: 1, titles: ['Bleach'], notDownloaded: [], failed: 0, skipped: 0 });
+            release({ ok: true, count: 1, titles: ['Bleach'], failed: 0, skipped: 0 });
             expect(await screen.findByRole('button', { name: 'SHOW EPISODES: Bleach EP 5' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'LOOK FOR NEW EPISODES' })).toBeEnabled();
         });

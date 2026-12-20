@@ -6190,6 +6190,7 @@ test.describe('the look for new episodes', () => {
     }
 
     function sourceGetsAFourthEpisode(): void {
+        writeFileSync(join(historyFolder(), 'stream-url'), 'https://cdn.example/index.m3u8');
         writeFileSync(join(historyFolder(), 'more-episodes'), '');
     }
 
@@ -6312,7 +6313,7 @@ test.describe('the look for new episodes', () => {
     test('schedules hourly auto-retry when a new-episode download fails, restores it across restarts and lets the user stop retries', async () => {
         const page = await relaunch({ animeCheckNewEpisodes: false, animeAutoDownloadNew: true }, {});
         await openAnimeTab(page);
-        await search(page, 'fail');
+        await search(page, 'blocked');
         await page.getByRole('button', { name: 'OPEN: Fake Anime', exact: true }).click();
         await expect(page.getByRole('button', { name: 'EP 3', exact: true })).toBeVisible();
         await confirmAdd(page);
@@ -6349,6 +6350,46 @@ test.describe('the look for new episodes', () => {
         await expect(restored.getByTestId('anime-job-auto-retry')).toHaveCount(0);
         await expect(restored.getByRole('button', { name: 'STOP RETRIES', exact: true })).toHaveCount(0);
         await expect(reopened.getByRole('button', { name: 'CLEAR FAILED', exact: true })).toBeVisible();
+    });
+
+    test('does not add a new episode to the library or schedule auto-retry when it has no source yet', async () => {
+        const page = await relaunch({ animeCheckNewEpisodes: false, animeAutoDownloadNew: true }, {});
+        await openAnimeTab(page);
+        await search(page, 'nosource');
+        await page.getByRole('button', { name: 'OPEN: Fake Anime', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'EP 3', exact: true })).toBeVisible();
+        await confirmAdd(page);
+        await expect(page.getByRole('button', { name: 'VIEW IN LIBRARY', exact: true })).toBeVisible();
+
+        await openUpdates(page);
+        await page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true }).click();
+        await expect(page.locator('.toast').filter({ hasText: 'No new episodes.' }).first()).toBeVisible();
+        await expect(page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true })).toBeEnabled();
+
+        sourceGetsAFourthEpisode();
+        await page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true }).click();
+        await expect.poll(() => {
+            return calls().filter((line) => {
+                return line === 'sub | -S 1 -e 4 -q best nosource';
+            }).length;
+        }).toBe(1);
+        expect(readFileSync(join(historyFolder(), 'players.log'), 'utf-8')).toContain('debug');
+        await expect(page.locator('.toast').filter({ hasText: 'No new episodes.' }).first()).toBeVisible();
+        await expect(page.getByRole('button', { name: 'LOOK FOR NEW EPISODES', exact: true })).toBeEnabled();
+        await expect(page.getByTestId('anime-update')).toHaveCount(0);
+        await expect(page.getByText(EMPTY)).toBeVisible();
+        await expect(page.getByRole('button', { name: 'DOWNLOADS (0)' })).toBeVisible();
+        expect(
+            calls().filter((line) => {
+                return line.includes('-d ');
+            })
+        ).toEqual([]);
+
+        await page.getByRole('navigation', { name: 'Anime' }).getByRole('button', { name: 'LIBRARY', exact: true }).click();
+        await page.getByRole('button', { name: 'OPEN SERIES: Fake Anime', exact: true }).click();
+        await page.getByRole('button', { name: 'SHOW EPISODES: Fake Anime', exact: true }).click();
+        await expect(page.getByText('0/3 DOWNLOADED')).toBeVisible();
+        await expect(page.getByTestId('anime-episode')).toHaveCount(3);
     });
 
     test('does not look by itself when the setting is off, and the button looks anyway, as a manual look', async () => {

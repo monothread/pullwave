@@ -1,7 +1,9 @@
 import {
     IDLE_CHECK_STATE,
     isSiteClosed,
+    isUnavailableSource,
     MAX_AUTO_DOWNLOAD_EPISODES,
+    type AniErrorCode,
     type AniRunResult,
     type AnimeArrivalOrigin,
     type AnimeCheckResponse,
@@ -10,18 +12,26 @@ import {
     type AnimeSearchResult,
     type LibraryAnime
 } from '@shared/anime';
+import type { AniStreamOptions } from './aniCliService';
+import type { ResolvedStream } from './aniStream';
 import type { AnimeDb } from './animeDb';
-import { findInSource } from './animeSourceLookup';
+import { findInSource, type FoundInSource } from './animeSourceLookup';
 
 export const CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 export const FIRST_CHECK_DELAY_MS = 2 * 60 * 1000;
 export const RETRY_BASE_MS = 60 * 60 * 1000;
 export const BACKOFF_LIMIT_MS = 6 * 60 * 60 * 1000;
+const STOP_PROBING_CODES: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>([
+    'BINARY_MISSING',
+    'NOT_MATCHED',
+    'NO_RESULTS'
+]);
 
 export interface AnimeUpdateCheckerDependencies {
     db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'uniqueAnilistId' | 'saveSource'>;
     search: (query: string, atLeast?: number) => Promise<AniRunResult<AnimeSearchResult[]>>;
     episodes: (query: string, index: number, sourceId?: string) => Promise<AniRunResult<string[]>>;
+    resolveStream: (request: AniStreamOptions) => Promise<AniRunResult<ResolvedStream>>;
     sourceProvider?: () => string | null;
     isEnabled: () => boolean;
     autoDownload?: () => boolean;
@@ -37,7 +47,8 @@ export interface AnimeUpdateCheckerDependencies {
     retryMs?: number;
 }
 
-type Outcome = { kind: 'checked' } | { kind: 'skipped' } | { kind: 'failed'; blocked: boolean; message: string };
+type FailedOutcome = { kind: 'failed'; blocked: boolean; message: string };
+type Outcome = { kind: 'checked' } | { kind: 'skipped' } | FailedOutcome;
 
 type Answer<T> = { ok: true; value: T } | { ok: false; outcome: Outcome };
 
@@ -62,9 +73,11 @@ export class AnimeUpdateChecker {
     private first: ReturnType<typeof setTimeout> | null = null;
     private next: ReturnType<typeof setTimeout> | null = null;
     private running: Promise<AnimeCheckResponse> | null = null;
+    private readonly checking = new Map<number, Promise<AnimeCheckResponse>>();
     private stopped = false;
     private failedRuns = 0;
     private progress: AnimeCheckState = IDLE_CHECK_STATE;
+    private readonly unavailable = new Map<number, Set<string>>();
 
     constructor(private readonly deps: AnimeUpdateCheckerDependencies) {}
 
@@ -141,7 +154,22 @@ export class AnimeUpdateChecker {
         return this.running;
     }
 
-    async checkAnime(animeId: number): Promise<AnimeCheckResponse> {
+    checkAnime(animeId: number): Promise<AnimeCheckResponse> {
+        if (this.running !== null) {
+            return this.running;
+        }
+        const active = this.checking.get(animeId);
+        if (active !== undefined) {
+            return active;
+        }
+        const promise = this.runSingle(animeId).finally(() => {
+            this.checking.delete(animeId);
+        });
+        this.checking.set(animeId, promise);
+        return promise;
+    }
+
+    private async runSingle(animeId: number): Promise<AnimeCheckResponse> {
         this.deps.sourceProvider?.();
         const anime = this.deps.db.getLibraryAnime(animeId);
         if (anime === null) {
@@ -149,21 +177,21 @@ export class AnimeUpdateChecker {
         }
         const news = this.emptyNews();
         const outcome = await this.attempt(anime, 'manual', news);
+        this.tell(news);
         if (outcome.kind === 'failed') {
             return { ok: false, error: { code: 'UNKNOWN', message: outcome.message } };
         }
-        this.tell(news);
-        return { ok: true, count: news.count, titles: news.titles, notDownloaded: news.notDownloaded, failed: 0, skipped: outcome.kind === 'skipped' ? 1 : 0 };
+        return { ok: true, count: news.count, titles: news.titles, failed: 0, skipped: outcome.kind === 'skipped' ? 1 : 0 };
     }
 
     private emptyNews(): AnimeNewEpisodes {
-        return { count: 0, titles: [], notDownloaded: [] };
+        return { count: 0, titles: [] };
     }
 
     private async run(origin: AnimeArrivalOrigin): Promise<AnimeCheckResponse> {
         const news = this.emptyNews();
         if (origin === 'auto' && !this.deps.isEnabled()) {
-            return { ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 };
+            return { ok: true, count: 0, titles: [], failed: 0, skipped: 0 };
         }
         let asked = 0;
         let failed = 0;
@@ -186,6 +214,11 @@ export class AnimeUpdateChecker {
             for (const [position, anime] of library.entries()) {
                 if (this.stopped) {
                     break;
+                }
+                const active = this.checking.get(anime.id);
+                if (active !== undefined) {
+                    await active;
+                    continue;
                 }
                 if (asked > 0) {
                     this.report({ running: true, origin, done: position, total: library.length, current: anime.title });
@@ -214,7 +247,7 @@ export class AnimeUpdateChecker {
             this.deps.lastCheck?.write(this.now());
         }
         this.tell(news);
-        return { ok: true, count: news.count, titles: news.titles, notDownloaded: news.notDownloaded, failed, skipped };
+        return { ok: true, count: news.count, titles: news.titles, failed, skipped };
     }
 
     private async attempt(anime: LibraryAnime, origin: AnimeArrivalOrigin, news: AnimeNewEpisodes): Promise<Outcome> {
@@ -242,21 +275,122 @@ export class AnimeUpdateChecker {
             this.deps.db.registerEpisodesBaseline(anime.id, listed.value);
             return { kind: 'checked' };
         }
-        const arrived = this.deps.db.registerNewEpisodes(anime.id, listed.value, origin);
-        if (arrived.length > 0) {
-            this.addNews(anime, arrived, news);
+        const candidates = this.newCandidates(anime, listed.value);
+        if (candidates.length === 0) {
+            this.unavailable.delete(anime.id);
+            return { kind: 'checked' };
         }
-        return { kind: 'checked' };
+        const { available, unavailable, failure } = await this.filterAvailable(found, candidates);
+        this.rememberUnavailable(anime.id, listed.value, available, unavailable);
+        if (available.length > 0) {
+            const arrived = this.deps.db.registerNewEpisodes(anime.id, available, origin);
+            if (arrived.length > 0) {
+                this.addNews(anime, arrived, news);
+            }
+        }
+        return failure ?? { kind: 'checked' };
+    }
+
+    private newCandidates(anime: LibraryAnime, listed: readonly string[]): string[] {
+        const known = new Set(anime.episodes.map((episode) => {
+            return episode.number;
+        }));
+        const deferred = this.unavailable.get(anime.id);
+        const fresh: string[] = [];
+        const retried: string[] = [];
+        for (const number of listed) {
+            if (known.has(number)) {
+                continue;
+            }
+            known.add(number);
+            if (deferred?.has(number) === true) {
+                retried.push(number);
+                continue;
+            }
+            fresh.push(number);
+            if (fresh.length >= MAX_AUTO_DOWNLOAD_EPISODES) {
+                break;
+            }
+        }
+        if (fresh.length >= MAX_AUTO_DOWNLOAD_EPISODES) {
+            return fresh;
+        }
+        return [...fresh, ...retried.slice(0, MAX_AUTO_DOWNLOAD_EPISODES - fresh.length)];
+    }
+
+    private rememberUnavailable(animeId: number, listed: readonly string[], available: readonly string[], unavailable: readonly string[]): void {
+        const present = new Set(listed);
+        const previous = this.unavailable.get(animeId);
+        const next = new Set<string>();
+        previous?.forEach((episode) => {
+            if (present.has(episode)) {
+                next.add(episode);
+            }
+        });
+        available.forEach((episode) => {
+            next.delete(episode);
+        });
+        unavailable.forEach((episode) => {
+            next.add(episode);
+        });
+        if (next.size === 0) {
+            this.unavailable.delete(animeId);
+            return;
+        }
+        this.unavailable.set(animeId, next);
+    }
+
+    private async filterAvailable(
+        found: FoundInSource,
+        candidates: readonly string[]
+    ): Promise<{ available: string[]; unavailable: string[]; failure: FailedOutcome | null }> {
+        const available: string[] = [];
+        const unavailable: string[] = [];
+        let failure: FailedOutcome | null = null;
+        for (const [position, episode] of candidates.entries()) {
+            if (position > 0 && this.stopped) {
+                break;
+            }
+            let result: AniRunResult<ResolvedStream>;
+            try {
+                result = await this.deps.resolveStream({
+                    query: found.query,
+                    index: found.result.index,
+                    episode,
+                    ...(found.result.sourceId === undefined ? {} : { sourceId: found.result.sourceId })
+                });
+            } catch (error) {
+                failure ??= { kind: 'failed', blocked: false, message: messageOf(error) };
+                continue;
+            }
+            if (result.status === 'done') {
+                available.push(episode);
+                continue;
+            }
+            if (result.status === 'cancelled') {
+                failure ??= { kind: 'failed', blocked: false, message: 'The look for new episodes was cancelled.' };
+                continue;
+            }
+            if (isUnavailableSource(result.error.code)) {
+                unavailable.push(episode);
+                continue;
+            }
+            if (isSiteClosed(result.error.code)) {
+                failure = { kind: 'failed', blocked: true, message: result.error.raw };
+                break;
+            }
+            failure ??= { kind: 'failed', blocked: false, message: result.error.raw };
+            if (STOP_PROBING_CODES.has(result.error.code)) {
+                break;
+            }
+        }
+        return { available, unavailable, failure };
     }
 
     private addNews(anime: LibraryAnime, arrived: readonly string[], news: AnimeNewEpisodes): void {
         news.count += arrived.length;
         news.titles.push(anime.title);
         if (this.deps.autoDownload?.() !== true) {
-            return;
-        }
-        if (arrived.length > MAX_AUTO_DOWNLOAD_EPISODES) {
-            news.notDownloaded.push(anime.title);
             return;
         }
         this.deps.download?.(anime.id, [...arrived]);

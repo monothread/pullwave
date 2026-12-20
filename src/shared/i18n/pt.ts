@@ -540,7 +540,6 @@ export const pt: Messages = {
     'anime.notice.queueFailed': 'Não foi possível enfileirar o download: {reason}',
     'anime.notice.added': 'Adicionado à biblioteca: {title} ({count} episódios).',
     'anime.notice.newEpisodes': '{count} episódio(s) novo(s) adicionado(s) à biblioteca: {titles}',
-    'anime.notice.newEpisodesNotDownloaded': 'Episódios novos demais de uma vez para baixar sozinhos: {titles}. Eles estão na biblioteca.',
     'anime.notice.autoTranslateOff.quota': 'A tradução automática de legendas foi desligada: o provedor de tradução está sem créditos.',
     'anime.notice.autoTranslateOff.token': 'A tradução automática de legendas foi desligada: o provedor de tradução não aceitou o token.',
     'anime.notice.autoTranslateOff.model': 'A tradução automática de legendas foi desligada: o provedor de tradução não tem o modelo.',

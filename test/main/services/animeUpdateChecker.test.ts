@@ -1,5 +1,6 @@
 import type { AniError, AniRunResult, AnimeCheckState, AnimeNewEpisodes, AnimeSearchResult } from '@shared/anime';
 import { IDLE_CHECK_STATE, MAX_AUTO_DOWNLOAD_EPISODES } from '@shared/anime';
+import type { ResolvedStream } from '@main/services/aniStream';
 import { AnimeDb } from '@main/services/animeDb';
 import {
     AnimeUpdateChecker,
@@ -13,6 +14,11 @@ const NOW = 1_700_000_000_000;
 const NO_RESULTS: AniError = { code: 'NO_RESULTS', raw: 'No results found!' };
 const NETWORK: AniError = { code: 'NETWORK', raw: 'curl: (6) Could not resolve host' };
 const BLOCKED: AniError = { code: 'BLOCKED', raw: 'Blocked by cloudflare.' };
+const NO_SOURCES: AniError = { code: 'NO_SOURCES', raw: 'No sources found for sub!' };
+const NO_SERVERS: AniError = { code: 'NO_SERVERS', raw: 'No server left!' };
+const NOT_RELEASED: AniError = { code: 'EPISODE_NOT_RELEASED', raw: 'Episode not released!' };
+const CANCELLED: AniRunResult<ResolvedStream> = { status: 'cancelled' };
+const STREAM: ResolvedStream = { url: 'https://cdn.example/index.m3u8', subtitleUrl: null, referer: 'https://embed.example/', subtitles: [] };
 
 function numbers(first: number, last: number): string[] {
     return Array.from({ length: last - first + 1 }, (_value, position) => {
@@ -35,6 +41,7 @@ interface Setup {
     lists: Record<string, string[]>;
     search: ReturnType<typeof vi.fn<AnimeUpdateCheckerDependencies['search']>>;
     episodes: ReturnType<typeof vi.fn<AnimeUpdateCheckerDependencies['episodes']>>;
+    resolveStream: ReturnType<typeof vi.fn<AnimeUpdateCheckerDependencies['resolveStream']>>;
     download: ReturnType<typeof vi.fn<NonNullable<AnimeUpdateCheckerDependencies['download']>>>;
     onNewEpisodes: ReturnType<typeof vi.fn<(news: AnimeNewEpisodes) => void>>;
     onLibraryChanged: ReturnType<typeof vi.fn<() => void>>;
@@ -57,6 +64,9 @@ function setup(overrides: Partial<AnimeUpdateCheckerDependencies> = {}): Setup {
         const listed = lists[`${query}:${index}`];
         return listed === undefined ? failed<string[]>(NO_RESULTS) : done(listed);
     });
+    const resolveStream = vi.fn<AnimeUpdateCheckerDependencies['resolveStream']>(async () => {
+        return done(STREAM);
+    });
     const download = vi.fn<NonNullable<AnimeUpdateCheckerDependencies['download']>>();
     const onNewEpisodes = vi.fn<(news: AnimeNewEpisodes) => void>();
     const onLibraryChanged = vi.fn<() => void>();
@@ -64,6 +74,7 @@ function setup(overrides: Partial<AnimeUpdateCheckerDependencies> = {}): Setup {
         db,
         search,
         episodes,
+        resolveStream,
         isEnabled: () => {
             return flags.enabled;
         },
@@ -82,6 +93,7 @@ function setup(overrides: Partial<AnimeUpdateCheckerDependencies> = {}): Setup {
         lists,
         search,
         episodes,
+        resolveStream,
         download,
         onNewEpisodes,
         onLibraryChanged,
@@ -112,7 +124,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
             expect(
                 context.db.getLibraryAnime(id)?.episodes.map((episode) => {
                     return [episode.number, episode.status, episode.addedAt];
@@ -179,7 +191,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 2, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 2, titles: ['Naruto'], failed: 0, skipped: 0 });
             expect(
                 context.db.getLibraryAnime(id)?.episodes.map((episode) => {
                     return [episode.number, episode.status, episode.addedAt];
@@ -199,7 +211,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
                 ['Naruto', '3', 'auto']
             ]);
             expect(context.onNewEpisodes).toHaveBeenCalledTimes(1);
-            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 2, titles: ['Naruto'], notDownloaded: [] });
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 2, titles: ['Naruto'] });
             expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
         });
 
@@ -218,7 +230,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
             expect(context.db.updates()).toEqual([]);
             expect(context.onNewEpisodes).not.toHaveBeenCalled();
             expect(context.onLibraryChanged).not.toHaveBeenCalled();
@@ -244,9 +256,9 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 3, titles: ['Bleach', 'Naruto'], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 3, titles: ['Bleach', 'Naruto'], failed: 0, skipped: 0 });
             expect(context.onNewEpisodes).toHaveBeenCalledTimes(1);
-            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 3, titles: ['Bleach', 'Naruto'], notDownloaded: [] });
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 3, titles: ['Bleach', 'Naruto'] });
             expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
         });
 
@@ -323,44 +335,425 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toMatchObject({ count: MAX_AUTO_DOWNLOAD_EPISODES, notDownloaded: [] });
+            expect(response).toMatchObject({ count: MAX_AUTO_DOWNLOAD_EPISODES });
             expect(context.download).toHaveBeenCalledWith(id, numbers(2, 1 + MAX_AUTO_DOWNLOAD_EPISODES));
         });
 
-        it(`queues none, but puts them all in the library, when there are more than ${MAX_AUTO_DOWNLOAD_EPISODES} of an anime`, async () => {
+        it(`checks and adds at most ${MAX_AUTO_DOWNLOAD_EPISODES} new episodes per check, leaving the rest for the next check`, async () => {
             const context = setup();
             context.flags.autoDownload = true;
             const id = readOnce(context, 'One Piece', 'one piece', 1, ['1'], numbers(1, 2 + MAX_AUTO_DOWNLOAD_EPISODES));
 
-            const response = await context.checker.checkNow('auto');
+            const first = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: MAX_AUTO_DOWNLOAD_EPISODES + 1, titles: ['One Piece'], notDownloaded: ['One Piece'], failed: 0, skipped: 0 });
-            expect(context.download).not.toHaveBeenCalled();
+            expect(first).toEqual({ ok: true, count: MAX_AUTO_DOWNLOAD_EPISODES, titles: ['One Piece'], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(MAX_AUTO_DOWNLOAD_EPISODES);
+            expect(context.download).toHaveBeenCalledTimes(1);
+            expect(context.download).toHaveBeenCalledWith(id, numbers(2, 1 + MAX_AUTO_DOWNLOAD_EPISODES));
+            expect(context.db.getLibraryAnime(id)?.episodes).toHaveLength(MAX_AUTO_DOWNLOAD_EPISODES + 1);
+            expect(context.db.updates()).toHaveLength(MAX_AUTO_DOWNLOAD_EPISODES);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: MAX_AUTO_DOWNLOAD_EPISODES, titles: ['One Piece'] });
+
+            const second = await context.checker.checkNow('auto');
+
+            expect(second).toEqual({ ok: true, count: 1, titles: ['One Piece'], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(MAX_AUTO_DOWNLOAD_EPISODES + 1);
+            expect(context.resolveStream).toHaveBeenLastCalledWith({ query: 'one piece', index: 1, episode: String(2 + MAX_AUTO_DOWNLOAD_EPISODES) });
+            expect(context.download).toHaveBeenLastCalledWith(id, [String(2 + MAX_AUTO_DOWNLOAD_EPISODES)]);
             expect(context.db.getLibraryAnime(id)?.episodes).toHaveLength(MAX_AUTO_DOWNLOAD_EPISODES + 2);
-            expect(context.db.updates()).toHaveLength(MAX_AUTO_DOWNLOAD_EPISODES + 1);
-            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: MAX_AUTO_DOWNLOAD_EPISODES + 1, titles: ['One Piece'], notDownloaded: ['One Piece'] });
         });
 
         it('applies the limit to each anime on its own', async () => {
             const context = setup();
             context.flags.autoDownload = true;
             const small = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
-            readOnce(context, 'One Piece', 'one piece', 2, ['1'], numbers(1, 2 + MAX_AUTO_DOWNLOAD_EPISODES));
+            const big = readOnce(context, 'One Piece', 'one piece', 2, ['1'], numbers(1, 2 + MAX_AUTO_DOWNLOAD_EPISODES));
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toMatchObject({ titles: ['Naruto', 'One Piece'], notDownloaded: ['One Piece'] });
-            expect(context.download).toHaveBeenCalledTimes(1);
-            expect(context.download).toHaveBeenCalledWith(small, ['2']);
+            expect(response).toEqual({
+                ok: true,
+                count: 1 + MAX_AUTO_DOWNLOAD_EPISODES,
+                titles: ['Naruto', 'One Piece'],
+                failed: 0,
+                skipped: 0
+            });
+            expect(context.resolveStream).toHaveBeenCalledTimes(1 + MAX_AUTO_DOWNLOAD_EPISODES);
+            expect(context.download.mock.calls).toEqual([
+                [small, ['2']],
+                [big, numbers(2, 1 + MAX_AUTO_DOWNLOAD_EPISODES)]
+            ]);
         });
 
-        it('does not name the anime that has too many when the setting does not ask for downloads', async () => {
+        it('does not check more than the cap when the setting does not ask for downloads', async () => {
             const context = setup();
             readOnce(context, 'One Piece', 'one piece', 1, ['1'], numbers(1, 2 + MAX_AUTO_DOWNLOAD_EPISODES));
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toMatchObject({ count: MAX_AUTO_DOWNLOAD_EPISODES + 1, notDownloaded: [] });
+            expect(response).toEqual({ ok: true, count: MAX_AUTO_DOWNLOAD_EPISODES, titles: ['One Piece'], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(MAX_AUTO_DOWNLOAD_EPISODES);
+            expect(context.download).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('checking whether new episodes have a source', () => {
+        it('does not ask for streams during the first reading of an anime', async () => {
+            const context = setup();
+            context.addAnime('Naruto', 'naruto', 1);
+            context.results.naruto = [{ index: 1, title: 'Naruto' }];
+            context.lists['naruto:1'] = ['1', '2', '3'];
+
+            await context.checker.checkNow('auto');
+
+            expect(context.resolveStream).not.toHaveBeenCalled();
+        });
+
+        it('does not ask for streams when there are no new episodes', async () => {
+            const context = setup();
+            readOnce(context, 'Naruto', 'naruto', 1, ['1', '2'], ['1', '2']);
+
+            await context.checker.checkNow('auto');
+
+            expect(context.resolveStream).not.toHaveBeenCalled();
+        });
+
+        it('passes the matched query, index, episode and sourceId to resolveStream', async () => {
+            const context = setup();
+            const id = context.db.upsertAnime({ title: 'Nisekoi', query: 'nisekoi', searchIndex: 1, sourceId: 'nisekoi-603' }).id;
+            context.db.registerEpisodesBaseline(id, ['1']);
+            context.results.nisekoi = [{ index: 2, title: 'Nisekoi', sourceId: 'nisekoi-603' }];
+            context.lists['nisekoi:2'] = ['1', '2'];
+
+            await context.checker.checkNow('auto');
+
+            expect(context.resolveStream.mock.calls).toEqual([[{ query: 'nisekoi', index: 2, episode: '2', sourceId: 'nisekoi-603' }]]);
+        });
+
+        it('checks duplicate episode numbers in the listing only once', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '2']);
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
+            expect(context.resolveStream.mock.calls).toEqual([[{ query: 'naruto', index: 1, episode: '2' }]]);
+            expect(context.db.getLibraryAnime(id)?.episodes).toHaveLength(2);
+        });
+
+        it.each([
+            ['NO_SOURCES', NO_SOURCES],
+            ['NO_SERVERS', NO_SERVERS],
+            ['EPISODE_NOT_RELEASED', NOT_RELEASED]
+        ])('does not add or download an episode when resolveStream reports %s', async (_label, error) => {
+            const context = setup();
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockResolvedValue(failed(error));
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.db.getEpisodeByNumber(id, '2')).toBeNull();
+            expect(context.db.updates()).toEqual([]);
+            expect(context.download).not.toHaveBeenCalled();
+            expect(context.onNewEpisodes).not.toHaveBeenCalled();
+            expect(context.onLibraryChanged).not.toHaveBeenCalled();
+        });
+
+        it('does not add an episode without a source even when auto-download is turned off', async () => {
+            const context = setup();
+            context.flags.autoDownload = false;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockResolvedValue(failed(NO_SOURCES));
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.db.getEpisodeByNumber(id, '2')).toBeNull();
+            expect(context.db.updates()).toEqual([]);
+        });
+
+        it('checks the skipped episode again on the next run and adds it once a source exists', async () => {
+            const context = setup();
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockResolvedValueOnce(failed(NO_SOURCES)).mockResolvedValueOnce(done(STREAM));
+
+            const first = await context.checker.checkNow('auto');
+            expect(first).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.db.getEpisodeByNumber(id, '2')).toBeNull();
+
+            const second = await context.checker.checkNow('auto');
+            expect(second).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'naruto', index: 1, episode: '2' }],
+                [{ query: 'naruto', index: 1, episode: '2' }]
+            ]);
+            expect(context.db.getEpisodeByNumber(id, '2')).toMatchObject({ status: 'idle', addedAt: NOW });
+            expect(context.download).toHaveBeenCalledWith(id, ['2']);
+        });
+
+        it('probes unprobed episodes ahead of previously unavailable ones so episodes past the cap are not starved', async () => {
+            const context = setup();
+            const id = readOnce(context, 'One Piece', 'one piece', 1, ['1'], numbers(1, 2 + MAX_AUTO_DOWNLOAD_EPISODES));
+            const lastEpisode = String(2 + MAX_AUTO_DOWNLOAD_EPISODES);
+            context.resolveStream.mockImplementation(async (request) => {
+                return request.episode === lastEpisode ? done(STREAM) : failed<ResolvedStream>(NO_SOURCES);
+            });
+
+            const first = await context.checker.checkNow('auto');
+            expect(first).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(MAX_AUTO_DOWNLOAD_EPISODES);
+
+            const second = await context.checker.checkNow('auto');
+            expect(second).toEqual({ ok: true, count: 1, titles: ['One Piece'], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(2 * MAX_AUTO_DOWNLOAD_EPISODES);
+            expect(context.resolveStream.mock.calls[MAX_AUTO_DOWNLOAD_EPISODES]).toEqual([{ query: 'one piece', index: 1, episode: lastEpisode }]);
+            expect(context.db.getEpisodeByNumber(id, lastEpisode)).toMatchObject({ status: 'idle', addedAt: NOW });
+        });
+
+        it('adds only the new episodes that have a source when some do not', async () => {
+            const context = setup();
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3', '4']);
+            context.resolveStream.mockImplementation(async (request) => {
+                return request.episode === '3' ? failed<ResolvedStream>(NO_SOURCES) : done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 2, titles: ['Naruto'], failed: 0, skipped: 0 });
+            expect(
+                context.db.getLibraryAnime(id)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2', '4']);
+            expect(
+                context.db.updates().map((entry) => {
+                    return [entry.animeTitle, entry.episodeNumber, entry.origin];
+                })
+            ).toEqual([
+                ['Naruto', '4', 'auto'],
+                ['Naruto', '2', 'auto']
+            ]);
+            expect(context.download).toHaveBeenCalledWith(id, ['2', '4']);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 2, titles: ['Naruto'] });
+        });
+
+        it.each([
+            ['NETWORK error', failed<ResolvedStream>(NETWORK)],
+            ['cancellation', CANCELLED]
+        ])('saves confirmed episodes and reports failure when another candidate hits a %s', async (_label, failure) => {
+            const context = setup();
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3', '4']);
+            context.resolveStream.mockImplementation(async (request) => {
+                return request.episode === '3' ? failure : done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 2, titles: ['Naruto'], failed: 1, skipped: 0 });
+            expect(
+                context.db.getLibraryAnime(id)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2', '4']);
+            expect(context.download).toHaveBeenCalledWith(id, ['2', '4']);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 2, titles: ['Naruto'] });
+            expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not notify when probing fails and no episodes were confirmed', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockResolvedValue(failed(NETWORK));
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 1, skipped: 0 });
+            expect(context.db.getEpisodeByNumber(id, '2')).toBeNull();
+            expect(context.onNewEpisodes).not.toHaveBeenCalled();
+            expect(context.onLibraryChanged).not.toHaveBeenCalled();
+        });
+
+        it('keeps the first failure message when multiple candidates hit non-blocking errors', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3']);
+            context.resolveStream
+                .mockResolvedValueOnce(failed({ code: 'NETWORK', raw: 'first failure' }))
+                .mockResolvedValueOnce(failed({ code: 'UNKNOWN', raw: 'second failure' }));
+
+            const response = await context.checker.checkAnime(id);
+
+            expect(response).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'first failure' } });
+            expect(context.onNewEpisodes).not.toHaveBeenCalled();
+            expect(context.onLibraryChanged).not.toHaveBeenCalled();
+        });
+
+        it('saves confirmed episodes and reports failure when resolveStream throws in checkAnime', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3']);
+            context.resolveStream.mockImplementation(async (request) => {
+                if (request.episode === '3') {
+                    throw new Error('stream probe crashed');
+                }
+                return done(STREAM);
+            });
+
+            const response = await context.checker.checkAnime(id);
+
+            expect(response).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'stream probe crashed' } });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'naruto', index: 1, episode: '2' }],
+                [{ query: 'naruto', index: 1, episode: '3' }]
+            ]);
+            expect(
+                context.db.getLibraryAnime(id)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2']);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Naruto'] });
+            expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
+        });
+
+        it('continues probing later candidates and saves confirmed episodes when resolveStream throws in checkNow', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3', '4']);
+            context.resolveStream.mockImplementation(async (request) => {
+                if (request.episode === '3') {
+                    throw new Error('temporary crash');
+                }
+                return done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 2, titles: ['Naruto'], failed: 1, skipped: 0 });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'naruto', index: 1, episode: '2' }],
+                [{ query: 'naruto', index: 1, episode: '3' }],
+                [{ query: 'naruto', index: 1, episode: '4' }]
+            ]);
+            expect(
+                context.db.getLibraryAnime(id)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2', '4']);
+        });
+
+        it.each([
+            ['BINARY_MISSING', { code: 'BINARY_MISSING', raw: 'ani-cli not found' } as const],
+            ['NOT_MATCHED', { code: 'NOT_MATCHED', raw: 'The anime is not in the list.' } as const],
+            ['NO_RESULTS', NO_RESULTS]
+        ])('stops probing remaining episodes of the anime on %s while keeping confirmed episodes and moving to the next anime', async (_label, error) => {
+            const context = setup();
+            const first = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2', '3', '4']);
+            const second = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockImplementation(async (request) => {
+                if (request.query === 'bleach' && request.episode === '3') {
+                    return failed<ResolvedStream>(error);
+                }
+                return done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 2, titles: ['Bleach', 'Naruto'], failed: 1, skipped: 0 });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'bleach', index: 2, episode: '2' }],
+                [{ query: 'bleach', index: 2, episode: '3' }],
+                [{ query: 'naruto', index: 1, episode: '2' }]
+            ]);
+            expect(
+                context.db.getLibraryAnime(first)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2']);
+            expect(
+                context.db.getLibraryAnime(second)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2']);
+        });
+
+        it.each([
+            ['BLOCKED', BLOCKED],
+            ['HELPER_MISSING', { code: 'HELPER_MISSING', raw: 'no docker' } as const],
+            ['HELPER_FAILED', { code: 'HELPER_FAILED', raw: 'solver crashed' } as const],
+            ['TOO_MANY_REQUESTS', { code: 'TOO_MANY_REQUESTS', raw: 'HTTP 429' } as const]
+        ])('stops probing further episodes and anime on %s while keeping confirmed episodes', async (_label, error) => {
+            const context = setup();
+            const first = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2', '3', '4']);
+            readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockImplementation(async (request) => {
+                return request.episode === '3' ? failed<ResolvedStream>(error) : done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 1, skipped: 1 });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'bleach', index: 2, episode: '2' }],
+                [{ query: 'bleach', index: 2, episode: '3' }]
+            ]);
+            expect(
+                context.db.getLibraryAnime(first)?.episodes.map((episode) => {
+                    return episode.number;
+                })
+            ).toEqual(['1', '2']);
+            expect(context.search).toHaveBeenCalledTimes(1);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Bleach'] });
+        });
+
+        it('escalates to a blocking stop when a site-closed error follows a non-blocking error', async () => {
+            const context = setup();
+            readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2', '3', '4']);
+            readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream
+                .mockResolvedValueOnce(failed(NETWORK))
+                .mockResolvedValueOnce(failed(BLOCKED));
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 1, skipped: 1 });
+            expect(context.resolveStream.mock.calls).toEqual([
+                [{ query: 'bleach', index: 2, episode: '2' }],
+                [{ query: 'bleach', index: 2, episode: '3' }]
+            ]);
+            expect(context.search).toHaveBeenCalledTimes(1);
+        });
+
+        it('stops probing further candidates when the checker is stopped mid-check and keeps confirmed episodes', async () => {
+            const context = setup();
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2', '3']);
+            context.resolveStream.mockImplementation(async () => {
+                context.checker.stop();
+                return done(STREAM);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
+            expect(context.resolveStream).toHaveBeenCalledTimes(1);
+            expect(context.db.getLibraryAnime(id)?.episodes.map((episode) => {
+                return episode.number;
+            })).toEqual(['1', '2']);
+        });
+
+        it('reports no new episodes from checkAnime when the new episode has no source', async () => {
+            const context = setup();
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+            context.resolveStream.mockResolvedValue(failed(NO_SOURCES));
+
+            const response = await context.checker.checkAnime(id);
+
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.db.getEpisodeByNumber(id, '2')).toBeNull();
+            expect(context.download).not.toHaveBeenCalled();
+            expect(context.onNewEpisodes).not.toHaveBeenCalled();
         });
     });
 
@@ -372,7 +765,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
             expect(context.search).not.toHaveBeenCalled();
             expect(context.episodes).not.toHaveBeenCalled();
         });
@@ -496,7 +889,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], notDownloaded: [], failed: 0, skipped: 1 });
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 0, skipped: 1 });
             expect(
                 context.episodes.mock.calls.map((call) => {
                     return call[0];
@@ -574,7 +967,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], notDownloaded: [], failed: 1, skipped: 0 });
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 1, skipped: 0 });
             expect(context.db.getEpisodeByNumber(unreached, '2')).toBeNull();
         });
 
@@ -644,7 +1037,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], notDownloaded: [], failed: 1, skipped: 1 });
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 1, skipped: 1 });
             expect(context.search).toHaveBeenCalledTimes(2);
         });
 
@@ -656,7 +1049,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             const response = await context.checker.checkNow('auto');
 
-            expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 1, skipped: 1 });
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 1, skipped: 1 });
             expect(context.episodes).toHaveBeenCalledTimes(1);
         });
 
@@ -670,7 +1063,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
 
             await context.checker.checkNow('auto');
 
-            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Bleach'], notDownloaded: [] });
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Bleach'] });
             expect(context.db.updates()).toHaveLength(1);
         });
     });
@@ -717,7 +1110,7 @@ describe('AnimeUpdateChecker.checkNow', () => {
         it('has nothing to do for an empty library', async () => {
             const context = setup();
 
-            expect(await context.checker.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+            expect(await context.checker.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
             expect(context.search).not.toHaveBeenCalled();
         });
     });
@@ -739,12 +1132,12 @@ describe('AnimeUpdateChecker.checkAnime', () => {
 
         const response = await context.checker.checkAnime(id);
 
-        expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 });
+        expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
         expect(context.search).toHaveBeenCalledTimes(1);
         expect(context.search).toHaveBeenCalledWith('naruto', 1);
         expect(context.db.updates()[0]).toMatchObject({ episodeNumber: '2', origin: 'manual' });
         expect(context.download).toHaveBeenCalledWith(id, ['2']);
-        expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Naruto'], notDownloaded: [] });
+        expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Naruto'] });
         expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
     });
 
@@ -760,7 +1153,7 @@ describe('AnimeUpdateChecker.checkAnime', () => {
         const context = setup();
         const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1']);
 
-        expect(await context.checker.checkAnime(id)).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+        expect(await context.checker.checkAnime(id)).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
         expect(context.onNewEpisodes).not.toHaveBeenCalled();
         expect(context.onLibraryChanged).not.toHaveBeenCalled();
     });
@@ -781,7 +1174,7 @@ describe('AnimeUpdateChecker.checkAnime', () => {
         const context = setup();
         const id = context.addAnime('Naruto', 'naruto', 1);
 
-        expect(await context.checker.checkAnime(id)).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 1 });
+        expect(await context.checker.checkAnime(id)).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 1 });
     });
 
     it('says why the source could not be asked', async () => {
@@ -800,6 +1193,65 @@ describe('AnimeUpdateChecker.checkAnime', () => {
         expect(await context.checker.checkAnime(id)).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'spawn failed' } });
         context.search.mockRejectedValue('not an error');
         expect(await context.checker.checkAnime(id)).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'not an error' } });
+    });
+
+    it('reuses the active full check when checkAnime is called during checkNow', async () => {
+        const context = setup();
+        const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+
+        const full = context.checker.checkNow('auto');
+        const single = context.checker.checkAnime(id);
+        const [fullResult, singleResult] = await Promise.all([full, single]);
+
+        expect(single).toBe(full);
+        expect(singleResult).toBe(fullResult);
+        expect(context.search).toHaveBeenCalledTimes(1);
+        expect(context.resolveStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('deduplicates concurrent checkAnime calls for the same anime', async () => {
+        const context = setup();
+        const id = readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+
+        const first = context.checker.checkAnime(id);
+        const second = context.checker.checkAnime(id);
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+
+        expect(second).toBe(first);
+        expect(secondResult).toBe(firstResult);
+        expect(context.search).toHaveBeenCalledTimes(1);
+        expect(context.resolveStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for an active checkAnime and skips re-probing that anime during checkNow', async () => {
+        const context = setup();
+        const firstId = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2']);
+        readOnce(context, 'Naruto', 'naruto', 1, ['1'], ['1', '2']);
+        let releaseSearch: () => void = () => {
+            return undefined;
+        };
+        const gate = new Promise<void>((resolve) => {
+            releaseSearch = resolve;
+        });
+        context.search.mockImplementation(async (query) => {
+            if (query === 'bleach') {
+                await gate;
+                return done([{ index: 2, title: 'Bleach' }]);
+            }
+            return done([{ index: 1, title: 'Naruto' }]);
+        });
+
+        const single = context.checker.checkAnime(firstId);
+        const full = context.checker.checkNow('manual');
+        releaseSearch();
+        const [singleResult, fullResult] = await Promise.all([single, full]);
+
+        expect(singleResult).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 0, skipped: 0 });
+        expect(fullResult).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
+        expect(context.resolveStream.mock.calls).toEqual([
+            [{ query: 'bleach', index: 2, episode: '2' }],
+            [{ query: 'naruto', index: 1, episode: '2' }]
+        ]);
     });
 });
 
@@ -1497,7 +1949,7 @@ describe('AnimeUpdateChecker the anime whose releases are over', () => {
 
         const response = await context.checker.checkNow('auto');
 
-        expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 });
+        expect(response).toEqual({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
         expect(context.search).toHaveBeenCalledTimes(1);
         expect(context.search).toHaveBeenCalledWith('naruto', 1);
         expect(context.db.getEpisodeByNumber(ended, '2')).toBeNull();
@@ -1530,7 +1982,7 @@ describe('AnimeUpdateChecker the anime whose releases are over', () => {
 
         const response = await context.checker.checkNow('auto');
 
-        expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+        expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
         expect(context.search).not.toHaveBeenCalled();
     });
 
@@ -1582,7 +2034,7 @@ describe('AnimeUpdateChecker the anime whose releases are over', () => {
 
         const response = await context.checker.checkNow('auto');
 
-        expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+        expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
         expect(context.search).not.toHaveBeenCalled();
         expect(writes).toEqual([]);
     });

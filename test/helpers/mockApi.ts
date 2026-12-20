@@ -810,7 +810,7 @@ export function createMockApi(): MockApiHandle {
             return undefined;
         }),
         checkNewAnimeEpisodes: vi.fn(async (): Promise<AnimeCheckResponse> => {
-            return { ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 };
+            return { ok: true, count: 0, titles: [], failed: 0, skipped: 0 };
         }),
         setAnimeAiring: vi.fn(async (): Promise<void> => {
             return undefined;

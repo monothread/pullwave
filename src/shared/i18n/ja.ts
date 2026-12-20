@@ -535,7 +535,6 @@ export const ja: Messages = {
     'anime.notice.queueFailed': 'ダウンロードをキューに追加できませんでした: {reason}',
     'anime.notice.added': 'ライブラリに追加しました: {title}（{count}話）。',
     'anime.notice.newEpisodes': '新しいエピソード {count} 件をライブラリに追加しました：{titles}',
-    'anime.notice.newEpisodesNotDownloaded': '新しいエピソードが一度に多すぎるため自動ダウンロードしません：{titles}。ライブラリには追加されています。',
     'anime.notice.autoTranslateOff.quota': '字幕の自動翻訳をオフにしました：翻訳プロバイダーのクレジットが残っていません。',
     'anime.notice.autoTranslateOff.token': '字幕の自動翻訳をオフにしました：翻訳プロバイダーがトークンを受け付けませんでした。',
     'anime.notice.autoTranslateOff.model': '字幕の自動翻訳をオフにしました：翻訳プロバイダーにそのモデルがありません。',

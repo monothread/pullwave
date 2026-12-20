@@ -2798,7 +2798,7 @@ describe('createAnimeRuntime new episodes', () => {
 
         const response = await runtime.handlers.updates.checkNow('manual');
 
-        expect(response).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 2, skipped: 0 });
+        expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 2, skipped: 0 });
         expect(
             send.mock.calls.map(([channel]) => {
                 return channel;
@@ -2815,8 +2815,8 @@ describe('createAnimeRuntime new episodes', () => {
         const runtime = open(given) as AnimeRuntime;
         runtime.db.upsertAnime(NARUTO);
 
-        expect(await runtime.handlers.updates.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
-        expect(await runtime.handlers.updates.checkNow('manual')).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 1, skipped: 0 });
+        expect(await runtime.handlers.updates.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+        expect(await runtime.handlers.updates.checkNow('manual')).toEqual({ ok: true, count: 0, titles: [], failed: 1, skipped: 0 });
     });
 
     it('runs the hourly check when it is turned on', async () => {
@@ -2828,7 +2828,7 @@ describe('createAnimeRuntime new episodes', () => {
         const runtime = open(given) as AnimeRuntime;
         runtime.db.upsertAnime(NARUTO);
 
-        expect(await runtime.handlers.updates.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 1, skipped: 0 });
+        expect(await runtime.handlers.updates.checkNow('auto')).toEqual({ ok: true, count: 0, titles: [], failed: 1, skipped: 0 });
     });
 
     it('tells the screen when the check begins, each time it moves on to another anime and when it ends', async () => {

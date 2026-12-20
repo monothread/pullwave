@@ -537,7 +537,6 @@ export const en = {
     'anime.notice.queueFailed': 'Could not queue the download: {reason}',
     'anime.notice.added': 'Added to the library: {title} ({count} episodes).',
     'anime.notice.newEpisodes': '{count} new episode(s) added to the library: {titles}',
-    'anime.notice.newEpisodesNotDownloaded': 'Too many new episodes at once to download them by themselves: {titles}. They are in the library.',
     'anime.notice.autoTranslateOff.quota': 'The automatic subtitle translation was turned off: the translation provider has no credit left.',
     'anime.notice.autoTranslateOff.token': 'The automatic subtitle translation was turned off: the translation provider did not accept the token.',
     'anime.notice.autoTranslateOff.model': 'The automatic subtitle translation was turned off: the translation provider does not have the model.',

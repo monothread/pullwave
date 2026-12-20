@@ -2375,7 +2375,7 @@ describe('the schedule', () => {
                 let seenWhileAsking: unknown = null;
                 mock.api.checkNewAnimeEpisodes.mockImplementation(async () => {
                     seenWhileAsking = useAnimeStore.getState().checkingNew;
-                    return { ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 };
+                    return { ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 };
                 });
                 mock.api.listAnimeUpdates.mockResolvedValue([ENTRY]);
                 mock.api.listAnimeLibrary.mockResolvedValue([makeAnime([makeEpisode()])]);
@@ -2395,7 +2395,7 @@ describe('the schedule', () => {
                 let seenWhileAsking: unknown = null;
                 mock.api.checkNewAnimeEpisodes.mockImplementation(async () => {
                     seenWhileAsking = useAnimeStore.getState().checkingNew;
-                    return { ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 };
+                    return { ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 };
                 });
 
                 await useAnimeStore.getState().checkNewEpisodes(4);
@@ -2407,7 +2407,7 @@ describe('the schedule', () => {
 
             it('does not reload the list when the updates are not on the screen', async () => {
                 useAnimeStore.setState({ view: 'library' });
-                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 0 });
+                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 0 });
 
                 await useAnimeStore.getState().checkNewEpisodes(null);
 
@@ -2416,7 +2416,7 @@ describe('the schedule', () => {
             });
 
             it('says there is nothing new when nothing was found and nothing failed', async () => {
-                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 0, skipped: 0 });
+                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
 
                 await useAnimeStore.getState().checkNewEpisodes(null);
 
@@ -2424,7 +2424,7 @@ describe('the schedule', () => {
             });
 
             it('says how many anime could not be reached when nothing was found and some failed', async () => {
-                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 0, titles: [], notDownloaded: [], failed: 2, skipped: 0 });
+                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 0, titles: [], failed: 2, skipped: 0 });
 
                 await useAnimeStore.getState().checkNewEpisodes(null);
 
@@ -2432,7 +2432,7 @@ describe('the schedule', () => {
             });
 
             it('says how many anime were left for the next check, whether or not something was found', async () => {
-                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 1, titles: ['Naruto'], notDownloaded: [], failed: 0, skipped: 3 });
+                mock.api.checkNewAnimeEpisodes.mockResolvedValue({ ok: true, count: 1, titles: ['Naruto'], failed: 0, skipped: 3 });
 
                 await useAnimeStore.getState().checkNewEpisodes(null);
 
@@ -2531,21 +2531,9 @@ describe('the schedule', () => {
             it('says how many episodes were added and to which anime', async () => {
                 const dispose = await useAnimeStore.getState().init();
 
-                mock.emitAnimeNewEpisodes({ count: 3, titles: ['Naruto', 'Bleach'], notDownloaded: [] });
+                mock.emitAnimeNewEpisodes({ count: 3, titles: ['Naruto', 'Bleach'] });
 
                 expect(toasts()).toEqual(['3 new episode(s) added to the library: Naruto, Bleach']);
-                dispose();
-            });
-
-            it('also says which anime had too many new episodes to download them by themselves', async () => {
-                const dispose = await useAnimeStore.getState().init();
-
-                mock.emitAnimeNewEpisodes({ count: 30, titles: ['One Piece'], notDownloaded: ['One Piece'] });
-
-                expect(toasts()).toEqual([
-                    '30 new episode(s) added to the library: One Piece',
-                    'Too many new episodes at once to download them by themselves: One Piece. They are in the library.'
-                ]);
                 dispose();
             });
 

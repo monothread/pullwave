@@ -534,7 +534,6 @@ export const zh: Messages = {
     'anime.notice.queueFailed': '无法加入下载队列：{reason}',
     'anime.notice.added': '已添加到资料库：{title}（{count}集）。',
     'anime.notice.newEpisodes': '已向库中添加 {count} 个新剧集：{titles}',
-    'anime.notice.newEpisodesNotDownloaded': '一次出现的新剧集过多，不会自动下载：{titles}。它们已在库中。',
     'anime.notice.autoTranslateOff.quota': '已关闭字幕自动翻译：翻译提供商的额度已用尽。',
     'anime.notice.autoTranslateOff.token': '已关闭字幕自动翻译：翻译提供商不接受该令牌。',
     'anime.notice.autoTranslateOff.model': '已关闭字幕自动翻译：翻译提供商没有该模型。',
