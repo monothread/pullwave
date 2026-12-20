@@ -26,6 +26,12 @@ linux:
     - AppImage
   category: Network
   syncDesktopName: true
+  desktop:
+    entry:
+      X-AppImage-Homepage: https://github.com/monothread/pullwave
+      X-AppImage-Name: pullwave
+      X-AppImage-Arch: x86_64
+      X-AppImage-UpdateURL: https://github.com/monothread/pullwave
 win:
   extraResources:
     - from: resources/ani-scripts
