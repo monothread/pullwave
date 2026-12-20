@@ -1187,6 +1187,35 @@ test.describe('manga section', () => {
         await expect(session.page.getByRole('region', { name: 'Reader' }).getByRole('img')).toHaveCount(3);
     });
 
+    test('jumps to a specific page from the reader page indicator popover', async () => {
+        fake.pagesArePicture = true;
+        session = await launch();
+        await openManga(session.page);
+        await installExtension(session.page);
+        await openOnePiece(session.page);
+        await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
+        const reader = session.page.getByRole('region', { name: 'Reader' });
+        await expect(reader.getByText('1 / 3')).toBeVisible();
+
+        await reader.getByRole('button', { name: '1 / 3 — Go to page' }).click();
+        const dialog = reader.getByRole('dialog', { name: 'Go to page' });
+        await expect(dialog).toBeVisible();
+        await session.page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(reader).toBeVisible();
+
+        await reader.getByRole('button', { name: '1 / 3 — Go to page' }).click();
+        await dialog.getByLabel('Page', { exact: true }).fill('999');
+        await dialog.getByRole('button', { name: 'GO' }).click();
+        await expect(reader.getByText('3 / 3')).toBeVisible();
+        await expect(reader.getByRole('img')).toHaveAttribute('src', `${fake.url}/api/v1/chapter/101/page/2`);
+
+        await reader.getByRole('button', { name: '3 / 3 — Go to page' }).click();
+        await dialog.getByRole('button', { name: 'START' }).click();
+        await expect(reader.getByText('1 / 3')).toBeVisible();
+        await expect(reader.getByRole('img')).toHaveAttribute('src', `${fake.url}/api/v1/chapter/101/page/0`);
+    });
+
     test('shows two pages side by side when the option is on, the first on the side the direction says, and turns two at a time', async () => {
         fake.pagesArePicture = true;
         session = await launch();

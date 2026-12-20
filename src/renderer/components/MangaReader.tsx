@@ -40,11 +40,13 @@ import { MangaTranslateButton } from './MangaTranslateButton';
 import { useScrollFraction } from '../hooks/useScrollFraction';
 import { useChapterZones } from '../hooks/useChapterZones';
 import { ReaderChapterZone } from './ReaderChapterZone';
+import { ReaderPagePicker } from './ReaderPagePicker';
 import { chapterStartScrollTop, restingBarBottom, zoneHeight } from './chapterZones';
 import { noop, scrollToTopSmoothly } from '../hooks/smoothScroll';
 import { useReaderFullscreen } from '../hooks/useReaderFullscreen';
 import { useReaderFullscreenBar } from '../hooks/useReaderFullscreenBar';
 import { useReadingSpotKeeper } from '../hooks/useReadingSpotKeeper';
+import { alignPageToBar, isInJumpWindow, type JumpAnchor, useJumpAnchor } from '../hooks/useJumpAnchor';
 
 const PRELOAD_AHEAD = 3;
 const RESTORE_LIMIT_MS = 8000;
@@ -118,6 +120,7 @@ export function MangaReader() {
     const [page, setPage] = useState(0);
     const [edgeZone, setEdgeZone] = useState<'start' | 'end' | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [pagePickerOpen, setPagePickerOpen] = useState(false);
     const settingsRef = useRef<HTMLDivElement | null>(null);
     const gearRef = useRef<HTMLButtonElement | null>(null);
     const [failed, setFailed] = useState<number[]>([]);
@@ -129,7 +132,9 @@ export function MangaReader() {
     const [autoScrolling, setAutoScrolling] = useState(false);
     const [restoreTo, setRestoreTo] = useState<number | null>(null);
     const [restoredPage, setRestoredPage] = useState<number | null>(null);
+    const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
     const restoringRef = useRef(false);
+    const anchoringRef = useRef(false);
     const settledRef = useRef(new Set<number>());
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const flowRef = useRef<HTMLDivElement | null>(null);
@@ -198,10 +203,12 @@ export function MangaReader() {
         setEdgeZone(null);
         setRestoreTo(continuous && start > 0 ? start : null);
         setRestoredPage(continuous && start > 0 ? start : null);
+        setJumpAnchor(null);
         setFailed([]);
         setLoaded([]);
         setRetries({});
         setRepairFailed([]);
+        setPagePickerOpen(false);
     }
 
     const [turn, setTurn] = useState<{ page: number; direction: 'forward' | 'back' | null }>({ page: 0, direction: null });
@@ -309,8 +316,25 @@ export function MangaReader() {
         };
     }, [restoreTo]);
 
+    const releaseJumpAnchor = useCallback(() => {
+        setJumpAnchor(null);
+    }, []);
+
+    useJumpAnchor({
+        anchor: jumpAnchor,
+        area: scroller,
+        bar,
+        container: scrollRef,
+        enabled: continuous && reader.status === 'ready' && total > 0,
+        anchoringRef,
+        onRelease: releaseJumpAnchor
+    });
+
     const pageSettled = useCallback(
         (index: number) => {
+            if (anchoringRef.current && jumpAnchor !== null && index <= jumpAnchor.page && scrollRef.current !== null) {
+                alignPageToBar(scroller(), bar(), scrollRef.current, jumpAnchor.page);
+            }
             if (restoreTo === null || index > restoreTo) {
                 return;
             }
@@ -320,7 +344,7 @@ export function MangaReader() {
                 setRestoreTo(null);
             }
         },
-        [restoreTo, bringToPage]
+        [jumpAnchor, scroller, bar, restoreTo, bringToPage]
     );
 
     const settledLoadedRef = useRef<number[]>([]);
@@ -344,12 +368,12 @@ export function MangaReader() {
         const visible = new Map<number, number>();
         const observer = new IntersectionObserver(
             (entries) => {
-                if (restoringRef.current) {
-                    return;
-                }
                 entries.forEach((entry) => {
                     visible.set(Number((entry.target as HTMLElement).dataset['page']), entry.isIntersecting ? entry.intersectionRatio : 0);
                 });
+                if (restoringRef.current || anchoringRef.current) {
+                    return;
+                }
                 const best = [...visible.entries()].sort((first, second) => {
                     return second[1] - first[1];
                 })[0];
@@ -395,7 +419,7 @@ export function MangaReader() {
 
     const zonesOn = continuous && reader.status === 'ready' && total > 0;
     const fullscreen = useReaderFullscreen(scroller, reader.status !== 'closed');
-    const barHidden = useReaderFullscreenBar(scroller, barRef, fullscreen.active, settingsOpen);
+    const barHidden = useReaderFullscreenBar(scroller, barRef, fullscreen.active, settingsOpen || pagePickerOpen);
     useReadingSpotKeeper(scroller, flowRef, zonesOn);
     const scrolledDown = useScrolledDown(scroller, () => {
         return TOP_BUTTON_THRESHOLD + startTopRef.current;
@@ -499,6 +523,35 @@ export function MangaReader() {
         });
     }, [reader.mangaTitle]);
 
+    const handlePagePickerOpenChange = useCallback((open: boolean) => {
+        if (open) {
+            setSettingsOpen(false);
+        }
+        setPagePickerOpen(open);
+    }, []);
+
+    const jumpToPage = useCallback(
+        (target: number) => {
+            if (total === 0) {
+                return;
+            }
+            const clamped = Math.min(Math.max(0, Math.round(target)), total - 1);
+            setEdgeZone(null);
+            setPage(clamped);
+            if (!continuous) {
+                setJumpAnchor(null);
+                return;
+            }
+            setAutoScrolling(false);
+            setRestoreTo(null);
+            setRestoredPage(null);
+            setJumpAnchor((current) => {
+                return { page: clamped, seq: (current?.seq ?? 0) + 1 };
+            });
+        },
+        [total, continuous]
+    );
+
     const goFromEdgeZone = useCallback(
         (step: 1 | -1) => {
             if (useMangaStore.getState().reader.status !== 'ready') {
@@ -554,6 +607,10 @@ export function MangaReader() {
                 return;
             }
             if (event.key === 'Escape') {
+                if (pagePickerOpen) {
+                    setPagePickerOpen(false);
+                    return;
+                }
                 if (fullscreen.takesEscape()) {
                     fullscreen.exit();
                     return;
@@ -563,6 +620,9 @@ export function MangaReader() {
                 } else {
                     closeReader();
                 }
+                return;
+            }
+            if (target instanceof Element && target.closest('.reader__page-picker') !== null) {
                 return;
             }
             if (event.key === 'n' || event.key === 'N') {
@@ -600,7 +660,7 @@ export function MangaReader() {
         return () => {
             window.removeEventListener('keydown', handleKey);
         };
-    }, [settingsOpen, continuous, reader.status, prefs.direction, total, next, previous, goToChapter, closeReader, fullscreen]);
+    }, [pagePickerOpen, settingsOpen, continuous, reader.status, prefs.direction, total, next, previous, goToChapter, closeReader, fullscreen]);
 
     useEffect(() => {
         if (!settingsOpen) {
@@ -609,6 +669,10 @@ export function MangaReader() {
         const closeOutside = (event: Event): void => {
             const target = event.target as Node | null;
             if (target !== null && (settingsRef.current?.contains(target) === true || gearRef.current?.contains(target) === true)) {
+                return;
+            }
+            if (target instanceof Element && target.closest('.reader__page') !== null) {
+                setSettingsOpen(false);
                 return;
             }
             event.stopPropagation();
@@ -738,7 +802,7 @@ export function MangaReader() {
                     style={overlay === null ? undefined : { backgroundImage: `url("${address}")` }}
                     alt={t('manga.reader.pageAlt', { page: index + 1 })}
                     data-page={arrived ? index : undefined}
-                    loading={continuous && !(restoreTo !== null && index <= restoreTo + 1) ? 'lazy' : undefined}
+                    loading={continuous && !(restoreTo !== null && index <= restoreTo + 1) && !isInJumpWindow(index, jumpAnchor?.page ?? null) ? 'lazy' : undefined}
                     onLoad={() => {
                         setLoaded((current) => {
                             return current.includes(index) ? current : [...current, index];
@@ -785,11 +849,14 @@ export function MangaReader() {
                     </span>
                 )}
                 {reader.status === 'ready' && total > 0 && (
-                    <span className="reader__page" aria-live="polite">
-                        <span className="reader__page-text">
-                            {`${view.length === 2 ? `${String(firstShown + 1)}–${String(lastShown + 1)}` : String(firstShown + 1)} / ${String(total)}`}
-                        </span>
-                    </span>
+                    <ReaderPagePicker
+                        label={`${view.length === 2 ? `${String(firstShown + 1)}–${String(lastShown + 1)}` : String(firstShown + 1)} / ${String(total)}`}
+                        currentPage={firstShown}
+                        total={total}
+                        open={pagePickerOpen}
+                        onOpenChange={handlePagePickerOpenChange}
+                        onSelectPage={jumpToPage}
+                    />
                 )}
                 <span className="job__actions">
                     <button type="button" className="btn btn--small" disabled={!hasPrevious} onClick={() => {return void goToChapter(-1)}}>
@@ -822,6 +889,9 @@ export function MangaReader() {
                         title={t('manga.reader.settings')}
                         aria-expanded={settingsOpen}
                         onClick={() => {
+                            if (!settingsOpen) {
+                                setPagePickerOpen(false);
+                            }
                             setSettingsOpen(!settingsOpen);
                         }}
                     >

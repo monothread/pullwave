@@ -3541,3 +3541,194 @@ describe('MangaReader the translation of the chapter', () => {
         expect(screen.queryByRole('button', { name: 'TRANSLATE: Chapter 2' })).not.toBeInTheDocument();
     });
 });
+
+describe('MangaReader: page picker', () => {
+    it('jumps to a selected page in single-page mode and closes with Escape before closing the reader', async () => {
+        const user = userEvent.setup();
+        const pages = Array.from({ length: 15 }, (_unused, index) => {
+            return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+        });
+        open({ pages });
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: '1 / 15 — Go to page' }));
+        expect(screen.getByRole('dialog', { name: 'Go to page' })).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(screen.queryByRole('dialog', { name: 'Go to page' })).not.toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Reader' })).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: '1 / 15 — Go to page' }));
+        await user.clear(screen.getByLabelText('Page'));
+        await user.type(screen.getByLabelText('Page'), '12');
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('button', { name: '12 / 15 — Go to page' })).toBeInTheDocument();
+        expect(screen.getByRole('img', { name: 'Page 12' })).toHaveAttribute('src', 'http://127.0.0.1:4321/api/v1/chapter/101/page/11');
+    });
+
+    it('jumps to the spread containing the chosen page in two-page mode', async () => {
+        const user = userEvent.setup();
+        saveReaderPrefs({ mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: true });
+        const pages = Array.from({ length: 10 }, (_unused, index) => {
+            return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+        });
+        open({ pages });
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: '1–2 / 10 — Go to page' }));
+        await user.clear(screen.getByLabelText('Page'));
+        await user.type(screen.getByLabelText('Page'), '8');
+        await user.click(screen.getByRole('button', { name: 'GO' }));
+        expect(screen.getByRole('button', { name: '7–8 / 10 — Go to page' })).toBeInTheDocument();
+    });
+
+    it('keeps skipped pages lazy and loads only a small window around the target when jumping in vertical mode', async () => {
+        const user = userEvent.setup();
+        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        const pages = Array.from({ length: 30 }, (_unused, index) => {
+            return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+        });
+        open({ pages });
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: '1 / 30 — Go to page' }));
+        await user.clear(screen.getByLabelText('Page'));
+        await user.type(screen.getByLabelText('Page'), '25');
+        await user.click(screen.getByRole('button', { name: 'GO' }));
+        expect(screen.getByRole('button', { name: '25 / 30 — Go to page' })).toBeInTheDocument();
+        expect(screen.getByRole('img', { name: 'Page 10' })).toHaveAttribute('loading', 'lazy');
+        expect(screen.getByRole('img', { name: 'Page 20' })).toHaveAttribute('loading', 'lazy');
+        expect(screen.getByRole('img', { name: 'Page 22' })).toHaveAttribute('loading', 'lazy');
+        expect(screen.getByRole('img', { name: 'Page 23' })).not.toHaveAttribute('loading');
+        expect(screen.getByRole('img', { name: 'Page 25' })).not.toHaveAttribute('loading');
+        expect(screen.getByRole('img', { name: 'Page 27' })).not.toHaveAttribute('loading');
+        expect(screen.getByRole('img', { name: 'Page 28' })).toHaveAttribute('loading', 'lazy');
+    });
+
+    it('closes the reader settings popover when opening the page picker and vice versa', async () => {
+        const user = userEvent.setup();
+        open();
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        expect(screen.getByLabelText('Reading mode')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: '1 / 3 — Go to page' }));
+        expect(screen.queryByLabelText('Reading mode')).not.toBeInTheDocument();
+        expect(screen.getByRole('dialog', { name: 'Go to page' })).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        expect(screen.queryByRole('dialog', { name: 'Go to page' })).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Reading mode')).toBeInTheDocument();
+    });
+
+    it('ignores reader page and chapter shortcuts while focus is on buttons inside the page picker', async () => {
+        const user = userEvent.setup();
+        const pages = Array.from({ length: 15 }, (_unused, index) => {
+            return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+        });
+        open({ pages });
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: '1 / 15 — Go to page' }));
+        const forward = screen.getByRole('button', { name: '+10' });
+        forward.focus();
+        fireEvent.keyDown(forward, { key: 'ArrowRight' });
+        fireEvent.keyDown(forward, { key: 'n' });
+        fireEvent.keyDown(forward, { key: 'p' });
+        expect(screen.getByRole('button', { name: '1 / 15 — Go to page' })).toBeInTheDocument();
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+    });
+
+    it('keeps focus on relative jump buttons when jumping inside MangaReader', async () => {
+        const user = userEvent.setup();
+        const pages = Array.from({ length: 30 }, (_unused, index) => {
+            return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+        });
+        open({ pages });
+        render(<MangaReader />);
+
+        await user.click(screen.getByRole('button', { name: '1 / 30 — Go to page' }));
+        const forward = screen.getByRole('button', { name: '+10' });
+        await user.click(forward);
+        expect(screen.getByRole('button', { name: '11 / 30 — Go to page' })).toBeInTheDocument();
+        expect(forward).toHaveFocus();
+    });
+
+    it('tracks intersections during a jump anchor so releasing does not snap back to the pre-jump page', async () => {
+        const user = userEvent.setup();
+        type Observed = { callback: IntersectionObserverCallback; targets: Element[]; disconnected: boolean };
+        const observers: Observed[] = [];
+        vi.stubGlobal(
+            'IntersectionObserver',
+            class {
+                private readonly record: Observed;
+                constructor(callback: IntersectionObserverCallback) {
+                    this.record = { callback, targets: [], disconnected: false };
+                    observers.push(this.record);
+                }
+                observe(target: Element): void {
+                    this.record.targets.push(target);
+                }
+                disconnect(): void {
+                    this.record.disconnected = true;
+                }
+                unobserve(): void {
+                    return undefined;
+                }
+            }
+        );
+        try {
+            saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+            const pages = Array.from({ length: 30 }, (_unused, index) => {
+                return `http://127.0.0.1:4321/api/v1/chapter/101/page/${String(index)}`;
+            });
+            open({ pages });
+            render(<MangaReader />);
+
+            const active = (): Observed => {
+                return observers.filter((observer) => {
+                    return !observer.disconnected;
+                }).at(-1)!;
+            };
+            const targetOf = (pageIndex: number): Element => {
+                return active().targets.find((element) => {
+                    return (element as HTMLElement).dataset['page'] === String(pageIndex);
+                })!;
+            };
+            const fire = (entries: Array<{ page: number; intersecting: boolean; ratio: number }>): void => {
+                act(() => {
+                    active().callback(
+                        entries.map((item) => {
+                            return { target: targetOf(item.page), isIntersecting: item.intersecting, intersectionRatio: item.ratio } as IntersectionObserverEntry;
+                        }),
+                        {} as IntersectionObserver
+                    );
+                });
+            };
+
+            fire([{ page: 0, intersecting: true, ratio: 1 }]);
+            expect(screen.getByRole('button', { name: '1 / 30 — Go to page' })).toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: '1 / 30 — Go to page' }));
+            await user.clear(screen.getByLabelText('Page'));
+            await user.type(screen.getByLabelText('Page'), '25');
+            await user.click(screen.getByRole('button', { name: 'GO' }));
+            expect(screen.getByRole('button', { name: '25 / 30 — Go to page' })).toBeInTheDocument();
+
+            fire([
+                { page: 0, intersecting: false, ratio: 0 },
+                { page: 24, intersecting: true, ratio: 0.75 }
+            ]);
+            expect(screen.getByRole('button', { name: '25 / 30 — Go to page' })).toBeInTheDocument();
+
+            act(() => {
+                window.dispatchEvent(new Event('wheel'));
+            });
+            fire([
+                { page: 24, intersecting: true, ratio: 0.5 },
+                { page: 25, intersecting: true, ratio: 0.25 }
+            ]);
+            expect(screen.getByRole('button', { name: '25 / 30 — Go to page' })).toBeInTheDocument();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
