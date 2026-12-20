@@ -736,7 +736,7 @@ test.describe('manga section', () => {
         await goTo(session.page, 'SETTINGS');
         const language = session.page.getByLabel('Language of the sources');
         await expect(language).toHaveValue('');
-        await expect(language.locator('option')).toHaveText(['Automatic (the language of the computer)', 'All languages', 'EN']);
+        await expect(language.locator('option')).toHaveText(['Automatic (the language of the computer)', 'All languages', 'English']);
         await language.selectOption('en');
         await expect.poll(() => {
             return JSON.parse(readFileSync(join(session!.userData, 'settings.json'), 'utf8')) as { mangaLanguage?: string };
