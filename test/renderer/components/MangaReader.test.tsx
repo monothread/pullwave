@@ -150,12 +150,30 @@ describe('MangaReader single page', () => {
         expect(shownPage()).toBe(PAGES[0]);
     });
 
-    it('goes to the next chapter past the last page, and to the previous before the first', () => {
+    it('shows the end zone past the last page and opens the next chapter at its first page on the next advance', async () => {
+        saveProgress('One Piece|3', 2);
         open();
         render(<MangaReader />);
         fireEvent.keyDown(window, { key: 'End' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        const zone = screen.getByTestId('reader-zone-end');
+        expect(within(zone).getByText('#3')).toBeInTheDocument();
+        expect(zone.querySelector('.reader__zone-arrow')).toHaveTextContent('→');
+        expect(within(zone).getByText('Advance again to go to the next chapter, or go back to stay.')).toBeInTheDocument();
+        expect(within(zone).queryByRole('progressbar')).not.toBeInTheDocument();
         fireEvent.keyDown(window, { key: 'ArrowRight' });
         expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 3, libraryChapterId: null });
+        expect(await screen.findByText('1 / 3')).toBeInTheDocument();
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 2, entry: 'start', status: 'ready' });
+        expect(screen.queryByTestId('reader-zone-end')).not.toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 1, entry: 'end', status: 'ready' });
+        expect(screen.queryByTestId('reader-complete')).toBeNull();
+        expect(useFxStore.getState().celebrations).toBe(1);
     });
 
     describe('across the seasons of a series', () => {
@@ -204,11 +222,175 @@ describe('MangaReader single page', () => {
         });
     });
 
-    it('goes to the previous chapter before the first page', () => {
+    it('shows the start zone before the first page and opens the previous chapter at its last page without celebrating', async () => {
+        saveProgress('One Piece|1', 0);
         open();
         render(<MangaReader />);
         fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        const zone = screen.getByTestId('reader-zone-start');
+        expect(within(zone).getByText('Chapter 1')).toBeInTheDocument();
+        expect(zone.querySelector('.reader__zone-arrow')).toHaveTextContent('←');
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
         expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 1, libraryChapterId: null });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 0, entry: 'end', status: 'ready' });
+        expect(screen.queryByTestId('reader-complete')).toBeNull();
+        expect(useFxStore.getState().celebrations).toBe(0);
+    });
+
+    it('navigates between pages and transition zones by clicking the sides and the zone button without double firing', async () => {
+        const user = userEvent.setup();
+        open();
+        render(<MangaReader />);
+        const stage = stageOf200();
+        fireEvent.click(stage, { clientX: 10 });
+        const startZone = screen.getByTestId('reader-zone-start');
+        expect(within(startZone).getByText('Chapter 1')).toBeInTheDocument();
+        fireEvent.click(stage, { clientX: 190 });
+        expect(screen.queryByTestId('reader-zone-start')).not.toBeInTheDocument();
+        expect(shownPage()).toBe(PAGES[0]);
+        fireEvent.click(stage, { clientX: 10 });
+        await user.click(within(screen.getByTestId('reader-zone-start')).getByRole('button', { name: 'GO TO THE PREVIOUS CHAPTER' }));
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(1);
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 1, libraryChapterId: null });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
+        const nextStage = stageOf200();
+        fireEvent.click(nextStage, { clientX: 190 });
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        fireEvent.click(nextStage, { clientX: 100 });
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        fireEvent.click(nextStage, { clientX: 10 });
+        expect(screen.queryByTestId('reader-zone-end')).not.toBeInTheDocument();
+        expect(shownPage()).toBe(PAGES[2]);
+        fireEvent.click(nextStage, { clientX: 190 });
+        await user.click(within(screen.getByTestId('reader-zone-end')).getByRole('button', { name: 'GO TO THE NEXT CHAPTER' }));
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(2);
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 2, libraryChapterId: 8 });
+        expect(await screen.findByText('1 / 3')).toBeInTheDocument();
+    });
+
+    it('lets Space activate the focused transition zone button instead of turning the page', async () => {
+        const user = userEvent.setup();
+        saveReaderPrefs({ ...loadReaderPrefs(), chapterSwitch: false });
+        open();
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        const nextButton = within(screen.getByTestId('reader-zone-end')).getByRole('button', { name: 'GO TO THE NEXT CHAPTER' });
+        nextButton.focus();
+        await user.keyboard(' ');
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(1);
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 3, libraryChapterId: null });
+        expect(await screen.findByText('1 / 3')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        const prevButton = within(screen.getByTestId('reader-zone-start')).getByRole('button', { name: 'GO TO THE PREVIOUS CHAPTER' });
+        prevButton.focus();
+        await user.keyboard(' ');
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(2);
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 2, libraryChapterId: 8 });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
+    });
+
+    it('ignores rapid repeated advances on the transition zone so it does not skip a chapter', async () => {
+        let resolvePages: (value: { ok: true; value: { pages: string[]; local: false; missing: number[] } }) => void = () => {
+            return undefined;
+        };
+        mock.api.manga.readPages.mockReturnValue(
+            new Promise((resolve) => {
+                resolvePages = resolve;
+            })
+        );
+        open({ index: 0 });
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        const button = within(screen.getByTestId('reader-zone-end')).getByRole('button', { name: 'GO TO THE NEXT CHAPTER' });
+        fireEvent.click(button);
+        fireEvent.click(button);
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(1);
+        expect(mock.api.manga.readPages).toHaveBeenCalledWith({ chapterRemoteId: 2, libraryChapterId: 8 });
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 1, status: 'loading' });
+        await act(async () => {
+            resolvePages({ ok: true, value: { pages: PAGES, local: false, missing: [] } });
+        });
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 1, status: 'ready' });
+    });
+
+    it('only switches chapters via the zone button when automatic chapter switching is off in single page mode', async () => {
+        const user = userEvent.setup();
+        saveReaderPrefs({ ...loadReaderPrefs(), chapterSwitch: false });
+        open();
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        const endZone = screen.getByTestId('reader-zone-end');
+        expect(within(endZone).queryByText('Advance again to go to the next chapter, or go back to stay.')).not.toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        await user.click(within(endZone).getByRole('button', { name: 'GO TO THE NEXT CHAPTER' }));
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 3, libraryChapterId: null });
+        expect(await screen.findByText('1 / 3')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        const startZone = screen.getByTestId('reader-zone-start');
+        expect(within(startZone).queryByText('Go back again to go to the previous chapter, or advance to stay.')).not.toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(mock.api.manga.readPages).toHaveBeenCalledTimes(1);
+        await user.click(within(startZone).getByRole('button', { name: 'GO TO THE PREVIOUS CHAPTER' }));
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 2, libraryChapterId: 8 });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
+    });
+
+    it('shows the boundary messages when there is no previous or next chapter and clears the zone on Home, End or mode change', async () => {
+        const user = userEvent.setup();
+        open({ index: 0 });
+        const { unmount } = render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(within(screen.getByTestId('reader-zone-start')).getByText('This is the first chapter.')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        fireEvent.keyDown(window, { key: 'End' });
+        expect(screen.queryByTestId('reader-zone-start')).not.toBeInTheDocument();
+        expect(shownPage()).toBe(PAGES[2]);
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(within(screen.getByTestId('reader-zone-end')).getByText('Chapter 2')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'Home' });
+        expect(screen.queryByTestId('reader-zone-end')).not.toBeInTheDocument();
+        expect(shownPage()).toBe(PAGES[0]);
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(screen.getByTestId('reader-zone-start')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        await user.selectOptions(screen.getByLabelText('Reading mode'), 'vertical');
+        await user.selectOptions(screen.getByLabelText('Reading mode'), 'single');
+        expect(screen.queryByTestId('reader-zone-start')).not.toBeInTheDocument();
+        expect(shownPage()).toBe(PAGES[0]);
+        unmount();
+        open({ index: 2 });
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(within(screen.getByTestId('reader-zone-end')).getByText('This is the last chapter.')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+    });
+
+    it('respects rtl direction on single page transition zones', async () => {
+        saveReaderPrefs({ ...loadReaderPrefs(), direction: 'rtl' });
+        open();
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(screen.getByTestId('reader-zone-end').querySelector('.reader__zone-arrow')).toHaveTextContent('←');
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 3, libraryChapterId: null });
+        expect(await screen.findByText('1 / 3')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(screen.getByTestId('reader-zone-start').querySelector('.reader__zone-arrow')).toHaveTextContent('→');
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 2, libraryChapterId: 8 });
+        expect(await screen.findByText('3 / 3')).toBeInTheDocument();
     });
 
     it('changes chapter with N and P, and closes with Escape', () => {
@@ -627,22 +809,69 @@ describe('MangaReader two pages side by side', () => {
         expect(shownPages()).toEqual([SIX_PAGES[0], SIX_PAGES[1]]);
     });
 
-    it('goes to the previous chapter before the first pair', () => {
+    it('shows the start zone before the first pair and goes to the previous chapter on the next retreat', async () => {
+        mock.api.manga.readPages.mockResolvedValue({ ok: true, value: { pages: SIX_PAGES, local: false, missing: [] } });
         twoPagesOn();
         open({ pages: SIX_PAGES });
         render(<MangaReader />);
         fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        expect(screen.getByTestId('reader-zone-start')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
         expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 1, libraryChapterId: null });
+        expect(await screen.findByText('5–6 / 6')).toBeInTheDocument();
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 0, entry: 'end', status: 'ready' });
     });
 
-    it('goes to the next chapter past the last pair', () => {
+    it('shows the end zone past the last pair and goes to the next chapter on the next advance', async () => {
+        mock.api.manga.readPages.mockResolvedValue({ ok: true, value: { pages: SIX_PAGES, local: false, missing: [] } });
         twoPagesOn();
         open({ pages: SIX_PAGES });
         render(<MangaReader />);
         fireEvent.keyDown(window, { key: 'End' });
         expect(shownPages()).toEqual([SIX_PAGES[4], SIX_PAGES[5]]);
         fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(mock.api.manga.readPages).not.toHaveBeenCalled();
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        const stage = stageOf200();
+        fireEvent.click(stage, { clientX: 60 });
+        expect(screen.queryByTestId('reader-zone-end')).not.toBeInTheDocument();
+        expect(shownPages()).toEqual([SIX_PAGES[4], SIX_PAGES[5]]);
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
         expect(mock.api.manga.readPages).toHaveBeenLastCalledWith({ chapterRemoteId: 3, libraryChapterId: null });
+        expect(await screen.findByText('1–2 / 6')).toBeInTheDocument();
+        expect(useMangaStore.getState().reader).toMatchObject({ index: 2, entry: 'start', status: 'ready' });
+    });
+
+    it('keeps the resumed page without playing a sound when leaving the start zone in two page mode', () => {
+        saveProgress('One Piece|2', 1);
+        twoPagesOn();
+        open({ pages: SIX_PAGES });
+        render(<MangaReader />);
+        expect(loadProgress('One Piece|2')).toBe(1);
+        playUiSoundMock.mockClear();
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        expect(screen.getByTestId('reader-zone-start')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(screen.queryByTestId('reader-zone-start')).not.toBeInTheDocument();
+        expect(loadProgress('One Piece|2')).toBe(1);
+        expect(playUiSoundMock).not.toHaveBeenCalled();
+    });
+
+    it('clears the transition zone when toggling two pages side by side', async () => {
+        const user = userEvent.setup();
+        twoPagesOn();
+        open({ pages: SIX_PAGES });
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'End' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        expect(loadProgress('One Piece|2')).toBe(0);
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        await user.click(screen.getByRole('switch', { name: 'Two pages side by side' }));
+        expect(screen.queryByTestId('reader-zone-end')).not.toBeInTheDocument();
+        expect(screen.getByText('6 / 6')).toBeInTheDocument();
     });
 
     it('goes to the first view with Home and to the last one with End', () => {
@@ -2283,9 +2512,9 @@ describe('MangaReader the zones between chapters', () => {
         const user = userEvent.setup();
         show();
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
-        const toggle = screen.getByRole('switch', { name: 'Switch chapter while scrolling' });
+        const toggle = screen.getByRole('switch', { name: 'Switch chapter automatically' });
         expect(toggle).toBeChecked();
-        expect(screen.getByText(/going through the zone at the end \(or the start\)/)).toBeInTheDocument();
+        expect(screen.getByText('In scroll modes, going through the zone at the end (or the start) opens the next (or previous) chapter. In single page mode, advancing (or going back) again on the transition screen does the same. Off: only the button in the zone does.')).toBeInTheDocument();
         expect(within(screen.getByTestId('reader-zone-end')).getByRole('progressbar')).toBeInTheDocument();
         await user.click(toggle);
         expect(toggle).not.toBeChecked();

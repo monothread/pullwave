@@ -116,6 +116,7 @@ export function MangaReader() {
         setPrefs(loadReaderPrefs(reader.mangaTitle));
     }
     const [page, setPage] = useState(0);
+    const [edgeZone, setEdgeZone] = useState<'start' | 'end' | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const settingsRef = useRef<HTMLDivElement | null>(null);
     const gearRef = useRef<HTMLButtonElement | null>(null);
@@ -175,6 +176,8 @@ export function MangaReader() {
     const lastShown = view[view.length - 1] ?? page;
     const previousChapter = neighbourChapter(library, reader, -1);
     const nextChapter = neighbourChapter(library, reader, 1);
+    const previousChapterTitle = previousChapter === undefined ? null : chapterTitle(previousChapter.name, previousChapter.number);
+    const nextChapterTitle = nextChapter === undefined ? null : chapterTitle(nextChapter.name, nextChapter.number);
     const hasPrevious = previousChapter !== undefined;
     const hasNext = nextChapter !== undefined;
 
@@ -192,6 +195,7 @@ export function MangaReader() {
             start = total - 1;
         }
         setPage(start);
+        setEdgeZone(null);
         setRestoreTo(continuous && start > 0 ? start : null);
         setRestoredPage(continuous && start > 0 ? start : null);
         setFailed([]);
@@ -437,8 +441,8 @@ export function MangaReader() {
 
     const reachedEnd = reader.status === 'ready' && total > 0 && reader.entry !== 'end' && (continuous ? zones.end >= CHAPTER_END_ZONE_SHARE : lastShown >= total - 1 && turn.direction === 'forward');
     const [celebratedKey, setCelebratedKey] = useState('');
-    if (reachedEnd && celebratedKey !== key) {
-        setCelebratedKey(key);
+    if (celebratedKey !== key && (reachedEnd || celebratedKey !== '')) {
+        setCelebratedKey(reachedEnd ? key : '');
     }
     useEffect(() => {
         if (celebratedKey !== '') {
@@ -481,6 +485,9 @@ export function MangaReader() {
     }, [zonesOn, scroller]);
 
     const changePrefs = useCallback((patch: Partial<ReaderPrefs>) => {
+        if ((patch.mode !== undefined && patch.mode !== 'single') || patch.twoPages !== undefined) {
+            setEdgeZone(null);
+        }
         setPrefs((current) => {
             const next = { ...current, ...patch };
             saveReaderPrefs(next, reader.mangaTitle);
@@ -488,23 +495,53 @@ export function MangaReader() {
         });
     }, [reader.mangaTitle]);
 
+    const goFromEdgeZone = useCallback(
+        (step: 1 | -1) => {
+            if (useMangaStore.getState().reader.status !== 'ready') {
+                return;
+            }
+            void goToChapter(step, true);
+        },
+        [goToChapter]
+    );
+
     const next = useCallback(() => {
+        if (edgeZone === 'start') {
+            setEdgeZone(null);
+            return;
+        }
+        if (edgeZone === 'end') {
+            if (prefs.chapterSwitch && hasNext) {
+                goFromEdgeZone(1);
+            }
+            return;
+        }
         const following = spreads[spreadIndex + 1]?.[0];
         if (following !== undefined) {
             setPage(following);
-        } else {
-            void goToChapter(1);
+            return;
         }
-    }, [spreads, spreadIndex, goToChapter]);
+        setEdgeZone('end');
+    }, [edgeZone, prefs.chapterSwitch, hasNext, spreads, spreadIndex, goFromEdgeZone]);
 
     const previous = useCallback(() => {
+        if (edgeZone === 'end') {
+            setEdgeZone(null);
+            return;
+        }
+        if (edgeZone === 'start') {
+            if (prefs.chapterSwitch && hasPrevious) {
+                goFromEdgeZone(-1);
+            }
+            return;
+        }
         const preceding = spreads[spreadIndex - 1]?.[0];
         if (preceding !== undefined) {
             setPage(preceding);
-        } else {
-            void goToChapter(-1);
+            return;
         }
-    }, [spreads, spreadIndex, goToChapter]);
+        setEdgeZone('start');
+    }, [edgeZone, prefs.chapterSwitch, hasPrevious, spreads, spreadIndex, goFromEdgeZone]);
 
     useEffect(() => {
         function handleKey(event: KeyboardEvent): void {
@@ -535,6 +572,10 @@ export function MangaReader() {
             if (continuous || reader.status !== 'ready') {
                 return;
             }
+            const onButton = target !== null && target.closest?.('button') != null;
+            if (event.key === ' ' && onButton) {
+                return;
+            }
             const forward = prefs.direction === 'ltr' ? 'ArrowRight' : 'ArrowLeft';
             const backward = prefs.direction === 'ltr' ? 'ArrowLeft' : 'ArrowRight';
             if (event.key === forward || event.key === 'ArrowDown' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)) {
@@ -544,8 +585,10 @@ export function MangaReader() {
                 event.preventDefault();
                 previous();
             } else if (event.key === 'Home') {
+                setEdgeZone(null);
                 setPage(0);
             } else if (event.key === 'End') {
+                setEdgeZone(null);
                 setPage(Math.max(0, total - 1));
             }
         }
@@ -583,12 +626,19 @@ export function MangaReader() {
         return null;
     }
 
+    function isButtonEvent(event: MouseEvent<HTMLDivElement>): boolean {
+        return (event.target as HTMLElement).closest('button') !== null;
+    }
+
     function zoneOf(event: MouseEvent<HTMLDivElement>): ClickZone {
         const box = event.currentTarget.getBoundingClientRect();
-        return clickZone((event.clientX - box.left) / box.width, twoPages, prefs.direction);
+        return clickZone((event.clientX - box.left) / box.width, twoPages && edgeZone === null, prefs.direction);
     }
 
     function handleStageClick(event: MouseEvent<HTMLDivElement>): void {
+        if (isButtonEvent(event)) {
+            return;
+        }
         const zone = zoneOf(event);
         if (zone === 'previous') {
             previous();
@@ -598,7 +648,7 @@ export function MangaReader() {
     }
 
     function handleStageDoubleClick(event: MouseEvent<HTMLDivElement>): void {
-        if ((event.target as HTMLElement).closest('button') === null && zoneOf(event) === 'middle') {
+        if (!isButtonEvent(event) && zoneOf(event) === 'middle') {
             fullscreen.toggle();
         }
     }
@@ -883,7 +933,19 @@ export function MangaReader() {
                     onClick={handleStageClick}
                     onDoubleClick={handleStageDoubleClick}
                 >
-                    {twoPages ? (
+                    {edgeZone !== null ? (
+                        <ReaderChapterZone
+                            edge={edgeZone}
+                            mode="page"
+                            direction={prefs.direction}
+                            title={edgeZone === 'end' ? nextChapterTitle : previousChapterTitle}
+                            progress={0}
+                            automatic={prefs.chapterSwitch}
+                            onGo={() => {
+                                goFromEdgeZone(edgeZone === 'end' ? 1 : -1);
+                            }}
+                        />
+                    ) : twoPages ? (
                         <div className={`reader__spread reader__spread--${view.length === 2 ? 'pair' : 'single'}`} data-testid="reader-spread" data-direction={prefs.direction}>
                             {view.map((index) => {
                                 return renderPage(index);
@@ -899,7 +961,7 @@ export function MangaReader() {
                     <ReaderChapterZone
                         edge="start"
                         zoneRef={startZoneRef}
-                        title={previousChapter === undefined ? null : chapterTitle(previousChapter.name, previousChapter.number)}
+                        title={previousChapterTitle}
                         progress={zones.start}
                         automatic={prefs.chapterSwitch}
                         height={zoneHeightPx}
@@ -926,7 +988,7 @@ export function MangaReader() {
                     <ReaderChapterZone
                         edge="end"
                         zoneRef={endZoneRef}
-                        title={nextChapter === undefined ? null : chapterTitle(nextChapter.name, nextChapter.number)}
+                        title={nextChapterTitle}
                         progress={zones.end}
                         automatic={prefs.chapterSwitch}
                         height={zoneHeightPx}

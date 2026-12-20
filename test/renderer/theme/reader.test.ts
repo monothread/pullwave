@@ -200,3 +200,14 @@ describe('the pages of the reader at their own size', () => {
         expect(styleOf(cyberpunk, '.reader__stage--original .reader__img')).toEqual({ 'max-width': 'none', width: 'auto', height: 'auto' });
     });
 });
+
+describe('the transition zone in the single page mode', () => {
+    it('fills the width of the stage with the minimum stage height and sets no background override', () => {
+        expect(styleOf(cyberpunk, '.reader__stage > .reader__zone')).toEqual({
+            width: '100%',
+            'min-height': 'calc(40vh / var(--ui-zoom, 1))'
+        });
+        expect(styleOf(cyberpunk, '.reader__zone')).not.toHaveProperty('background');
+        expect(styleOf(cyberpunk, '.reader__zone')).not.toHaveProperty('background-color');
+    });
+});

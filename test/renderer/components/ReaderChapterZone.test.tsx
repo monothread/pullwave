@@ -121,3 +121,69 @@ describe('ReaderChapterZone: the arrow and the shine', () => {
         expect(screen.getByRole('progressbar')).not.toHaveAttribute('data-full');
     });
 });
+
+describe('ReaderChapterZone in single page mode', () => {
+    it('shows the next chapter with a horizontal arrow, no progress bar, no inline height and its page hint', async () => {
+        const user = userEvent.setup();
+        const { onGo } = zone({ mode: 'page', direction: 'ltr', height: undefined, zoneRef: undefined });
+        const region = screen.getByRole('region', { name: 'NEXT CHAPTER' });
+        expect(region).not.toHaveAttribute('style');
+        expect(within(region).getByText('The Great Race')).toBeInTheDocument();
+        const arrow = region.querySelector('.reader__zone-arrow') as HTMLElement;
+        expect(arrow).toHaveTextContent('→');
+        expect(arrow).toHaveAttribute('aria-hidden', 'true');
+        expect(within(region).queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(within(region).getByText('Advance again to go to the next chapter, or go back to stay.')).toBeInTheDocument();
+        await user.click(within(region).getByRole('button', { name: 'GO TO THE NEXT CHAPTER' }));
+        expect(onGo).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the previous chapter with the arrow and hint matching the reading direction', () => {
+        const { unmount } = zone({ edge: 'start', title: 'Romance Dawn', mode: 'page', direction: 'ltr', height: undefined, zoneRef: undefined });
+        const startLtrArrow = screen.getByRole('region', { name: 'PREVIOUS CHAPTER' }).querySelector('.reader__zone-arrow') as HTMLElement;
+        expect(startLtrArrow).toHaveTextContent('←');
+        expect(startLtrArrow).toHaveAttribute('aria-hidden', 'true');
+        expect(screen.getByText('Go back again to go to the previous chapter, or advance to stay.')).toBeInTheDocument();
+        unmount();
+        const { unmount: unmountRtlNext } = zone({ edge: 'end', mode: 'page', direction: 'rtl', height: undefined, zoneRef: undefined });
+        expect(screen.getByRole('region', { name: 'NEXT CHAPTER' }).querySelector('.reader__zone-arrow')).toHaveTextContent('←');
+        expect(screen.getByText('Advance again to go to the next chapter, or go back to stay.')).toBeInTheDocument();
+        unmountRtlNext();
+        zone({ edge: 'start', title: 'Romance Dawn', mode: 'page', direction: 'rtl', height: undefined, zoneRef: undefined });
+        expect(screen.getByRole('region', { name: 'PREVIOUS CHAPTER' }).querySelector('.reader__zone-arrow')).toHaveTextContent('→');
+        expect(screen.getByText('Go back again to go to the previous chapter, or advance to stay.')).toBeInTheDocument();
+    });
+
+    it('hides the page hint when automatic switching is off, and keeps only the button', async () => {
+        const user = userEvent.setup();
+        const { onGo, unmount } = zone({ mode: 'page', automatic: false, height: undefined, zoneRef: undefined });
+        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(screen.queryByText('Advance again to go to the next chapter, or go back to stay.')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'GO TO THE NEXT CHAPTER' }));
+        expect(onGo).toHaveBeenCalledTimes(1);
+        unmount();
+        const previous = zone({ edge: 'start', title: 'Romance Dawn', mode: 'page', automatic: false, height: undefined, zoneRef: undefined });
+        expect(screen.queryByText('Go back again to go to the previous chapter, or advance to stay.')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'GO TO THE PREVIOUS CHAPTER' }));
+        expect(previous.onGo).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows only the end message when there is no neighbouring chapter', () => {
+        const { unmount } = zone({ edge: 'end', title: null, mode: 'page', height: undefined, zoneRef: undefined });
+        expect(screen.getByText('This is the last chapter.')).toBeInTheDocument();
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+        unmount();
+        zone({ edge: 'start', title: null, mode: 'page', height: undefined, zoneRef: undefined });
+        expect(screen.getByText('This is the first chapter.')).toBeInTheDocument();
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('renders the Portuguese page hints', () => {
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, language: 'pt' } });
+        const { unmount } = zone({ mode: 'page', height: undefined, zoneRef: undefined });
+        expect(screen.getByText('Avance novamente para ir ao próximo capítulo, ou volte para ficar.')).toBeInTheDocument();
+        unmount();
+        zone({ edge: 'start', title: 'Romance Dawn', mode: 'page', height: undefined, zoneRef: undefined });
+        expect(screen.getByText('Volte novamente para ir ao capítulo anterior, ou avance para ficar.')).toBeInTheDocument();
+    });
+});

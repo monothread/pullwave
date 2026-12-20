@@ -3709,7 +3709,7 @@ test.describe('manga section', () => {
     test('switches the chapter with the button of the zone, and only that way when the setting is off', async () => {
         const { reader, area, title } = await openWebtoon();
         await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
-        const toggle = reader.getByRole('switch', { name: 'Switch chapter while scrolling' });
+        const toggle = reader.getByRole('switch', { name: 'Switch chapter automatically' });
         await expect(toggle).toBeChecked();
         await toggle.uncheck();
         await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
@@ -3739,7 +3739,7 @@ test.describe('manga section', () => {
         await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
         const again = session.page.getByRole('region', { name: 'Reader' });
         await again.getByRole('button', { name: 'READER SETTINGS' }).click();
-        await expect(again.getByRole('switch', { name: 'Switch chapter while scrolling' })).not.toBeChecked();
+        await expect(again.getByRole('switch', { name: 'Switch chapter automatically' })).not.toBeChecked();
     });
 
     test('says there is no chapter before the first one nor after the last one, and does not switch there', async () => {
@@ -3762,7 +3762,7 @@ test.describe('manga section', () => {
         await expect(reader.getByRole('img')).toHaveCount(4);
     });
 
-    test('has no zones one page at a time, and does not switch the chapter when the mode changes in the middle of it', async () => {
+    test('shows no zones mid-chapter in single page mode, and does not switch the chapter when the mode changes in the middle of it', async () => {
         const { reader, area, title } = await openWebtoon();
         await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
         await reader.getByLabel('Reading mode').selectOption('single');
@@ -3781,6 +3781,76 @@ test.describe('manga section', () => {
             element.scrollTop = element.scrollTop + 10;
         });
         await expect(title).toHaveText('One Piece · Romance Dawn');
+    });
+
+    test('shows a transition zone at the ends in single page mode and opens adjacent chapters at the matching page', async () => {
+        fake.pagesArePicture = true;
+        fake.pageTotal = 4;
+        session = await launch();
+        await openManga(session.page);
+        await installExtension(session.page);
+        await openOnePieceInLibrary(session.page);
+        await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
+        const reader = session.page.getByRole('region', { name: 'Reader' });
+        const title = reader.locator('.reader__title');
+        const stage = reader.getByTestId('reader-stage');
+        const stamp = session.page.getByTestId('reader-complete');
+        await expect(reader.getByText('1 / 4')).toBeVisible();
+        await expect(reader.getByTestId('reader-zone-start')).toHaveCount(0);
+        await expect(reader.getByTestId('reader-zone-end')).toHaveCount(0);
+
+        await session.page.keyboard.press('End');
+        await expect(reader.getByText('4 / 4')).toBeVisible();
+        await session.page.keyboard.press('ArrowRight');
+        const endZone = reader.getByTestId('reader-zone-end');
+        await expect(endZone).toBeVisible();
+        await expect(endZone.getByText('The Great Race', { exact: true })).toBeVisible();
+        await expect(endZone.getByRole('progressbar')).toHaveCount(0);
+        await expect(endZone.locator('.reader__zone-arrow')).toHaveText('→');
+        await expect(endZone.getByText('Advance again to go to the next chapter, or go back to stay.')).toBeVisible();
+        await expect(title).toHaveText('One Piece · Romance Dawn');
+
+        await session.page.keyboard.press('ArrowRight');
+        await expect(title).toHaveText('One Piece · The Great Race');
+        await expect(reader.getByText('1 / 4')).toBeVisible();
+        await expect(reader.getByTestId('reader-zone-end')).toHaveCount(0);
+
+        await session.page.keyboard.press('ArrowLeft');
+        const startZone = reader.getByTestId('reader-zone-start');
+        await expect(startZone).toBeVisible();
+        await expect(startZone.getByText('Romance Dawn', { exact: true })).toBeVisible();
+        await expect(startZone.getByRole('progressbar')).toHaveCount(0);
+        await expect(startZone.locator('.reader__zone-arrow')).toHaveText('←');
+        await expect(startZone.getByText('Go back again to go to the previous chapter, or advance to stay.')).toBeVisible();
+        await expect(title).toHaveText('One Piece · The Great Race');
+
+        await session.page.keyboard.press('ArrowLeft');
+        await expect(title).toHaveText('One Piece · Romance Dawn');
+        await expect(reader.getByText('4 / 4')).toBeVisible();
+        await expect(stamp).toHaveCount(0);
+
+        const box = (await stage.boundingBox()) as { width: number; height: number };
+        const clickY = Math.min(box.height * 0.6, 300);
+        await stage.click({ position: { x: box.width * 0.9, y: clickY } });
+        await expect(endZone).toBeVisible();
+        const zoneBox = (await stage.boundingBox()) as { width: number; height: number };
+        await stage.click({ position: { x: zoneBox.width * 0.1, y: Math.min(zoneBox.height * 0.5, 200) } });
+        await expect(endZone).toHaveCount(0);
+        await expect(reader.getByText('4 / 4')).toBeVisible();
+
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByRole('switch', { name: 'Switch chapter automatically' }).uncheck();
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await session.page.keyboard.press('ArrowRight');
+        await expect(endZone).toBeVisible();
+        await expect(endZone.getByText('Advance again to go to the next chapter, or go back to stay.')).toHaveCount(0);
+        await session.page.keyboard.press('ArrowRight');
+        await expect(title).toHaveText('One Piece · Romance Dawn');
+        await expect(endZone).toBeVisible();
+        await endZone.getByRole('button', { name: 'GO TO THE NEXT CHAPTER' }).click();
+        await expect(title).toHaveText('One Piece · The Great Race');
+        await expect(reader.getByText('1 / 4')).toBeVisible();
+        await expect(endZone).toHaveCount(0);
     });
 
     test('goes back to where the chapter starts, not to the zone above it, and does not take the user to the previous chapter by doing so', async () => {
