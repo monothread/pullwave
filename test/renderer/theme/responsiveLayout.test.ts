@@ -46,7 +46,8 @@ describe('responsive.css: the magnification of the interface on an ultrawide scr
         expect(styleOf(cyberpunk, '.series-menu__panel')['max-width']).toBe('min(360px, calc(100vw / var(--ui-zoom, 1) - 32px))');
         expect(styleOf(cyberpunk, '.reader__stage--height .reader__img')).toMatchObject({ height: 'calc(100vh / var(--ui-zoom, 1) - 160px)' });
         expect(styleOf(cyberpunk, '.reader__stage--screen .reader__img')).toMatchObject({ 'max-height': 'calc(100vh / var(--ui-zoom, 1) - 160px)' });
-        expect(styleOf(cyberpunk, '.reader__stage, .reader__scroll')['min-height'] ?? styleOf(cyberpunk, '.reader__stage')['min-height']).toBe('calc(40vh / var(--ui-zoom, 1))');
+        expect(styleOf(cyberpunk, '.reader__stage')['min-height']).toBe('calc(40vh / var(--ui-zoom, 1))');
+        expect(styleOf(cyberpunk, '.reader__scroll')['min-height']).toBe('calc(40vh / var(--ui-zoom, 1))');
         expect(styleOf(cyberpunk, '.reader__loading-page')['min-height']).toBe('calc(70vh / var(--ui-zoom, 1))');
         expect(styleOf(cyberpunk, '.reader__chapter-loading')['min-height']).toBe('calc(70vh / var(--ui-zoom, 1))');
     });

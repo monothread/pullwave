@@ -58,6 +58,37 @@ describe('a page of the reader whose picture is on its way', () => {
     });
 });
 
+describe('the background of the reader', () => {
+    const stylesheets = ['cyberpunk.css', 'themes.css', 'responsive.css', 'console.css', 'bp-shell.css', 'bp-home.css', 'bp-library.css', 'bp-downloads.css', 'bp-fun.css'];
+
+    it('follows the background of the theme behind the pages in single and scroll modes', () => {
+        expect(styleOf(cyberpunk, '.reader__stage')).toMatchObject({ background: 'var(--bg)' });
+        expect(styleOf(cyberpunk, '.reader__scroll')).toMatchObject({ background: 'var(--bg)' });
+    });
+
+    it('has no rule overriding the background with a fixed reader color in any stylesheet', () => {
+        const overrides: string[] = [];
+        stylesheets.forEach((name) => {
+            readStylesheet(name).rules.forEach((rule) => {
+                if (/\.reader--(dark|black|gray|white)\b/.test(rule.selector)) {
+                    overrides.push(`${name}: ${rule.selector}`);
+                }
+                const setsBackground = 'background' in rule.declarations || 'background-color' in rule.declarations;
+                const targetsStageOrScroll = /\.reader__(stage|scroll)\b/.test(rule.selector);
+                const isBaseRule = name === 'cyberpunk.css' && (rule.selector === '.reader__stage' || rule.selector === '.reader__scroll') && rule.declarations['background'] === 'var(--bg)';
+                if (setsBackground && targetsStageOrScroll && !isBaseRule) {
+                    overrides.push(`${name}: ${rule.selector}`);
+                }
+            });
+        });
+        expect(overrides).toEqual([]);
+    });
+
+    it('paints the loading placeholder with the panel color so muted text keeps readable contrast', () => {
+        expect(styleOf(cyberpunk, '.reader__loading-page')).toMatchObject({ color: 'var(--muted)', background: 'var(--panel)' });
+    });
+});
+
 describe('the column of the webtoon', () => {
     it('is at most 938 pixels wide (the room of the reader on a screen 1080 wide standing up), in the middle, with its border inside and no gap between the pages', () => {
         expect(styleOf(cyberpunk, '.reader__scroll--webtoon')).toEqual({

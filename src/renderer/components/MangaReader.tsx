@@ -22,7 +22,6 @@ import {
     MIN_PAGE_GAP,
     PAGE_GAP_STEP,
     progressKey,
-    READER_BACKGROUNDS,
     READER_DIRECTIONS,
     READER_MODES,
     READER_SCALES,
@@ -709,7 +708,7 @@ export function MangaReader() {
     }
 
     return (
-        <section ref={sectionRef} className={`manga__reader reader reader--${prefs.background}`} aria-label={t('manga.reader.aria')}>
+        <section ref={sectionRef} className="manga__reader reader" aria-label={t('manga.reader.aria')}>
             <header ref={barRef} className="reader__bar" data-hidden={barHidden}>
                 <button type="button" className="btn btn--small btn--ghost" onClick={closeReader}>
                     {t('manga.reader.close')}
@@ -830,17 +829,6 @@ export function MangaReader() {
                         }}
                         onChange={(option) => {
                             changePrefs({ scale: option });
-                        }}
-                    />
-                    <SelectField
-                        label={t('manga.reader.background')}
-                        value={prefs.background}
-                        options={READER_BACKGROUNDS}
-                        formatOption={(background) => {
-                            return t(`manga.reader.background.${background}`);
-                        }}
-                        onChange={(background) => {
-                            changePrefs({ background });
                         }}
                     />
                     <NumberField

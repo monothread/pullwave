@@ -572,7 +572,7 @@ describe('MangaReader two pages side by side', () => {
         expect(screen.getByText('In the single page mode, shows two pages at a time (1 and 2, 3 and 4, and so on). The direction decides which one is on the left.')).toBeInTheDocument();
         await user.click(toggle);
         expect(toggle).toBeChecked();
-        expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}')).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: true });
+        expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}')).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: true });
         expect(shownPages()).toEqual([SIX_PAGES[0], SIX_PAGES[1]]);
         unmount();
         render(<MangaReader />);
@@ -876,7 +876,7 @@ describe('MangaReader settings', () => {
         expect(options('Reading mode')).toEqual(['Single page', 'Vertical scroll', 'Webtoon']);
         expect(options('Reading direction')).toEqual(['Left to right', 'Right to left']);
         expect(options('Page size')).toEqual(['Fit to width', 'Fit to height', 'Fit to screen', 'Original size']);
-        expect(options('Background')).toEqual(['Dark', 'Black', 'Gray', 'White']);
+        expect(screen.queryByLabelText('Background')).not.toBeInTheDocument();
         fireEvent.keyDown(window, { key: 'Escape' });
         expect(screen.queryByLabelText('Reading mode')).not.toBeInTheDocument();
         expect(useMangaStore.getState().reader.status).toBe('ready');
@@ -885,21 +885,28 @@ describe('MangaReader settings', () => {
         expect(screen.queryByLabelText('Reading mode')).not.toBeInTheDocument();
     });
 
-    it('changes the size and the background, and keeps what was chosen', async () => {
+    it('changes the size and keeps what was chosen, without a background setting', async () => {
         const user = userEvent.setup();
         open();
         const { unmount } = render(<MangaReader />);
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         expect(screen.getByTestId('reader-stage')).toHaveClass('reader__stage--width');
         await user.selectOptions(screen.getByLabelText('Page size'), 'original');
-        await user.selectOptions(screen.getByLabelText('Background'), 'white');
         expect(screen.getByTestId('reader-stage')).toHaveClass('reader__stage--original');
-        expect(screen.getByRole('region', { name: 'Reader' })).toHaveClass('reader--white');
-        expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}')).toEqual({ mode: 'single', direction: 'ltr', scale: 'original', background: 'white', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        expect(screen.getByRole('region', { name: 'Reader' }).className).toBe('manga__reader reader');
+        expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}')).toEqual({ mode: 'single', direction: 'ltr', scale: 'original', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
         unmount();
         render(<MangaReader />);
         expect(screen.getByTestId('reader-stage')).toHaveClass('reader__stage--original');
-        expect(screen.getByRole('region', { name: 'Reader' })).toHaveClass('reader--white');
+        expect(screen.getByRole('region', { name: 'Reader' }).className).toBe('manga__reader reader');
+    });
+
+    it.each(['single', 'vertical', 'webtoon'] as const)('renders no reader background modifier class in %s mode even when legacy background is stored', (mode) => {
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ mode, background: 'white' }));
+        window.localStorage.setItem('pullwave.manga.readerByManga', JSON.stringify({ 'One Piece': { mode, background: 'gray' } }));
+        open({ mangaTitle: 'One Piece' });
+        render(<MangaReader />);
+        expect(screen.getByRole('region', { name: 'Reader' }).className).toBe('manga__reader reader');
     });
 });
 
@@ -2752,7 +2759,7 @@ describe('MangaReader: the pages turn', () => {
     });
 
     it('tells the style sheet the direction of the reading, so the pages come from the side the reading goes to', () => {
-        saveReaderPrefs({ mode: 'single', direction: 'rtl', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        saveReaderPrefs({ mode: 'single', direction: 'rtl', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
         open();
         render(<MangaReader />);
         expect(screen.getByTestId('reader-stage')).toHaveAttribute('data-direction', 'rtl');
@@ -2791,7 +2798,7 @@ describe('MangaReader: the sound of a page', () => {
     });
 
     it('plays nothing in the scroll, where pages are not turned', () => {
-        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
         open();
         render(<MangaReader />);
         fireEvent.keyDown(window, { key: 'ArrowRight' });
@@ -2855,7 +2862,7 @@ describe('MangaReader: the scroll shows what it does', () => {
         Object.defineProperty(area, 'scrollHeight', { value: 5000, configurable: true });
         area.scrollTo = vi.fn() as unknown as typeof area.scrollTo;
         document.body.appendChild(area);
-        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 120, pageGap: 8, chapterSwitch: true, twoPages: false });
+        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 120, pageGap: 8, chapterSwitch: true, twoPages: false });
     });
 
     afterEach(() => {
@@ -2898,7 +2905,7 @@ describe('MangaReader: the scroll shows what it does', () => {
 
 describe('MangaReader: the page a chapter was brought to', () => {
     it('glows when its picture arrives, and only that one', () => {
-        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
         saveProgress(progressKey('One Piece', 2), 2);
         open();
         render(<MangaReader />);
@@ -2914,7 +2921,7 @@ describe('MangaReader: the page a chapter was brought to', () => {
     });
 
     it('is nothing special when the chapter starts at its first page', () => {
-        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        saveReaderPrefs({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
         open();
         render(<MangaReader />);
         document.querySelectorAll('img.reader__img').forEach((image) => {
@@ -2973,11 +2980,11 @@ describe('MangaReader the settings close with a click outside them', () => {
         open();
         render(<MangaReader />);
         const user = await openSettings();
-        await user.selectOptions(screen.getByLabelText('Background'), 'white');
+        await user.selectOptions(screen.getByLabelText('Page size'), 'height');
         await user.click(screen.getByLabelText('Reading mode'));
         await user.click(screen.getByText('Reading mode'));
         expect(screen.getByLabelText('Reading mode')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Reader' })).toHaveClass('reader--white');
+        expect(screen.getByTestId('reader-stage')).toHaveClass('reader__stage--height');
     });
 
     it('closes them with the gear, as before, and with Escape without closing the reader', async () => {
@@ -3150,14 +3157,13 @@ describe('MangaReader each manga is read the way it was set', () => {
         expect(screen.queryByTestId('reader-scroll')).not.toBeInTheDocument();
     });
 
-    it('keeps every setting of a manga: the direction, the size, the background and two pages', async () => {
+    it('keeps every setting of a manga: the direction, the size and two pages', async () => {
         const user = userEvent.setup();
         open({ mangaTitle: 'One Piece', pages: SIX_PAGES });
         render(<MangaReader />);
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         await user.selectOptions(screen.getByLabelText('Reading direction'), 'rtl');
         await user.selectOptions(screen.getByLabelText('Page size'), 'height');
-        await user.selectOptions(screen.getByLabelText('Background'), 'gray');
         await user.click(screen.getByRole('switch', { name: 'Two pages side by side' }));
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         act(() => {
@@ -3165,7 +3171,7 @@ describe('MangaReader each manga is read the way it was set', () => {
         });
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         await user.selectOptions(screen.getByLabelText('Reading direction'), 'ltr');
-        await user.selectOptions(screen.getByLabelText('Background'), 'black');
+        await user.selectOptions(screen.getByLabelText('Page size'), 'width');
         await user.click(screen.getByRole('switch', { name: 'Two pages side by side' }));
         await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         expect(screen.queryByTestId('reader-spread')).not.toBeInTheDocument();
@@ -3174,9 +3180,8 @@ describe('MangaReader each manga is read the way it was set', () => {
         });
         expect(screen.getByTestId('reader-spread')).toHaveAttribute('data-direction', 'rtl');
         expect(screen.getByTestId('reader-stage')).toHaveClass('reader__stage--height');
-        expect(screen.getByRole('region', { name: 'Reader' })).toHaveClass('reader--gray');
-        expect(loadReaderPrefs('One Piece')).toEqual({ mode: 'single', direction: 'rtl', scale: 'height', background: 'gray', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: true });
-        expect(loadReaderPrefs('Naruto')).toEqual({ mode: 'single', direction: 'ltr', scale: 'height', background: 'black', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        expect(loadReaderPrefs('One Piece')).toEqual({ mode: 'single', direction: 'rtl', scale: 'height', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: true });
+        expect(loadReaderPrefs('Naruto')).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
     });
 
     it('starts a manga that was never set with what was chosen last, and reads again the preferences of each manga when the reader is opened again', async () => {

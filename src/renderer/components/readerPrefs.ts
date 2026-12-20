@@ -3,12 +3,10 @@ import type { MangaChapterMove } from '@shared/manga';
 export const READER_MODES = ['single', 'vertical', 'webtoon'] as const;
 export const READER_DIRECTIONS = ['ltr', 'rtl'] as const;
 export const READER_SCALES = ['width', 'height', 'screen', 'original'] as const;
-export const READER_BACKGROUNDS = ['dark', 'black', 'gray', 'white'] as const;
 
 export type ReaderMode = (typeof READER_MODES)[number];
 export type ReaderDirection = (typeof READER_DIRECTIONS)[number];
 export type ReaderScale = (typeof READER_SCALES)[number];
-export type ReaderBackground = (typeof READER_BACKGROUNDS)[number];
 
 export const MIN_AUTO_SCROLL_SPEED = 10;
 export const MAX_AUTO_SCROLL_SPEED = 600;
@@ -21,14 +19,13 @@ export interface ReaderPrefs {
     mode: ReaderMode;
     direction: ReaderDirection;
     scale: ReaderScale;
-    background: ReaderBackground;
     autoScrollSpeed: number;
     pageGap: number;
     chapterSwitch: boolean;
     twoPages: boolean;
 }
 
-export const DEFAULT_READER_PREFS: ReaderPrefs = { mode: 'single', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false };
+export const DEFAULT_READER_PREFS: ReaderPrefs = { mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false };
 
 export const PREFS_KEY = 'pullwave.manga.reader';
 export const PREFS_BY_MANGA_KEY = 'pullwave.manga.readerByManga';
@@ -52,7 +49,6 @@ function parsePrefs(raw: Record<string, unknown>): ReaderPrefs {
         mode: pick(raw['mode'], READER_MODES, DEFAULT_READER_PREFS.mode),
         direction: pick(raw['direction'], READER_DIRECTIONS, DEFAULT_READER_PREFS.direction),
         scale: pick(raw['scale'], READER_SCALES, DEFAULT_READER_PREFS.scale),
-        background: pick(raw['background'], READER_BACKGROUNDS, DEFAULT_READER_PREFS.background),
         autoScrollSpeed: pickSpeed(raw['autoScrollSpeed'], DEFAULT_READER_PREFS.autoScrollSpeed),
         pageGap: pickGap(raw['pageGap'], DEFAULT_READER_PREFS.pageGap),
         chapterSwitch: typeof raw['chapterSwitch'] === 'boolean' ? raw['chapterSwitch'] : DEFAULT_READER_PREFS.chapterSwitch,

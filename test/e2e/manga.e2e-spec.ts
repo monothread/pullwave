@@ -3475,7 +3475,8 @@ test.describe('manga section', () => {
         const low = box.height * 0.6;
         await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
         await expect(reader.getByLabel('Reading mode')).toBeVisible();
-        await reader.getByLabel('Background').selectOption('gray');
+        await expect(reader.getByLabel('Background')).toHaveCount(0);
+        await reader.getByLabel('Page size').selectOption('height');
         await expect(reader.getByLabel('Reading mode')).toBeVisible();
         await stage.click({ position: { x: box.width * 0.95, y: low } });
         await expect(reader.getByLabel('Reading mode')).toHaveCount(0);
@@ -3486,6 +3487,55 @@ test.describe('manga section', () => {
         await session.page.keyboard.press('Escape');
         await expect(reader.getByLabel('Reading mode')).toHaveCount(0);
         await expect(reader).toBeVisible();
+    });
+
+    test('paints the reader stage and scroll area with the active theme background, ignoring legacy stored background', async () => {
+        fake.pagesArePicture = true;
+        session = await launch({ themeFamily: 'default', themeMode: 'dark' });
+        await session.page.evaluate(() => {
+            window.localStorage.setItem('pullwave.manga.reader', JSON.stringify({ mode: 'single', background: 'white' }));
+            window.localStorage.setItem('pullwave.manga.readerByManga', JSON.stringify({ 'One Piece': { mode: 'single', background: 'gray' } }));
+        });
+        await openManga(session.page);
+        await installExtension(session.page);
+        await openOnePieceInLibrary(session.page);
+        await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
+        const reader = session.page.getByRole('region', { name: 'Reader' });
+        const stage = reader.getByTestId('reader-stage');
+        await expect(stage).toBeVisible();
+        await expect.poll(async () => {
+            return stage.evaluate((element) => {
+                return getComputedStyle(element).backgroundColor;
+            });
+        }).toBe('rgb(22, 24, 29)');
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByLabel('Reading mode').selectOption('webtoon');
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        const scroll = reader.getByTestId('reader-scroll');
+        await expect(scroll).toBeVisible();
+        await expect.poll(async () => {
+            return scroll.evaluate((element) => {
+                return getComputedStyle(element).backgroundColor;
+            });
+        }).toBe('rgb(22, 24, 29)');
+        await session.page.getByRole('button', { name: 'SETTINGS (GLOBAL)', exact: true }).click();
+        await session.page.getByLabel('Light or dark mode').selectOption('light');
+        await session.page.getByRole('button', { name: 'MANGA', exact: true }).click();
+        await expect(scroll).toBeVisible();
+        await expect.poll(async () => {
+            return scroll.evaluate((element) => {
+                return getComputedStyle(element).backgroundColor;
+            });
+        }).toBe('rgb(243, 244, 247)');
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByLabel('Reading mode').selectOption('single');
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await expect(stage).toBeVisible();
+        await expect.poll(async () => {
+            return stage.evaluate((element) => {
+                return getComputedStyle(element).backgroundColor;
+            });
+        }).toBe('rgb(243, 244, 247)');
     });
 
     test('keeps what was set for each manga: a manga in the webtoon mode stays so after the reader is opened for the same manga again', async () => {

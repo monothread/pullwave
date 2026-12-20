@@ -36,14 +36,14 @@ beforeEach(() => {
 
 describe('reader preferences', () => {
     it('start from the defaults', () => {
-        expect(loadReaderPrefs()).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
-        expect(DEFAULT_READER_PREFS).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        expect(loadReaderPrefs()).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        expect(DEFAULT_READER_PREFS).toEqual({ mode: 'single', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
     });
 
     it('are kept and read back', () => {
-        saveReaderPrefs({ mode: 'webtoon', direction: 'rtl', scale: 'width', background: 'black', autoScrollSpeed: 150, pageGap: 0, chapterSwitch: false, twoPages: true });
-        expect(window.localStorage.getItem(PREFS_KEY)).toBe('{"mode":"webtoon","direction":"rtl","scale":"width","background":"black","autoScrollSpeed":150,"pageGap":0,"chapterSwitch":false,"twoPages":true}');
-        expect(loadReaderPrefs()).toEqual({ mode: 'webtoon', direction: 'rtl', scale: 'width', background: 'black', autoScrollSpeed: 150, pageGap: 0, chapterSwitch: false, twoPages: true });
+        saveReaderPrefs({ mode: 'webtoon', direction: 'rtl', scale: 'width', autoScrollSpeed: 150, pageGap: 0, chapterSwitch: false, twoPages: true });
+        expect(window.localStorage.getItem(PREFS_KEY)).toBe('{"mode":"webtoon","direction":"rtl","scale":"width","autoScrollSpeed":150,"pageGap":0,"chapterSwitch":false,"twoPages":true}');
+        expect(loadReaderPrefs()).toEqual({ mode: 'webtoon', direction: 'rtl', scale: 'width', autoScrollSpeed: 150, pageGap: 0, chapterSwitch: false, twoPages: true });
     });
 
     it('have two pages side by side off by default, and keep it as it was saved', () => {
@@ -61,8 +61,19 @@ describe('reader preferences', () => {
     });
 
     it('fall back to the default for each value that is not valid', () => {
-        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: 'vertical', direction: 'up', scale: 5, background: null, autoScrollSpeed: 'fast', pageGap: 'wide' }));
-        expect(loadReaderPrefs()).toEqual({ mode: 'vertical', direction: 'ltr', scale: 'width', background: 'dark', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: 'vertical', direction: 'up', scale: 5, autoScrollSpeed: 'fast', pageGap: 'wide' }));
+        expect(loadReaderPrefs()).toEqual({ mode: 'vertical', direction: 'ltr', scale: 'width', autoScrollSpeed: 80, pageGap: 8, chapterSwitch: true, twoPages: false });
+    });
+
+    it('ignores a legacy background field saved in storage and strips it when saved again', () => {
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: 'single', direction: 'rtl', scale: 'height', background: 'gray', autoScrollSpeed: 90, pageGap: 12, chapterSwitch: false, twoPages: true }));
+        const loaded = loadReaderPrefs();
+        expect(loaded).toEqual({ mode: 'single', direction: 'rtl', scale: 'height', autoScrollSpeed: 90, pageGap: 12, chapterSwitch: false, twoPages: true });
+        expect('background' in loaded).toBe(false);
+        saveReaderPrefs(loaded);
+        const saved = JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}') as Record<string, unknown>;
+        expect(saved).toEqual({ mode: 'single', direction: 'rtl', scale: 'height', autoScrollSpeed: 90, pageGap: 12, chapterSwitch: false, twoPages: true });
+        expect('background' in saved).toBe(false);
     });
 
     it.each([
@@ -351,7 +362,7 @@ describe('the chapter and the page each manga was last read on', () => {
 
 describe('reader preferences of each manga', () => {
     const webtoon = { ...DEFAULT_READER_PREFS, mode: 'webtoon' as const, direction: 'rtl' as const, twoPages: true };
-    const single = { ...DEFAULT_READER_PREFS, mode: 'single' as const, background: 'black' as const };
+    const single = { ...DEFAULT_READER_PREFS, mode: 'single' as const, scale: 'height' as const };
 
     it('are the ones chosen last for a manga that has none, and the defaults when nothing was ever chosen', () => {
         expect(loadReaderPrefs('One Piece')).toEqual(DEFAULT_READER_PREFS);
@@ -395,6 +406,17 @@ describe('reader preferences of each manga', () => {
     it('fall back to the default for each value of a manga that is not valid', () => {
         window.localStorage.setItem(PREFS_BY_MANGA_KEY, JSON.stringify({ 'One Piece': { mode: 'sideways', direction: 'rtl', scale: 9, twoPages: 'yes', pageGap: 400 } }));
         expect(loadReaderPrefs('One Piece')).toEqual({ ...DEFAULT_READER_PREFS, direction: 'rtl', pageGap: 100 });
+    });
+
+    it('ignores a legacy background field of a manga and strips it when saved again', () => {
+        window.localStorage.setItem(PREFS_BY_MANGA_KEY, JSON.stringify({ 'One Piece': { ...webtoon, background: 'black' } }));
+        const loaded = loadReaderPrefs('One Piece');
+        expect(loaded).toEqual(webtoon);
+        expect('background' in loaded).toBe(false);
+        saveReaderPrefs(loaded, 'One Piece');
+        const kept = JSON.parse(window.localStorage.getItem(PREFS_BY_MANGA_KEY) ?? '{}') as Record<string, Record<string, unknown>>;
+        expect(kept['One Piece']).toEqual(webtoon);
+        expect('background' in (kept['One Piece'] ?? {})).toBe(false);
     });
 
     it.each([['not json'], ['null'], ['[1,2]'], ['5'], ['{"One Piece":"webtoon"}'], ['{"One Piece":null}'], ['{"One Piece":[1]}']])('read the shared ones when the storage of the mangas holds %s', (stored) => {

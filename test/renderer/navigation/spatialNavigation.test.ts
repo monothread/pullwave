@@ -199,7 +199,7 @@ describe('arrowsAreOwned', () => {
 
     it('is true while the reader is open', () => {
         const reader = document.createElement('section');
-        reader.className = 'manga__reader reader reader--dark';
+        reader.className = 'manga__reader reader';
         document.body.appendChild(reader);
         expect(arrowsAreOwned()).toBe(true);
     });
