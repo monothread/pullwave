@@ -1223,6 +1223,7 @@ export const zh: Messages = {
     'manga.translate.translated': '已翻译',
     'manga.translate.showOriginal': '显示原文',
     'manga.translate.showTranslation': '显示译文',
+    'manga.translate.languageSelect': '译文语言',
     'manga.translate.confirm.title': '将本章翻译成 {language}？',
     'manga.translate.confirm.message': '含有文字的页面会发送给 {provider}，模型为 {model}，可能会产生费用。模型必须支持图片。原始页面不会被改动。首次使用时会下载 11 MB 的对话框检测器。',
     'manga.translate.done': '本章已翻译。',

@@ -1224,6 +1224,7 @@ export const ja: Messages = {
     'manga.translate.translated': '翻訳済み',
     'manga.translate.showOriginal': '原文を表示',
     'manga.translate.showTranslation': '翻訳を表示',
+    'manga.translate.languageSelect': '翻訳の言語',
     'manga.translate.confirm.title': 'このチャプターを {language} に翻訳しますか？',
     'manga.translate.confirm.message': '文字のあるページは {provider}（モデル: {model}）に送信され、料金がかかる場合があります。画像に対応したモデルが必要です。元のページは変更されません。初回は 11 MB の吹き出し検出モデルをダウンロードします。',
     'manga.translate.done': 'チャプターを翻訳しました。',

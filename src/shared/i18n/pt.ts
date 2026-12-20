@@ -1229,6 +1229,7 @@ export const pt: Messages = {
     'manga.translate.translated': 'TRADUZIDO',
     'manga.translate.showOriginal': 'VER ORIGINAL',
     'manga.translate.showTranslation': 'VER TRADUÇÃO',
+    'manga.translate.languageSelect': 'Idioma da tradução',
     'manga.translate.confirm.title': 'Traduzir este capítulo para {language}?',
     'manga.translate.confirm.message': 'As páginas com texto são enviadas para {provider}, modelo {model}, que pode cobrar por elas. O modelo precisa aceitar imagens. As páginas originais não são alteradas. Na primeira vez, é baixado um detector de balões de 11 MB.',
     'manga.translate.done': 'O capítulo foi traduzido.',

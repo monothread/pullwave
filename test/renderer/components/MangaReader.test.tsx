@@ -3479,6 +3479,7 @@ describe('MangaReader the translation of the chapter', () => {
         expect(picture).toHaveAttribute('src', TRANSLATED);
         expect(picture).toHaveClass('reader__img--translated');
         expect(picture.style.backgroundImage).toBe(`url("${LOCAL[0] as string}")`);
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         await user.click(screen.getByRole('button', { name: 'SHOW ORIGINAL' }));
         expect(screen.getByRole('img')).toBe(picture);
         expect(picture).toHaveAttribute('src', LOCAL[0]);
@@ -3514,11 +3515,15 @@ describe('MangaReader the translation of the chapter', () => {
         expect(shownPage()).toBe(TRANSLATED);
     });
 
-    it('keeps the buttons of the translation right before the number of the page', () => {
+    it('places the translation controls inside reader settings and hides them when closed', async () => {
+        const user = userEvent.setup();
         useMangaStore.setState({ translations: [{ chapterId: 8, language: 'English', pages: [{ index: 0, savedAt: 5 }], complete: false }] });
         open({ pages: LOCAL, local: true });
         render(<MangaReader />);
+        expect(screen.queryByTestId('reader-translation')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         const group = screen.getByTestId('reader-translation');
+        expect(group.closest('.reader__settings')).not.toBeNull();
         expect(
             within(group)
                 .getAllByRole('button')
@@ -3526,19 +3531,91 @@ describe('MangaReader the translation of the chapter', () => {
                     return button.textContent;
                 })
         ).toEqual(['SHOW ORIGINAL', 'CONTINUE TRANSLATION']);
-        expect(group.nextElementSibling).toHaveTextContent(/^1 \/ 2$/);
-        expect(group.previousElementSibling).toHaveTextContent('One Piece · Chapter 2');
+        expect(screen.queryByLabelText('Translation language')).not.toBeInTheDocument();
     });
 
-    it('offers to translate only a chapter that is on the disk', () => {
+    it('shows the translation progress pill in the bar while translating even when settings are closed', async () => {
+        const user = userEvent.setup();
+        useMangaStore.setState({
+            translationJobs: [{ chapterId: 8, language: 'English', status: 'running', pagesDone: 3, pageCount: 10, kept: 0, download: null, reason: null }]
+        });
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        const progress = screen.getByTestId('reader-translation-progress');
+        expect(progress.closest('.reader__settings')).toBeNull();
+        expect(within(progress).getByRole('progressbar')).toHaveTextContent('3 of 10 pages');
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        expect(screen.getAllByRole('progressbar', { name: /Chapter 2/ })).toHaveLength(1);
+    });
+
+    it('shows an available translation in another language while keeping TRANSLATE on the target language', async () => {
+        const user = userEvent.setup();
+        useMangaStore.setState({
+            translations: [{ chapterId: 8, language: 'Portuguese (Brazil)', pages: [{ index: 0, savedAt: 5 }], complete: false }]
+        });
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        expect(screen.getByRole('img')).toHaveAttribute('src', 'pullwave-manga://translation/8/Portuguese%20(Brazil)/0?v=5');
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        expect(screen.getByRole('button', { name: 'SHOW ORIGINAL' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('Translation language')).not.toBeInTheDocument();
+    });
+
+    it('lets the user switch between multiple available translation languages inside reader settings and re-enables display', async () => {
+        const user = userEvent.setup();
+        useMangaStore.setState({
+            translations: [
+                { chapterId: 8, language: 'Portuguese (Brazil)', pages: [{ index: 0, savedAt: 10 }], complete: false },
+                { chapterId: 8, language: 'English', pages: [{ index: 0, savedAt: 5 }], complete: true }
+            ]
+        });
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        expect(screen.getByRole('img')).toHaveAttribute('src', 'pullwave-manga://translation/8/English/0?v=5');
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        await user.click(screen.getByRole('button', { name: 'SHOW ORIGINAL' }));
+        expect(screen.getByRole('img')).toHaveAttribute('src', LOCAL[0]);
+        const selector = screen.getByLabelText('Translation language');
+        expect(selector).toHaveValue('English');
+        expect(
+            within(selector)
+                .getAllByRole('option')
+                .map((option) => {
+                    return option.textContent;
+                })
+        ).toEqual(['English', 'Portuguese (Brazil)']);
+        await user.selectOptions(selector, 'Portuguese (Brazil)');
+        expect(screen.getByRole('img')).toHaveAttribute('src', 'pullwave-manga://translation/8/Portuguese%20(Brazil)/0?v=10');
+        expect(screen.getByRole('button', { name: 'SHOW ORIGINAL' })).toBeInTheDocument();
+    });
+
+    it('keeps reader settings open when dismissing the translate confirm dialog via backdrop click', async () => {
+        const user = userEvent.setup();
+        open({ pages: LOCAL, local: true });
+        render(<MangaReader />);
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+        await user.click(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' }));
+        const dialog = screen.getByRole('dialog');
+        const backdrop = dialog.closest('.modal-backdrop') as HTMLElement;
+        await user.click(backdrop);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' })).toBeInTheDocument();
+    });
+
+    it('offers to translate only a chapter that is on the disk', async () => {
+        const user = userEvent.setup();
         open({ pages: LOCAL, local: true });
         const { unmount } = render(<MangaReader />);
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         expect(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'SHOW ORIGINAL' })).not.toBeInTheDocument();
         unmount();
         open();
         render(<MangaReader />);
+        await user.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
         expect(screen.queryByRole('button', { name: 'TRANSLATE: Chapter 2' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('reader-translation')).not.toBeInTheDocument();
     });
 });
 

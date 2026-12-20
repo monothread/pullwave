@@ -14,9 +14,10 @@ interface MangaTranslateButtonProps {
     sourceId: string | null;
     label: string;
     canRepeat?: boolean;
+    showProgress?: boolean;
 }
 
-export function MangaTranslateButton({ chapterId, sourceId, label, canRepeat = false }: MangaTranslateButtonProps) {
+export function MangaTranslateButton({ chapterId, sourceId, label, canRepeat = false, showProgress = true }: MangaTranslateButtonProps) {
     const t = useTranslator();
     const language = useMangaTranslationTarget();
     const settings = useAppStore((state) => {
@@ -30,7 +31,7 @@ export function MangaTranslateButton({ chapterId, sourceId, label, canRepeat = f
     const needsTranslation = useNeedsTranslation(sourceId);
 
     if (job !== undefined) {
-        return <ChapterTranslationProgress job={job} label={label} />;
+        return showProgress ? <ChapterTranslationProgress job={job} label={label} /> : null;
     }
     const isComplete = translation?.complete === true;
     const isOffered = needsTranslation && (!isComplete || canRepeat);

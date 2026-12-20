@@ -1226,6 +1226,7 @@ export const en = {
     'manga.translate.translated': 'TRANSLATED',
     'manga.translate.showOriginal': 'SHOW ORIGINAL',
     'manga.translate.showTranslation': 'SHOW TRANSLATION',
+    'manga.translate.languageSelect': 'Translation language',
     'manga.translate.confirm.title': 'Translate this chapter into {language}?',
     'manga.translate.confirm.message': 'The pages with text are sent to {provider}, model {model}, which may charge for them. The model has to accept images. The original pages stay as they are. The first time, a balloon detector of 11 MB is downloaded.',
     'manga.translate.done': 'The chapter was translated.',

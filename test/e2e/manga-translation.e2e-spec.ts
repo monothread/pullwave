@@ -181,6 +181,7 @@ async function openChapter(page: Page): Promise<void> {
 }
 
 async function translate(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'READER SETTINGS' }).click();
     await page.getByRole('button', { name: 'TRANSLATE: Romance Dawn' }).click();
     const dialog = page.getByRole('dialog', { name: 'Translate this chapter into Portuguese (Brazil)?' });
     await expect(dialog).toContainText('model fake-vision');
@@ -325,9 +326,9 @@ test.describe('the translation of a manga chapter', () => {
         await expect(picture).toHaveCSS('background-image', 'url("pullwave-manga://page/1/0")');
         await expect(picture).toHaveCSS('background-size', 'contain');
         const translated = await picture.boundingBox();
-        const toggle = await page.getByRole('button', { name: 'SHOW ORIGINAL' }).boundingBox();
-        const number = await page.getByText('1 / 1', { exact: true }).boundingBox();
-        expect(toggle !== null && number !== null && toggle.x + toggle.width <= number.x && Math.abs(toggle.y + toggle.height / 2 - number.y - number.height / 2) < 2).toBe(true);
+        await expect(page.getByRole('button', { name: 'SHOW ORIGINAL' })).toHaveCount(0);
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await expect(page.getByRole('button', { name: 'SHOW ORIGINAL' })).toBeVisible();
         await page.getByRole('button', { name: 'SHOW ORIGINAL' }).click();
         await expect(picture).toHaveAttribute('src', 'pullwave-manga://page/1/0');
         await expect(picture).toHaveCSS('background-image', 'none');
@@ -483,6 +484,7 @@ test.describe('the translation of a manga chapter', () => {
 
         await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'LIBRARY', exact: true }).click();
         await openChapter(page);
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
         await page.getByRole('button', { name: 'TRANSLATE: Romance Dawn' }).click();
         const dialog = page.getByRole('dialog', { name: 'Translate this chapter into French?' });
         await expect(dialog).toContainText('model manga-eyes');
@@ -683,6 +685,7 @@ test.describe('the translation of a manga chapter', () => {
             });
         }).toContain('app__main');
         await page.mouse.move(400, 2);
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
         const button = page.getByRole('button', { name: 'TRANSLATE: Romance Dawn' });
         await button.click();
         const confirm = page.getByRole('dialog').getByRole('button', { name: 'TRANSLATE', exact: true });
@@ -695,6 +698,7 @@ test.describe('the translation of a manga chapter', () => {
         seedLibrary(3);
         const page = await launch();
         await openChapter(page);
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
         await page.getByRole('button', { name: 'TRANSLATE: Romance Dawn' }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'TRANSLATE', exact: true }).focus();
         await page.keyboard.press('Space');
@@ -781,7 +785,9 @@ test.describe('the translation of a manga chapter', () => {
         await expect(translateButton).toHaveCount(0);
         await page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
         await expect(page.getByAltText('Page 1')).toBeVisible();
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
         await expect(translateButton).toHaveCount(0);
+        await page.getByRole('button', { name: 'READER SETTINGS' }).click();
         await page.getByRole('button', { name: '← CLOSE' }).click();
         await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
         await page.getByLabel('Translate the chapters into').selectOption('French');

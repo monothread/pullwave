@@ -1,9 +1,10 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { TranslationLanguage } from '@shared/anime';
 import type { ReadingRecord } from '@shared/manga';
 import { translatedPageUrl } from '@shared/mangaTranslation';
 import { useFxStore } from '../fx/fxStore';
 import { AUTO_SCROLL_RAMP_MS, useAutoScroll } from '../hooks/useAutoScroll';
-import { useChapterTranslation } from '../hooks/useChapterTranslation';
+import { useDisplayChapterTranslation } from '../hooks/useChapterTranslation';
 import { useScrolledDown } from '../hooks/useScrolledDown';
 import { useTranslator } from '../i18n/useTranslator';
 import { playUiSound } from '../sound/uiSound';
@@ -37,6 +38,7 @@ import { buildSpreads, singleSpreads, spreadIndexOf, type Spread } from './reade
 import { clickZone, type ClickZone } from './readerClickZones';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { MangaTranslateButton } from './MangaTranslateButton';
+import { ChapterTranslationProgress } from './ChapterTranslationProgress';
 import { useScrollFraction } from '../hooks/useScrollFraction';
 import { useChapterZones } from '../hooks/useChapterZones';
 import { ReaderChapterZone } from './ReaderChapterZone';
@@ -96,7 +98,9 @@ export function MangaReader() {
         return state.setShowTranslation;
     });
     const localChapterId = reader.status === 'ready' && reader.local ? (reader.chapters[reader.index]?.libraryChapterId ?? null) : null;
-    const { translation } = useChapterTranslation(localChapterId);
+    const [translationChoice, setTranslationChoice] = useState<{ chapterId: number; language: TranslationLanguage } | null>(null);
+    const chosenTranslationLanguage = translationChoice !== null && translationChoice.chapterId === localChapterId ? translationChoice.language : null;
+    const { job: translationJob, translation, available: availableTranslations } = useDisplayChapterTranslation(localChapterId, chosenTranslationLanguage);
     const translatedPages = useMemo(() => {
         if (translation === undefined) {
             return new Map<number, string>();
@@ -666,9 +670,17 @@ export function MangaReader() {
         if (!settingsOpen) {
             return undefined;
         }
+        let modalOpenOnMouseDown = false;
+        const noteMouseDown = (): void => {
+            modalOpenOnMouseDown = document.querySelector(MODAL_SELECTOR) !== null;
+        };
         const closeOutside = (event: Event): void => {
-            const target = event.target as Node | null;
+            const target = event.target instanceof Node ? event.target : null;
             if (target !== null && (settingsRef.current?.contains(target) === true || gearRef.current?.contains(target) === true)) {
+                return;
+            }
+            if (modalOpenOnMouseDown || (target instanceof Element && target.closest(MODAL_SELECTOR) !== null)) {
+                modalOpenOnMouseDown = false;
                 return;
             }
             if (target instanceof Element && target.closest('.reader__page') !== null) {
@@ -678,8 +690,10 @@ export function MangaReader() {
             event.stopPropagation();
             setSettingsOpen(false);
         };
+        document.addEventListener('mousedown', noteMouseDown, true);
         document.addEventListener('click', closeOutside, true);
         return () => {
+            document.removeEventListener('mousedown', noteMouseDown, true);
             document.removeEventListener('click', closeOutside, true);
         };
     }, [settingsOpen]);
@@ -832,20 +846,9 @@ export function MangaReader() {
                     {t('manga.reader.close')}
                 </button>
                 <span className="reader__title history__title">{`${reader.mangaTitle} · ${chapterTitle(chapter.name, chapter.number)}`}</span>
-                {localChapterId !== null && (
-                    <span className="job__actions" data-testid="reader-translation">
-                        {translatedPages.size > 0 && (
-                            <button
-                                type="button"
-                                className="btn btn--small"
-                                onClick={() => {
-                                    setShowTranslation(!showTranslation);
-                                }}
-                            >
-                                {t(showTranslation ? 'manga.translate.showOriginal' : 'manga.translate.showTranslation')}
-                            </button>
-                        )}
-                        <MangaTranslateButton chapterId={localChapterId} sourceId={reader.manga?.sourceId ?? null} label={chapterTitle(chapter.name, chapter.number)} />
+                {localChapterId !== null && translationJob !== undefined && (
+                    <span className="job__actions" data-testid="reader-translation-progress">
+                        <ChapterTranslationProgress job={translationJob} label={chapterTitle(chapter.name, chapter.number)} />
                     </span>
                 )}
                 {reader.status === 'ready' && total > 0 && (
@@ -985,6 +988,53 @@ export function MangaReader() {
                             changePrefs({ autoScrollSpeed: Math.min(MAX_AUTO_SCROLL_SPEED, Math.max(MIN_AUTO_SCROLL_SPEED, Math.round(autoScrollSpeed))) });
                         }}
                     />
+                    {localChapterId !== null && (
+                        <div className="reader__settings-translation" data-testid="reader-translation">
+                            {translatedPages.size > 0 && (
+                                <button
+                                    type="button"
+                                    className="btn btn--small"
+                                    onClick={() => {
+                                        setShowTranslation(!showTranslation);
+                                    }}
+                                >
+                                    {t(showTranslation ? 'manga.translate.showOriginal' : 'manga.translate.showTranslation')}
+                                </button>
+                            )}
+                            {availableTranslations.length > 1 && translation !== undefined && (
+                                <select
+                                    className="input reader__translation-select"
+                                    aria-label={t('manga.translate.languageSelect')}
+                                    value={translation.language}
+                                    onChange={(event) => {
+                                        const picked = availableTranslations.find((item) => {
+                                            return item.language === event.target.value;
+                                        });
+                                        if (picked !== undefined) {
+                                            setTranslationChoice({ chapterId: localChapterId, language: picked.language });
+                                            if (!showTranslation) {
+                                                setShowTranslation(true);
+                                            }
+                                        }
+                                    }}
+                                >
+                                    {availableTranslations.map((item) => {
+                                        return (
+                                            <option key={item.language} value={item.language}>
+                                                {item.language}
+                                            </option>
+                                        );
+                                    })}
+                                </select>
+                            )}
+                            <MangaTranslateButton
+                                chapterId={localChapterId}
+                                sourceId={reader.manga?.sourceId ?? null}
+                                label={chapterTitle(chapter.name, chapter.number)}
+                                showProgress={false}
+                            />
+                        </div>
+                    )}
                 </div>
             )}
             </header>

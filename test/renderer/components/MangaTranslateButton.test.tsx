@@ -82,6 +82,17 @@ describe('MangaTranslateButton', () => {
         expect(screen.getByRole('progressbar', { name: 'Translation of Chapter 2' })).toHaveTextContent(/^WAITING$/);
     });
 
+    it('hides the progress card when showProgress is false while keeping buttons when idle', () => {
+        useMangaStore.setState({ translationJobs: [JOB] });
+        const { rerender } = render(<MangaTranslateButton chapterId={8} sourceId="123" label="Chapter 2" showProgress={false} />);
+        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+
+        useMangaStore.setState({ translationJobs: [] });
+        rerender(<MangaTranslateButton chapterId={8} sourceId="123" label="Chapter 2" showProgress={false} />);
+        expect(screen.getByRole('button', { name: 'TRANSLATE: Chapter 2' })).toBeInTheDocument();
+    });
+
     it('offers to translate again a chapter whose translation failed', () => {
         useMangaStore.setState({ translationJobs: [{ ...JOB, status: 'error', reason: 'disk' }] });
         show();
