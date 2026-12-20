@@ -235,15 +235,15 @@ describe('the GPU-only effects on active progress bars', () => {
         expect(stripes?.body).not.toMatch(/background-position|width|box-shadow|filter|clip-path/);
     });
 
-    it('draws a download that grows as a still gradient of the two colours of the theme with a GPU shimmer over active bars', () => {
+    it('draws a download that grows with the sliding Cloudflare gradient on ::before and keeps shimmer for verify', () => {
         expect(styleOf(cyberpunk, PLAIN_BAR)).toEqual({ background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 50%, var(--cyan))', 'background-size': '100% 100%' });
-        const shimmerSelector = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::after";
-        expect(styleOf(cyberpunk, shimmerSelector)).toMatchObject({
-            content: "''",
-            position: 'absolute',
-            inset: '0',
-            'pointer-events': 'none',
-            animation: 'progress-shimmer 2s ease-in-out infinite'
+        const plainSelector = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar";
+        expect(styleOf(cyberpunk, plainSelector)).toEqual({ background: 'transparent' });
+        expect(styleOf(cyberpunk, `${plainSelector}::before`)).toMatchObject({
+            '--bar-stripe-shift': '160px',
+            '--bar-stripe-duration': '1.4s',
+            background: 'linear-gradient(90deg, var(--cyan), var(--magenta) 35%, color-mix(in srgb, var(--magenta) 80%, white) 50%, var(--magenta) 65%, var(--cyan))',
+            'background-size': '160px 100%'
         });
         expect(styleOf(cyberpunk, '.progress--verify .progress__bar::after')).toMatchObject({
             content: "''",
@@ -254,10 +254,21 @@ describe('the GPU-only effects on active progress bars', () => {
         });
     });
 
-    it('slides live, waiting, processing, saving, merging and cloudflare patterns on a ::before layer using transform', () => {
+    it('slides live, waiting, processing, saving, merging, cloudflare and plain patterns on a ::before layer using transform', () => {
         const indeterminate = ':is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare)';
+        const plainBefore = ".progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::before";
         expect(styleOf(cyberpunk, `${indeterminate} .progress__bar`)).toEqual({ width: '100%', background: 'transparent' });
         expect(styleOf(cyberpunk, `${indeterminate} .progress__bar::before`)).toEqual({
+            content: "''",
+            position: 'absolute',
+            top: '0',
+            bottom: '0',
+            left: '0',
+            width: 'calc(100% + var(--bar-stripe-shift))',
+            'pointer-events': 'none',
+            animation: 'progress-stripes var(--bar-stripe-duration, 1s) linear infinite'
+        });
+        expect(styleOf(cyberpunk, plainBefore)).toMatchObject({
             content: "''",
             position: 'absolute',
             top: '0',
@@ -293,13 +304,20 @@ describe('the GPU-only effects on active progress bars', () => {
         expect(styleOf(cyberpunk, '.progress--waiting .progress__bar')['opacity']).toBe('0.9');
     });
 
-    it('keeps done, error, paused, cancelled and paused or hidden player bars still with no shimmer or sliding stripes', () => {
+    it('keeps done, error, paused, cancelled and paused or hidden player bars still with no shimmer or sliding motion', () => {
         expect(styleOf(cyberpunk, ":is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done, .player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::after")).toEqual({
             content: 'none',
             animation: 'none'
         });
-        expect(styleOf(cyberpunk, ':is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done) .progress .progress__bar::before')).toEqual({
+        expect(styleOf(cyberpunk, ':is(.job--done, .job--error, .download-hero--done) .progress .progress__bar::before')).toEqual({
+            content: 'none',
             animation: 'none'
+        });
+        expect(styleOf(cyberpunk, ':is(.job--paused, .job--cancelled) .progress .progress__bar::before')).toEqual({
+            animation: 'none'
+        });
+        expect(styleOf(cyberpunk, ":is(.player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::before")).toEqual({
+            'animation-play-state': 'paused'
         });
         expect(styleOf(cyberpunk, '.job--done .progress .progress__bar')).toEqual({ background: 'var(--green)' });
         expect(styleOf(cyberpunk, '.job--error .progress .progress__bar')).toEqual({ background: 'var(--red)' });

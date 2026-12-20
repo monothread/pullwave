@@ -665,7 +665,6 @@ body::after {
     to { transform: translateX(0); }
 }
 
-.progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::after,
 .progress--verify .progress__bar::after {
     content: '';
     position: absolute;
@@ -675,12 +674,17 @@ body::after {
     animation: progress-shimmer 2s ease-in-out infinite;
 }
 
+.progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar {
+    background: transparent;
+}
+
 :is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare) .progress__bar {
     width: 100%;
     background: transparent;
 }
 
-:is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare) .progress__bar::before {
+:is(.progress--live, .progress--waiting, .progress--processing, .progress--saving, .progress--merging, .progress--cloudflare) .progress__bar::before,
+.progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::before {
     content: '';
     position: absolute;
     top: 0;
@@ -689,6 +693,13 @@ body::after {
     width: calc(100% + var(--bar-stripe-shift));
     pointer-events: none;
     animation: progress-stripes var(--bar-stripe-duration, 1s) linear infinite;
+}
+
+.progress:where(:not([class*='progress--']):not(.reader__progress):not(.reader__zone-bar)) .progress__bar::before {
+    --bar-stripe-shift: 160px;
+    --bar-stripe-duration: 1.4s;
+    background: linear-gradient(90deg, var(--cyan), var(--magenta) 35%, color-mix(in srgb, var(--magenta) 80%, white) 50%, var(--magenta) 65%, var(--cyan));
+    background-size: 160px 100%;
 }
 
 .progress--live .progress__bar::before {
@@ -758,8 +769,17 @@ body::after {
     animation: none;
 }
 
-:is(.job--done, .job--error, .job--paused, .job--cancelled, .download-hero--done) .progress .progress__bar::before {
+:is(.job--done, .job--error, .download-hero--done) .progress .progress__bar::before {
+    content: none;
     animation: none;
+}
+
+:is(.job--paused, .job--cancelled) .progress .progress__bar::before {
+    animation: none;
+}
+
+:is(.player__controls[data-playing='false'], .player__controls[data-hidden='true']) .progress .progress__bar::before {
+    animation-play-state: paused;
 }
 
 .player__range { box-shadow: 0 0 3px var(--cyan), 0 0 10px var(--cyan), 0 0 20px color-mix(in srgb, var(--cyan) 60%, transparent); }

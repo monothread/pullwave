@@ -51,8 +51,8 @@ interface BarProbe {
 }
 
 const BARS = ['plain', 'live', 'verify', 'waiting', 'processing', 'saving', 'merging', 'cloudflare', 'done', 'error', 'paused', 'cancelled'] as const;
-const SHIMMER_BARS = new Set<string>(['plain', 'verify']);
-const STRIPE_BARS = new Set<string>(['live', 'waiting', 'processing', 'saving', 'merging', 'cloudflare']);
+const SHIMMER_BARS = new Set<string>(['verify']);
+const STRIPE_BARS = new Set<string>(['plain', 'live', 'waiting', 'processing', 'saving', 'merging', 'cloudflare']);
 const IGNORED_KEYFRAME_KEYS = ['offset', 'computedOffset', 'easing', 'composite'];
 
 interface TimelineProbe {
@@ -221,6 +221,7 @@ async function probeBars(target: Page): Promise<Probes> {
                 animation: getComputedStyle(bar).animationName,
                 layersOver,
                 pseudoAnimation: layersOver[0] === undefined ? 'none' : getComputedStyle(bar, layersOver[0]).animationName,
+                playState: layersOver[0] === undefined ? 'none' : getComputedStyle(bar, layersOver[0]).animationPlayState,
                 animatedProperties: animatedPropertiesFor(bar)
             };
         };
@@ -250,7 +251,7 @@ for (const theme of THEMES) {
             const probes = await probeBars(page);
             BARS.forEach((kind) => {
                 const bar = probes.bars[kind];
-                const expectedLayers = SHIMMER_BARS.has(kind) ? ['::after'] : STRIPE_BARS.has(kind) ? ['::before'] : [];
+                const expectedLayers = SHIMMER_BARS.has(kind) ? ['::after'] : STRIPE_BARS.has(kind) || kind === 'paused' || kind === 'cancelled' ? ['::before'] : [];
                 const expectedPseudoAnimation = SHIMMER_BARS.has(kind) ? 'progress-shimmer' : STRIPE_BARS.has(kind) ? 'progress-stripes' : 'none';
                 const expectedProperties = SHIMMER_BARS.has(kind) ? ['opacity', 'transform'] : STRIPE_BARS.has(kind) ? ['transform'] : [];
                 expect({ ...bar, boxShadow: '', glow: false }, kind).toEqual({
@@ -277,7 +278,7 @@ for (const theme of THEMES) {
             expect(probes.loops).toBe(SHIMMER_BARS.size + STRIPE_BARS.size + 1);
         });
 
-        test('the reader bar stays still, the player timeline shimmers only while playing and visible, and the volume keeps its still glow', async () => {
+        test('the reader bar stays still, the player timeline slides only while playing and visible, and the volume keeps its still glow', async () => {
             const probes = await probeBars(page);
             expect(probes.reader).toEqual({ animation: 'none', layersOver: [] });
             expect(probes.timeline).toEqual({
@@ -285,13 +286,13 @@ for (const theme of THEMES) {
                 sliderShadow: 'none',
                 clip: 'inset(-40px -40px -40px 0px)',
                 animation: 'none',
-                layersOver: ['::after'],
-                pseudoAnimation: 'progress-shimmer',
-                animatedProperties: ['opacity', 'transform'],
+                layersOver: ['::before'],
+                pseudoAnimation: 'progress-stripes',
+                animatedProperties: ['transform'],
                 buffered: { height: 12, trackInside: 12 }
             });
-            expect(probes.timelinePaused).toEqual({ animation: 'none', layersOver: [], pseudoAnimation: 'none', animatedProperties: [] });
-            expect(probes.timelineHidden).toEqual({ animation: 'none', layersOver: [], pseudoAnimation: 'none', animatedProperties: [] });
+            expect(probes.timelinePaused).toEqual({ animation: 'none', layersOver: ['::before'], pseudoAnimation: 'progress-stripes', playState: 'paused', animatedProperties: ['transform'] });
+            expect(probes.timelineHidden).toEqual({ animation: 'none', layersOver: ['::before'], pseudoAnimation: 'progress-stripes', playState: 'paused', animatedProperties: ['transform'] });
             expect(probes.volume).toEqual({ layers: 3, glow: true });
         });
 
@@ -299,9 +300,9 @@ for (const theme of THEMES) {
             await page.emulateMedia({ reducedMotion: 'reduce' });
             const probes = await probeBars(page);
             expect(probes.loops).toBe(0);
-            expect([probes.timeline.layersOver, probes.timeline.pseudoAnimation]).toEqual([[], 'none']);
+            expect([probes.timeline.layersOver, probes.timeline.pseudoAnimation]).toEqual([['::before'], 'none']);
             BARS.forEach((kind) => {
-                const expectedLayers = STRIPE_BARS.has(kind) ? ['::before'] : [];
+                const expectedLayers = STRIPE_BARS.has(kind) || kind === 'paused' || kind === 'cancelled' ? ['::before'] : [];
                 expect([probes.bars[kind].animation, probes.bars[kind].moves, probes.bars[kind].pseudoAnimation, probes.bars[kind].layersOver], kind).toEqual(['none', false, 'none', expectedLayers]);
             });
         });

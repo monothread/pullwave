@@ -318,8 +318,8 @@ test('active download bars and playing player timelines shimmer while reader, pa
         ].join('');
         document.body.append(host);
         const headOf = (selector: string) => {
-            const style = getComputedStyle(document.querySelector(`${selector} .progress__bar`) as Element, '::after');
-            return { content: style.content, animation: style.animationName };
+            const style = getComputedStyle(document.querySelector(`${selector} .progress__bar`) as Element, '::before');
+            return { content: style.content, animation: style.animationName, playState: style.animationPlayState };
         };
         const result = {
             download: headOf('#probe-download'),
@@ -332,10 +332,10 @@ test('active download bars and playing player timelines shimmer while reader, pa
         return result;
     });
     expect(heads).toEqual({
-        download: { content: '""', animation: 'progress-shimmer' },
-        reader: { content: 'none', animation: 'none' },
-        playerPlaying: { content: '""', animation: 'progress-shimmer' },
-        playerPaused: { content: 'none', animation: 'none' },
-        playerHidden: { content: 'none', animation: 'none' }
+        download: { content: '""', animation: 'progress-stripes', playState: 'running' },
+        reader: { content: 'none', animation: 'none', playState: 'running' },
+        playerPlaying: { content: '""', animation: 'progress-stripes', playState: 'running' },
+        playerPaused: { content: '""', animation: 'progress-stripes', playState: 'paused' },
+        playerHidden: { content: '""', animation: 'progress-stripes', playState: 'paused' }
     });
 });
