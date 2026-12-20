@@ -1486,7 +1486,7 @@ body::after {
     .app__main:fullscreen .reader__scroll--webtoon { width: 100%; }
 }
 .reader__zone { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 16px; text-align: center; border: 1px dashed var(--line); color: var(--muted); }
-.reader__stage > .reader__zone { width: 100%; min-height: calc(40vh / var(--ui-zoom, 1)); }
+.reader__stage > .reader__zone { width: 100%; min-height: calc(40vh / var(--ui-zoom, 1)); border: 0; }
 .reader__zone-label { color: var(--cyan); font-size: 12px; letter-spacing: 2px; }
 .reader__zone-title { color: var(--text); font-size: 18px; overflow-wrap: anywhere; }
 .reader__zone-hint, .reader__zone-none { margin: 0; font-size: 12px; line-height: 1.45; max-width: 420px; }

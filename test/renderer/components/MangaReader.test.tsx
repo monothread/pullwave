@@ -3070,6 +3070,29 @@ describe('MangaReader: a chapter read to its end', () => {
         render(<MangaReader />);
         expect(useFxStore.getState().celebrations).toBe(0);
     });
+
+    it('is stamped and celebrated once when advancing past a single-page chapter', () => {
+        open({ pages: [PAGES[0]!] });
+        const { unmount } = render(<MangaReader />);
+        expect(screen.getByText('1 / 1')).toBeInTheDocument();
+        expect(stamp()).toBeNull();
+        expect(useFxStore.getState().celebrations).toBe(0);
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        expect(stamp()).toHaveTextContent('CHAPTER COMPLETE');
+        expect(useFxStore.getState().celebrations).toBe(1);
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(useFxStore.getState().celebrations).toBe(1);
+        unmount();
+        useFxStore.setState({ celebrations: 0 });
+        open({ pages: [PAGES[0]!], entry: 'end' });
+        render(<MangaReader />);
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+        expect(screen.getByTestId('reader-zone-end')).toBeInTheDocument();
+        expect(stamp()).toBeNull();
+        expect(useFxStore.getState().celebrations).toBe(0);
+    });
 });
 
 describe('MangaReader: the scroll shows what it does', () => {

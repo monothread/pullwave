@@ -439,7 +439,11 @@ export function MangaReader() {
         }
     });
 
-    const reachedEnd = reader.status === 'ready' && total > 0 && reader.entry !== 'end' && (continuous ? zones.end >= CHAPTER_END_ZONE_SHARE : lastShown >= total - 1 && turn.direction === 'forward');
+    const reachedEnd =
+        reader.status === 'ready' &&
+        total > 0 &&
+        reader.entry !== 'end' &&
+        (continuous ? zones.end >= CHAPTER_END_ZONE_SHARE : edgeZone === 'end' || (lastShown >= total - 1 && turn.direction === 'forward'));
     const [celebratedKey, setCelebratedKey] = useState('');
     if (celebratedKey !== key && (reachedEnd || celebratedKey !== '')) {
         setCelebratedKey(reachedEnd ? key : '');
