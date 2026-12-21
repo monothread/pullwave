@@ -1466,22 +1466,21 @@ body::after {
 .reader__auto { height: 44px; display: inline-flex; align-items: center; justify-content: center; }
 .reader__top { width: 44px; height: 44px; padding: 0; font-size: 22px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
 .reader__stage, .reader__scroll { position: relative; display: flex; flex-direction: column; align-items: center; min-height: calc(40vh / var(--ui-zoom, 1)); padding: 8px; border: 1px solid var(--line); background: var(--bg); }
-.reader__stage { cursor: pointer; justify-content: center; }
+.reader__stage { cursor: pointer; justify-content: center; overflow-x: clip; }
 .reader__scroll { gap: 8px; }
 .reader__scroll--webtoon { gap: 0; padding: 0; width: min(100%, 938px); margin-inline: auto; box-sizing: border-box; }
 .reader__img { display: block; }
 .reader__stage--width .reader__img { width: 100%; height: auto; }
 .reader__stage--height .reader__img { height: calc(100vh / var(--ui-zoom, 1) - 160px); width: auto; max-width: 100%; object-fit: contain; }
 .reader__stage--screen .reader__img { max-width: 100%; max-height: calc(100vh / var(--ui-zoom, 1) - 160px); width: auto; height: auto; object-fit: contain; }
-.reader__stage--original .reader__img { max-width: none; width: auto; height: auto; }
-.reader__stage--original { overflow: auto; align-items: safe center; }
+.reader__stage--original .reader__img { max-width: 100%; width: auto; height: auto; object-fit: contain; }
 .reader__img--translated { background-position: center; background-size: contain; background-repeat: no-repeat; }
 .reader__spread { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; }
 .reader__spread[data-direction='rtl'] { flex-direction: row-reverse; }
 .reader__spread--pair .reader__img { min-width: 0; }
 .reader__spread--pair .reader__slot--pending { flex: 1 1 0; width: auto; min-width: 0; }
 .reader__stage--width .reader__spread--pair .reader__img { width: calc(50% - 2px); max-width: none; }
-.reader__stage--height .reader__spread--pair .reader__img, .reader__stage--screen .reader__spread--pair .reader__img { max-width: calc(50% - 2px); }
+.reader__stage--height .reader__spread--pair .reader__img, .reader__stage--screen .reader__spread--pair .reader__img, .reader__stage--original .reader__spread--pair .reader__img { max-width: calc(50% - 2px); }
 .reader__failed { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px; }
 .reader__slot { display: contents; }
 .reader__slot--pending { position: relative; display: block; width: 100%; }
@@ -1515,9 +1514,9 @@ body::after {
 .reader__flow { display: flex; flex-direction: column; gap: 8px; }
 .app__main:fullscreen { background: var(--bg); }
 @media (orientation: portrait) {
-    .app__main:fullscreen:has(.reader__scroll) { padding-inline: 0; }
-    .app__main:fullscreen:has(.reader__scroll) .reader__bar { padding-inline: 12px; }
-    .app__main:fullscreen .reader__scroll { padding-inline: 0; border-inline-width: 0; }
+    .app__main:fullscreen:has(.reader__scroll, .reader__stage) { padding-inline: 0; }
+    .app__main:fullscreen:has(.reader__scroll, .reader__stage) .reader__bar { padding-inline: 12px; }
+    .app__main:fullscreen :is(.reader__scroll, .reader__stage) { padding-inline: 0; border-inline-width: 0; }
     .app__main:fullscreen .reader__scroll--webtoon { width: 100%; }
 }
 .reader__zone { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 16px; text-align: center; border: 1px dashed var(--line); color: var(--muted); }

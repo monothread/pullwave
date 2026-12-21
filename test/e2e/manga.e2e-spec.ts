@@ -3413,8 +3413,10 @@ test.describe('manga section', () => {
         await expect(reader).toBeVisible();
     });
 
-    test('keeps the room on the sides of the page in fullscreen standing up when the pages are turned one at a time', async () => {
+    test('fills the whole width in fullscreen standing up when the pages are turned one or two at a time, and keeps the room lying down', async () => {
         fake.pagesArePicture = true;
+        fake.pageWidth = 800;
+        fake.pageHeight = 1600;
         session = await launch();
         await makeTheWindowTall(session.page);
         await openManga(session.page);
@@ -3432,28 +3434,179 @@ test.describe('manga section', () => {
             });
         }).toContain('app__main');
         await expect(reader.getByText('1 / 3')).toBeVisible();
-        const layout = await stage.evaluate((element) => {
-            const area = element.closest('.app__main')!;
-            const bar = area.querySelector('.reader__bar')!;
-            return {
-                portrait: matchMedia('(orientation: portrait)').matches,
-                areaPaddingLeft: getComputedStyle(area).paddingLeft,
-                areaPaddingRight: getComputedStyle(area).paddingRight,
-                barPaddingLeft: getComputedStyle(bar).paddingLeft,
-                barPaddingRight: getComputedStyle(bar).paddingRight,
-                stageBorderLeft: getComputedStyle(element).borderLeftWidth,
-                stagePaddingLeft: getComputedStyle(element).paddingLeft
-            };
-        });
-        expect(layout).toEqual({
+        await expect(reader.locator('.reader__loading-page')).toHaveCount(0);
+
+        const stageLayout = async () => {
+            return stage.evaluate((element) => {
+                const area = element.closest('.app__main')!;
+                const bar = area.querySelector('.reader__bar')!;
+                const areaBox = area.getBoundingClientRect();
+                const stageBox = element.getBoundingClientRect();
+                return {
+                    portrait: matchMedia('(orientation: portrait)').matches,
+                    areaWidth: areaBox.width,
+                    areaClientWidth: area.clientWidth,
+                    areaPaddingLeft: getComputedStyle(area).paddingLeft,
+                    areaPaddingRight: getComputedStyle(area).paddingRight,
+                    barPaddingLeft: getComputedStyle(bar).paddingLeft,
+                    barPaddingRight: getComputedStyle(bar).paddingRight,
+                    stageLeft: stageBox.left - areaBox.left,
+                    stageWidth: stageBox.width,
+                    stageBorderLeft: getComputedStyle(element).borderLeftWidth,
+                    stageBorderRight: getComputedStyle(element).borderRightWidth,
+                    stagePaddingLeft: getComputedStyle(element).paddingLeft,
+                    stagePaddingRight: getComputedStyle(element).paddingRight,
+                    pageWidths: Array.from(element.querySelectorAll('img[data-page]')).map((page) => {
+                        return page.getBoundingClientRect().width;
+                    })
+                };
+            });
+        };
+
+        await expect.poll(async () => {
+            return (await stageLayout()).stageWidth;
+        }).toBe(1070);
+        expect(await stageLayout()).toEqual({
             portrait: true,
-            areaPaddingLeft: '64px',
-            areaPaddingRight: '64px',
-            barPaddingLeft: '0px',
-            barPaddingRight: '0px',
-            stageBorderLeft: '1px',
-            stagePaddingLeft: '8px'
+            areaWidth: 1080,
+            areaClientWidth: 1070,
+            areaPaddingLeft: '0px',
+            areaPaddingRight: '0px',
+            barPaddingLeft: '12px',
+            barPaddingRight: '12px',
+            stageLeft: 0,
+            stageWidth: 1070,
+            stageBorderLeft: '0px',
+            stageBorderRight: '0px',
+            stagePaddingLeft: '0px',
+            stagePaddingRight: '0px',
+            pageWidths: [1070]
         });
+
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByRole('switch', { name: 'Two pages side by side' }).check();
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await expect(reader.getByText('1–2 / 3')).toBeVisible();
+        await expect(reader.locator('.reader__loading-page')).toHaveCount(0);
+        await expect.poll(async () => {
+            return (await stageLayout()).stageWidth;
+        }).toBe(1080);
+        expect(await stageLayout()).toEqual({
+            portrait: true,
+            areaWidth: 1080,
+            areaClientWidth: 1080,
+            areaPaddingLeft: '0px',
+            areaPaddingRight: '0px',
+            barPaddingLeft: '12px',
+            barPaddingRight: '12px',
+            stageLeft: 0,
+            stageWidth: 1080,
+            stageBorderLeft: '0px',
+            stageBorderRight: '0px',
+            stagePaddingLeft: '0px',
+            stagePaddingRight: '0px',
+            pageWidths: [538, 538]
+        });
+
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByRole('switch', { name: 'Two pages side by side' }).uncheck();
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await session.page.setViewportSize({ width: 1920, height: 1080 });
+        await expect.poll(async () => {
+            return (await stageLayout()).areaWidth;
+        }).toBe(1920);
+        const lying = await stageLayout();
+        expect(lying.portrait).toBe(false);
+        expect(lying.areaPaddingLeft).toBe('284px');
+        expect(lying.areaPaddingRight).toBe('284px');
+        expect(lying.barPaddingLeft).toBe('0px');
+        expect(lying.barPaddingRight).toBe('0px');
+        expect(lying.stageBorderLeft).toBe('1px');
+        expect(lying.stageBorderRight).toBe('1px');
+        expect(lying.stagePaddingLeft).toBe('8px');
+        expect(lying.stagePaddingRight).toBe('8px');
+    });
+
+    test('does not show a horizontal scrollbar while turning pages in fullscreen standing up', async () => {
+        fake.pagesArePicture = true;
+        fake.pageWidth = 800;
+        fake.pageHeight = 1600;
+        session = await launch();
+        await makeTheWindowTall(session.page);
+        await openManga(session.page);
+        await installExtension(session.page);
+        await openOnePieceInLibrary(session.page);
+        await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
+        const reader = session.page.getByRole('region', { name: 'Reader' });
+        const stage = reader.getByTestId('reader-stage');
+        await expect(reader.getByText('1 / 3')).toBeVisible();
+        await expect(reader.locator('.reader__loading-page')).toHaveCount(0);
+        const box = (await stage.boundingBox()) as { width: number };
+        await stage.dblclick({ position: { x: box.width * 0.5, y: 80 } });
+        await expect.poll(() => {
+            return session.page.evaluate(() => {
+                return document.fullscreenElement === null ? null : document.fullscreenElement.className;
+            });
+        }).toContain('app__main');
+
+        const turnAndMeasure = async (key: 'ArrowRight' | 'ArrowLeft', expectedLabel: string) => {
+            const watch = stage.evaluate(async (element) => {
+                const area = element.closest('.app__main')!;
+                let maxOverflow = 0;
+                let sawHorizontalSlide = false;
+                let sawTurnAnimation = false;
+                const sample = (): void => {
+                    const overflow = area.scrollWidth - area.clientWidth;
+                    if (overflow > maxOverflow) {
+                        maxOverflow = overflow;
+                    }
+                    element.querySelectorAll<HTMLElement>('img[data-page]').forEach((img) => {
+                        const transform = getComputedStyle(img).transform;
+                        if (transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)') {
+                            sawHorizontalSlide = true;
+                        }
+                    });
+                };
+                const onStart = (event: Event): void => {
+                    if (event instanceof AnimationEvent && event.animationName === 'bp-page-turn') {
+                        sawTurnAnimation = true;
+                        sample();
+                    }
+                };
+                element.addEventListener('animationstart', onStart, true);
+                const deadline = performance.now() + 600;
+                while (performance.now() < deadline) {
+                    sample();
+                    await new Promise<number>((resolve) => {
+                        return requestAnimationFrame(resolve);
+                    });
+                }
+                element.removeEventListener('animationstart', onStart, true);
+                return { maxOverflow, sawHorizontalSlide, sawTurnAnimation };
+            });
+            await session.page.keyboard.press(key);
+            await expect(reader.getByText(expectedLabel)).toBeVisible();
+            await expect(reader.locator('.reader__loading-page')).toHaveCount(0);
+            return watch;
+        };
+
+        const singleForward = await turnAndMeasure('ArrowRight', '2 / 3');
+        expect(singleForward).toEqual({ maxOverflow: 0, sawHorizontalSlide: true, sawTurnAnimation: true });
+
+        const singleBack = await turnAndMeasure('ArrowLeft', '1 / 3');
+        expect(singleBack).toEqual({ maxOverflow: 0, sawHorizontalSlide: true, sawTurnAnimation: true });
+
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await reader.getByRole('switch', { name: 'Two pages side by side' }).check();
+        await reader.getByRole('button', { name: 'READER SETTINGS' }).click();
+        await expect(reader.getByText('1–2 / 3')).toBeVisible();
+        await expect(reader.locator('.reader__loading-page')).toHaveCount(0);
+
+        const spreadForward = await turnAndMeasure('ArrowRight', '3 / 3');
+        expect(spreadForward).toEqual({ maxOverflow: 0, sawHorizontalSlide: true, sawTurnAnimation: true });
+
+        const spreadBack = await turnAndMeasure('ArrowLeft', '1–2 / 3');
+        expect(spreadBack).toEqual({ maxOverflow: 0, sawHorizontalSlide: true, sawTurnAnimation: true });
     });
 
     test('turns two pages only in the corners, and the strip in the middle puts the reader in fullscreen', async () => {
@@ -3654,33 +3807,40 @@ test.describe('manga section', () => {
     }
 
     for (const mode of ['single', 'vertical'] as const) {
-        const placeOfFirstPage = async (page: Page): Promise<{ leftGap: number; rightGap: number; scrollable: number }> => {
+        const placeOfFirstPage = async (page: Page): Promise<{ leftGap: number; rightGap: number; scrollable: number; mainScrollable: number; roomInnerWidth: number; pictureWidth: number; pictureHeight: number }> => {
             return page.evaluate(() => {
                 const room = document.querySelector<HTMLElement>('.reader__stage--original')!;
+                const main = room.closest<HTMLElement>('.app__main')!;
                 const picture = room.querySelector('.reader__img')!.getBoundingClientRect();
                 const box = room.getBoundingClientRect();
                 const style = getComputedStyle(room);
                 const inner = (side: 'left' | 'right'): number => {
                     return parseFloat(style.getPropertyValue(`border-${side}-width`)) + parseFloat(style.getPropertyValue(`padding-${side}`));
                 };
+                const roomInnerWidth = Math.round(box.width - inner('left') - inner('right'));
                 return {
                     leftGap: Math.round(picture.left - (box.left + inner('left'))),
                     rightGap: Math.round(box.right - inner('right') - (room.offsetWidth - room.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)) - picture.right),
-                    scrollable: room.scrollWidth - room.clientWidth
+                    scrollable: room.scrollWidth - room.clientWidth,
+                    mainScrollable: main.scrollWidth - main.clientWidth,
+                    roomInnerWidth,
+                    pictureWidth: Math.round(picture.width),
+                    pictureHeight: Math.round(picture.height)
                 };
             });
         };
 
-        const openAtOwnSize = async (pageWidth: number): Promise<Page> => {
+        const openAtOwnSize = async (pageWidth: number, pageHeight: number | null = null, twoPages = false): Promise<Page> => {
             fake.pagesArePicture = true;
             fake.pageWidth = pageWidth;
+            fake.pageHeight = pageHeight;
             session = await launch();
             await openManga(session.page);
             await installExtension(session.page);
             await openOnePiece(session.page);
-            await session.page.evaluate((chosenMode) => {
-                window.localStorage.setItem('pullwave.manga.reader', JSON.stringify({ mode: chosenMode, scale: 'original' }));
-            }, mode);
+            await session.page.evaluate(({ chosenMode, chosenTwoPages }) => {
+                window.localStorage.setItem('pullwave.manga.reader', JSON.stringify({ mode: chosenMode, scale: 'original', twoPages: chosenTwoPages }));
+            }, { chosenMode: mode, chosenTwoPages: twoPages });
             await session.page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
             const picture = session.page.getByRole('region', { name: 'Reader' }).getByRole('img').first();
             await expect.poll(() => {
@@ -3695,23 +3855,49 @@ test.describe('manga section', () => {
             const page = await openAtOwnSize(400);
             const place = await placeOfFirstPage(page);
             expect(place.scrollable).toBe(0);
+            expect(place.mainScrollable).toBe(0);
+            expect(place.pictureWidth).toBe(400);
             expect(place.leftGap).toBeGreaterThan(100);
             expect(Math.abs(place.leftGap - place.rightGap)).toBeLessThanOrEqual(1);
         });
 
-        test(`starts a page at its own size wider than the room at its left edge, and scrolls sideways to its right edge (${mode})`, async () => {
-            const page = await openAtOwnSize(4000);
-            const start = await placeOfFirstPage(page);
-            expect(start.leftGap).toBe(0);
-            expect(start.scrollable).toBeGreaterThan(2000);
-            await page.evaluate(() => {
-                const room = document.querySelector<HTMLElement>('.reader__stage--original')!;
-                room.scrollLeft = room.scrollWidth;
-            });
-            await expect.poll(async () => {
-                return (await placeOfFirstPage(page)).rightGap;
-            }).toBe(0);
+        test(`shrinks a page at its own size wider than the room to fit its width without horizontal scrolling (${mode})`, async () => {
+            const page = await openAtOwnSize(4000, 2000);
+            const place = await placeOfFirstPage(page);
+            expect(place.scrollable).toBe(0);
+            expect(place.mainScrollable).toBe(0);
+            expect(place.leftGap).toBe(0);
+            expect(place.rightGap).toBe(0);
+            expect(place.pictureWidth).toBe(place.roomInnerWidth);
+            expect(Math.abs(place.pictureHeight - Math.round((place.roomInnerWidth / 4000) * 2000))).toBeLessThanOrEqual(1);
         });
+
+        if (mode === 'single') {
+            test('shrinks a pair of wide pages at original size to fit side by side without horizontal scrolling', async () => {
+                const page = await openAtOwnSize(4000, 2000, true);
+                const result = await page.evaluate(() => {
+                    const room = document.querySelector<HTMLElement>('.reader__stage--original')!;
+                    const main = room.closest<HTMLElement>('.app__main')!;
+                    const style = getComputedStyle(room);
+                    const innerWidth = room.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                    const widths = Array.from(room.querySelectorAll('img[data-page]')).map((img) => {
+                        return Math.round(img.getBoundingClientRect().width);
+                    });
+                    return {
+                        scrollable: room.scrollWidth - room.clientWidth,
+                        mainScrollable: main.scrollWidth - main.clientWidth,
+                        expectedEach: Math.round((innerWidth - 4) / 2),
+                        widths
+                    };
+                });
+                expect(result.scrollable).toBe(0);
+                expect(result.mainScrollable).toBe(0);
+                expect(result.widths).toHaveLength(2);
+                result.widths.forEach((width) => {
+                    expect(Math.abs(width - result.expectedEach)).toBeLessThanOrEqual(1);
+                });
+            });
+        }
     }
 
     test('does not switch the chapter when the user scrolls back before the moment of the zone is over, nor while the zone is only crossed', async () => {

@@ -109,20 +109,20 @@ describe('the reader in fullscreen', () => {
     describe('on a screen standing up', () => {
         const PORTRAIT = '@media (orientation: portrait)';
 
-        it('takes away the room on the sides of the page only in the scroll modes (the vertical scroll and the webtoon)', () => {
-            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen:has(.reader__scroll)')).toEqual({ 'padding-inline': '0' });
+        it('takes away the room on the sides of the page in both the scroll modes and the single or spread stage', () => {
+            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen:has(.reader__scroll, .reader__stage)')).toEqual({ 'padding-inline': '0' });
         });
 
-        it('keeps the room on the sides of the page for the pages turned one or two at a time', () => {
+        it('keeps the room on the sides of the page when the reader is not open', () => {
             expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen')).toEqual({});
         });
 
-        it('keeps 12 pixels on the sides of the bar of the reader in the scroll modes', () => {
-            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen:has(.reader__scroll) .reader__bar')).toEqual({ 'padding-inline': '12px' });
+        it('keeps 12 pixels on the sides of the bar of the reader in the scroll modes and the single or spread stage', () => {
+            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen:has(.reader__scroll, .reader__stage) .reader__bar')).toEqual({ 'padding-inline': '12px' });
         });
 
-        it('takes away the padding and the border on the sides of the column of the pages, in the vertical scroll and in the webtoon', () => {
-            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen .reader__scroll')).toEqual({ 'padding-inline': '0', 'border-inline-width': '0' });
+        it('takes away the padding and the border on the sides of the pages column and stage', () => {
+            expect(mediaStyleOf(cyberpunk, PORTRAIT, '.app__main:fullscreen :is(.reader__scroll, .reader__stage)')).toEqual({ 'padding-inline': '0', 'border-inline-width': '0' });
         });
 
         it('lets the webtoon grow past its cap of 938 pixels, to the whole width', () => {
@@ -138,18 +138,20 @@ describe('the reader in fullscreen', () => {
                     return rule.selector;
                 });
             expect(selectors).toEqual([
-                '.app__main:fullscreen:has(.reader__scroll)',
-                '.app__main:fullscreen:has(.reader__scroll) .reader__bar',
-                '.app__main:fullscreen .reader__scroll',
+                '.app__main:fullscreen:has(.reader__scroll, .reader__stage)',
+                '.app__main:fullscreen:has(.reader__scroll, .reader__stage) .reader__bar',
+                '.app__main:fullscreen :is(.reader__scroll, .reader__stage)',
                 '.app__main:fullscreen .reader__scroll--webtoon'
             ]);
         });
 
-        it('leaves the page and the webtoon as they are out of fullscreen and lying down (no rule of the fullscreen at the top of the sheet)', () => {
+        it('leaves the page, the stage and the webtoon as they are out of fullscreen and lying down (no rule of the fullscreen at the top of the sheet)', () => {
+            expect(styleOf(cyberpunk, '.app__main:fullscreen :is(.reader__scroll, .reader__stage)')).toEqual({});
             expect(styleOf(cyberpunk, '.app__main:fullscreen .reader__scroll')).toEqual({});
+            expect(styleOf(cyberpunk, '.app__main:fullscreen .reader__stage')).toEqual({});
             expect(styleOf(cyberpunk, '.app__main:fullscreen .reader__scroll--webtoon')).toEqual({});
-            expect(styleOf(cyberpunk, '.app__main:fullscreen:has(.reader__scroll)')).toEqual({});
-            expect(styleOf(cyberpunk, '.app__main:fullscreen:has(.reader__scroll) .reader__bar')).toEqual({});
+            expect(styleOf(cyberpunk, '.app__main:fullscreen:has(.reader__scroll, .reader__stage)')).toEqual({});
+            expect(styleOf(cyberpunk, '.app__main:fullscreen:has(.reader__scroll, .reader__stage) .reader__bar')).toEqual({});
             expect(styleOf(cyberpunk, '.reader__scroll--webtoon')).toMatchObject({ width: 'min(100%, 938px)' });
         });
     });
@@ -169,10 +171,11 @@ describe('two pages side by side in the reader', () => {
         expect(styleOf(cyberpunk, '.reader__spread--pair .reader__slot--pending')).toEqual({ flex: '1 1 0', width: 'auto', 'min-width': '0' });
     });
 
-    it('gives each page of a pair half of the row, less its half of the gap, in the scale that fits the width, the height and the screen', () => {
+    it('gives each page of a pair half of the row, less its half of the gap, in every scale', () => {
         expect(styleOf(cyberpunk, '.reader__stage--width .reader__spread--pair .reader__img')).toEqual({ width: 'calc(50% - 2px)', 'max-width': 'none' });
         expect(styleOf(cyberpunk, '.reader__stage--height .reader__spread--pair .reader__img')).toEqual({ 'max-width': 'calc(50% - 2px)' });
         expect(styleOf(cyberpunk, '.reader__stage--screen .reader__spread--pair .reader__img')).toEqual({ 'max-width': 'calc(50% - 2px)' });
+        expect(styleOf(cyberpunk, '.reader__stage--original .reader__spread--pair .reader__img')).toEqual({ 'max-width': 'calc(50% - 2px)' });
     });
 
     it('has no rule for the page that is alone: it is like the page of the single page mode', () => {
@@ -188,16 +191,17 @@ describe('two pages side by side in the reader', () => {
         });
         expect(order.indexOf('.reader__stage--width .reader__spread--pair .reader__img')).toBeGreaterThan(order.indexOf('.reader__stage--width .reader__img'));
         expect(order.indexOf('.reader__stage--height .reader__spread--pair .reader__img')).toBeGreaterThan(order.indexOf('.reader__stage--height .reader__img'));
+        expect(order.indexOf('.reader__stage--original .reader__spread--pair .reader__img')).toBeGreaterThan(order.indexOf('.reader__stage--original .reader__img'));
     });
 });
 
 describe('the pages of the reader at their own size', () => {
-    it('stand in the middle of the room, and a page wider than the room starts at its left edge so the scroll reaches all of it', () => {
-        expect(styleOf(cyberpunk, '.reader__stage--original')).toEqual({ overflow: 'auto', 'align-items': 'safe center' });
+    it('does not override overflow on the room so clipping from the stage applies', () => {
+        expect(styleOf(cyberpunk, '.reader__stage--original')).toEqual({});
     });
 
-    it('are not held to the room nor made larger', () => {
-        expect(styleOf(cyberpunk, '.reader__stage--original .reader__img')).toEqual({ 'max-width': 'none', width: 'auto', height: 'auto' });
+    it('keeps smaller pages at their own size and scales wider pages down to fit the width', () => {
+        expect(styleOf(cyberpunk, '.reader__stage--original .reader__img')).toEqual({ 'max-width': '100%', width: 'auto', height: 'auto', 'object-fit': 'contain' });
     });
 });
 
@@ -211,5 +215,11 @@ describe('the transition zone in the single page mode', () => {
         expect(styleOf(cyberpunk, '.reader__zone')).toMatchObject({ border: '1px dashed var(--line)' });
         expect(styleOf(cyberpunk, '.reader__zone')).not.toHaveProperty('background');
         expect(styleOf(cyberpunk, '.reader__zone')).not.toHaveProperty('background-color');
+    });
+});
+
+describe('overflow of the reader stage', () => {
+    it('clips horizontal overflow so page-turn slide animations do not open a horizontal scrollbar', () => {
+        expect(styleOf(cyberpunk, '.reader__stage')).toMatchObject({ 'overflow-x': 'clip' });
     });
 });
