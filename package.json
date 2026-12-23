@@ -78,6 +78,7 @@
     "@electron/get": "^5.1.0",
     "glob": "^14.0.6",
     "minimatch": "^11.0.4",
+    "plist": "^5.0.1",
     "tar": "$tar",
     "app-builder-lib": {
       "semver": "^7.8.6"
