@@ -109,7 +109,7 @@ const ANIME_CHANNELS = [
     IPC.animeUpdatesClear
 ].sort();
 
-function setup(available = true) {
+function setup(available = true, platform: NodeJS.Platform = 'linux') {
     const ipc = makeIpc();
     const db = new AnimeDb(':memory:', () => {
         return 5;
@@ -281,7 +281,7 @@ function setup(available = true) {
         baseDirectory: () => {
             return '/lib';
         },
-        platform: 'linux',
+        platform,
         onLibraryChanged,
         subtitles
     } as unknown as AnimeHandlerDependencies;
@@ -1603,7 +1603,7 @@ describe('registerAnimeHandlers', () => {
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Naruto/Naruto Episode 1.mp4',
                 '/lib/Naruto/Naruto Episode 1.vtt',
-                join('/lib/Naruto', 'pullwave.json')
+                '/lib/Naruto/pullwave.json'
             ]);
             expect(removeFolders).not.toHaveBeenCalled();
             expect(onLibraryChanged).toHaveBeenCalledTimes(1);
@@ -1632,7 +1632,7 @@ describe('registerAnimeHandlers', () => {
             ['a.mp4', 'a.vtt', 'a.subtitle-Japanese.vtt', 'a.import-mine.vtt', 'b.vtt'].forEach((name) => {
                 writeFileSync(join(folder, name), 'x');
             });
-            const { call, db, removeFiles } = setup();
+            const { call, db, removeFiles } = setup(true, process.platform);
             const episode = db.ensureEpisode(db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 }).id, '1');
             db.markDone(episode.id, join(folder, 'a.mp4'), 10);
             call(IPC.animeRemoveEpisode, episode.id);
@@ -1650,7 +1650,7 @@ describe('registerAnimeHandlers', () => {
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Naruto/Episode 1/Naruto Episode 1.mp4',
                 '/lib/Naruto/Episode 1/Naruto Episode 1.vtt',
-                join('/lib/Naruto/Episode 1', 'pullwave.json')
+                '/lib/Naruto/Episode 1/pullwave.json'
             ]);
             expect(removeEmptyFolders).toHaveBeenCalledTimes(1);
             expect(removeEmptyFolders).toHaveBeenCalledWith(['/lib/Naruto/Episode 1']);
@@ -1710,10 +1710,10 @@ describe('registerAnimeHandlers', () => {
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Naruto/1.mp4',
                 '/lib/Naruto/1.vtt',
-                join('/lib/Naruto', 'pullwave.json'),
+                '/lib/Naruto/pullwave.json',
                 '/lib/Naruto/2.mkv',
                 '/lib/Naruto/2.vtt',
-                join('/lib/Naruto', 'pullwave.json')
+                '/lib/Naruto/pullwave.json'
             ]);
             expect(removeFolders).toHaveBeenCalledWith(['/lib/Naruto']);
             expect(onLibraryChanged).toHaveBeenCalledTimes(1);
@@ -1752,7 +1752,7 @@ describe('registerAnimeHandlers', () => {
             expect(removeFiles).toHaveBeenCalledWith([
                 '/lib/Bleach/Season 1/Episode 1/Bleach Episode 1.mp4',
                 '/lib/Bleach/Season 1/Episode 1/Bleach Episode 1.vtt',
-                join('/lib/Bleach/Season 1/Episode 1', 'pullwave.json')
+                '/lib/Bleach/Season 1/Episode 1/pullwave.json'
             ]);
             expect(removeFolders).toHaveBeenCalledWith([]);
             expect(removeEmptyFolders).toHaveBeenCalledWith(['/lib/Bleach/Season 1/Episode 1', '/lib/Bleach/Season 1', '/lib/Bleach']);
