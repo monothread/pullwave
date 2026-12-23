@@ -69,6 +69,7 @@ export class MangaTranslationStore {
     private readonly moves = new SerialTasks();
     private readonly redoing = new Set<string>();
     private readonly removals = new Map<number, number>();
+    private readonly workRemovals = new Map<number, number>();
 
     constructor(private readonly work: MangaTranslationWork) {}
 
@@ -159,6 +160,13 @@ export class MangaTranslationStore {
     remove(chapterId: number, path: string | null): void {
         this.removals.set(chapterId, (this.removals.get(chapterId) ?? 0) + 1);
         this.discard(chapterId, path);
+    }
+
+    removeWork(chapterId: number): void {
+        this.workRemovals.set(chapterId, (this.workRemovals.get(chapterId) ?? 0) + 1);
+        quietly(() => {
+            this.work.removeChapter(chapterId);
+        });
     }
 
     unfinished(): TranslationWorkKey[] {
@@ -302,11 +310,16 @@ export class MangaTranslationStore {
     private moveUnlessRemoved<T>(chapter: TranslatedChapter, move: () => Promise<T>): Promise<T> {
         return this.moves.run(async () => {
             const before = this.removals.get(chapter.id);
+            const beforeWork = this.workRemovals.get(chapter.id);
             try {
                 return await move();
             } finally {
                 if (this.removals.get(chapter.id) !== before) {
                     this.discard(chapter.id, chapter.path);
+                } else if (this.workRemovals.get(chapter.id) !== beforeWork) {
+                    quietly(() => {
+                        this.work.removeChapter(chapter.id);
+                    });
                 }
             }
         });

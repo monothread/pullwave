@@ -7,6 +7,7 @@ import type { LogBatch } from '@shared/logs';
 import type { MangaChapterTranslation, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MergeRun } from '@shared/merge';
+import type { StorageMoveProgress, StorageSection } from '@shared/storage';
 import type { ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
 
@@ -430,8 +431,50 @@ const programs: CyberApi['programs'] = {
     }
 };
 
+const storage: CyberApi['storage'] = {
+    list: (section) => {
+        return ipcRenderer.invoke(IPC.storageList, section);
+    },
+    addVolume: (section, label) => {
+        return ipcRenderer.invoke(IPC.storageAddVolume, section, label);
+    },
+    renameVolume: (section, volumeId, label) => {
+        return ipcRenderer.invoke(IPC.storageRenameVolume, section, volumeId, label);
+    },
+    setDefaultVolume: (section, volumeId) => {
+        return ipcRenderer.invoke(IPC.storageSetDefault, section, volumeId);
+    },
+    reconnectVolume: (section, volumeId) => {
+        return ipcRenderer.invoke(IPC.storageReconnectVolume, section, volumeId);
+    },
+    removeVolume: (section, volumeId, purgeItems) => {
+        return ipcRenderer.invoke(IPC.storageRemoveVolume, section, volumeId, purgeItems);
+    },
+    openVolumeFolder: (section, volumeId) => {
+        return ipcRenderer.invoke(IPC.storageOpenFolder, section, volumeId);
+    },
+    importFromVolume: (section, volumeId) => {
+        return ipcRenderer.invoke(IPC.storageImportVolume, section, volumeId);
+    },
+    moveItem: (section, itemId, targetVolumeId) => {
+        return ipcRenderer.invoke(IPC.storageMoveItem, section, itemId, targetVolumeId);
+    },
+    purgeItem: (section, itemId) => {
+        return ipcRenderer.invoke(IPC.storagePurgeItem, section, itemId);
+    },
+    onMoveProgress: (listener) => {
+        return subscribe<StorageMoveProgress>(IPC.eventStorageMoveProgress, listener);
+    },
+    onChanged: (listener) => {
+        return subscribe<StorageSection | undefined>(IPC.eventStorageChanged, (section) => {
+            listener(section);
+        });
+    }
+};
+
 const api: CyberApi = {
     manga,
+    storage,
     getSettings: () => {
         return ipcRenderer.invoke(IPC.settingsGet);
     },

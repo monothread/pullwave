@@ -31,6 +31,7 @@ import { probeAniCli } from './services/aniUpdateProbe';
 import type { MediaSource } from './services/mediaProtocol';
 import { createStreamHandler, resolveOriginHeader, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
 import { isSameFile, moveFilesVideoLast, removeDownloadLeftovers, removeFiles } from './services/partialFiles';
+import type { StorageManager } from './services/storage/storageManager';
 import { refreshEpisodeMetadata } from './services/episodeMetadata';
 import { importLibrary } from './services/libraryImport';
 import { scanLibraryFolder, type ScanFileSystem } from './services/libraryScan';
@@ -88,6 +89,7 @@ export interface AnimeRuntimeOptions {
     cloudflareSolver?: () => Promise<string>;
     downloadStartGapMs?: number;
     checkTimes?: { firstMs: number; everyMs: number };
+    storage?: StorageManager;
     send: (channel: string, payload?: unknown) => void;
 }
 
@@ -155,6 +157,55 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
     const animeDir = join(options.dataDir, 'anime');
     const db = new AnimeDb(join(animeDir, 'anime.db'));
     db.failInterrupted();
+    const backfillLocations = (): void => {
+        const storage = options.storage;
+        if (storage === undefined) {
+            return;
+        }
+        const updates = db.episodeLocationsWithoutVolume().flatMap((row) => {
+            if (row.filePath === null) {
+                return [];
+            }
+            const location = storage.locationOfPath(row.filePath);
+            return location === null ? [] : [{ episodeId: row.episodeId, volumeId: location.volumeId, relativePath: location.relativePath }];
+        });
+        db.setEpisodeLocations(updates);
+    };
+    const recordEpisodeLocation = (episodeId: number, filePath: string): void => {
+        const storage = options.storage;
+        if (storage === undefined) {
+            return;
+        }
+        const location = storage.locationOfPath(filePath);
+        if (location !== null) {
+            db.setEpisodeLocations([{ episodeId, volumeId: location.volumeId, relativePath: location.relativePath }]);
+        }
+    };
+    backfillLocations();
+    const isOfflinePath = (path: string): boolean => {
+        return options.storage?.isPathOnOfflineVolume(path) ?? false;
+    };
+    const isEpisodeOffline = (episodeId: number): boolean => {
+        if (options.storage === undefined) {
+            return false;
+        }
+        const episode = db.getEpisode(episodeId);
+        if (episode === null || episode.filePath === null) {
+            return false;
+        }
+        const stored = db.getEpisodeLocation(episodeId);
+        return (
+            options.storage.resolveFilePath(
+                { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: episode.filePath }
+            ).state === 'offline'
+        );
+    };
+    const canWriteAnimePath = (path: string): boolean => {
+        return !isOfflinePath(path);
+    };
+    const defaultAnimeBase = (): string => {
+        return options.storage?.defaultDirectory() ?? animeBaseDirectory(options.getSettings(), options.defaultDownloadDir, options.platform);
+    };
     const installed: AniPrograms = {
         anicli: () => {
             return options.programs.pathOf('anicli');
@@ -256,8 +307,8 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
             if (episode?.filePath) {
                 removeFiles([join(dirname(episode.filePath), SERVER_FILE)]);
-                nameDownloadedSubtitles(episode.filePath, subtitleFiles);
-                normalizeDownloadedSubtitles(episode.filePath, subtitleFiles);
+                nameDownloadedSubtitles(episode.filePath, subtitleFiles, options.platform);
+                normalizeDownloadedSubtitles(episode.filePath, subtitleFiles, options.platform);
             }
             refreshEpisodeMetadata(db, episodeId, subtitleFiles, options.platform);
             void autoTranslation.episodeDownloaded(episodeId);
@@ -282,13 +333,30 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         },
         canAutoRetry: () => {
             return !migrating;
-        }
+        },
+        baseDirectory: defaultAnimeBase,
+        canWriteTo: canWriteAnimePath,
+        isVolumeOffline: isOfflinePath,
+        resolveLocation: (filePath) => {
+            return options.storage?.locationOfPath(filePath) ?? null;
+        },
+        onEpisodeLocationSaved: recordEpisodeLocation
     });
     currentProvider();
     queue.restore();
     const downloadedFile = (episodeId: number): string | null => {
         const episode = db.getEpisode(episodeId);
-        return episode && episode.status === 'done' ? episode.filePath : null;
+        if (!episode || episode.status !== 'done' || episode.filePath === null) {
+            return null;
+        }
+        if (options.storage !== undefined) {
+            const stored = db.getEpisodeLocation(episodeId);
+            const resolved = options.storage.resolveFilePath(
+                { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: episode.filePath }
+            );
+            return resolved.state === 'offline' ? null : resolved.path;
+        }
+        return episode.filePath;
     };
     const subtitleContext = new AnimeSubtitleContextService({
         url: options.scheduleUrl,
@@ -609,6 +677,13 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 return fileSize(path) !== null;
             },
             refreshMetadata: (episodeId) => {
+                if (isEpisodeOffline(episodeId)) {
+                    return;
+                }
+                const episode = db.getEpisode(episodeId);
+                if (episode?.filePath !== null && episode?.filePath !== undefined && isOfflinePath(episode.filePath)) {
+                    return;
+                }
                 refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
             },
             checkAudio: async () => {
@@ -617,8 +692,18 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 }
                 checkingAudio = true;
                 try {
+                    const offlineFiles = new Set<string>();
+                    db.list().forEach((entry) => {
+                        entry.episodes.forEach((episode) => {
+                            if (episode.filePath !== null && isEpisodeOffline(episode.id)) {
+                                offlineFiles.add(episode.filePath);
+                            }
+                        });
+                    });
                     const summary = await checkLibraryAudio(db, {
-                        fileSize,
+                        fileSize: (path) => {
+                            return offlineFiles.has(path) || isOfflinePath(path) ? null : fileSize(path);
+                        },
                         hasAudio: (path) => {
                             return videoHasAudio(path, runFfmpeg);
                         }
@@ -634,8 +719,13 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 }
                 repairing = true;
                 try {
-                    const summary = await repairLibraryEpisodes(db, episodeIds, {
-                        fileSize,
+                    const onlineIds = episodeIds.filter((episodeId) => {
+                        return !isEpisodeOffline(episodeId);
+                    });
+                    const summary = await repairLibraryEpisodes(db, onlineIds, {
+                        fileSize: (path) => {
+                            return isOfflinePath(path) ? null : fileSize(path);
+                        },
                         repair: (path) => {
                             return repairImageHeader(path, runFfmpeg);
                         },
@@ -649,18 +739,27 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 }
             },
             importLibrary: async () => {
-                const settings = options.getSettings();
-                const startAt = animeBaseDirectory(settings, options.defaultDownloadDir, options.platform);
+                const startAt = defaultAnimeBase();
                 const chosen = await (options.chooseLibraryFolder?.(startAt) ?? Promise.resolve(null));
                 if (chosen === null) {
                     return { ok: false, reason: 'cancelled' };
                 }
-                if (!isInsideDirectory(chosen, startAt, options.platform)) {
+                const allowed =
+                    options.storage !== undefined
+                        ? options.storage.isInsideAnyOnlineVolume(chosen, options.scanFiles === undefined)
+                        : isInsideDirectory(chosen, startAt, options.platform);
+                if (!allowed) {
                     return { ok: false, reason: 'outside', folder: startAt };
                 }
                 const summary = importLibrary(db, scanLibraryFolder(chosen, options.scanFiles), {
                     fileSize,
+                    isVolumeOffline: isOfflinePath,
+                    isEpisodeOffline,
                     onEpisodeSaved: (episodeId) => {
+                        const episode = db.getEpisode(episodeId);
+                        if (episode?.filePath !== null && episode?.filePath !== undefined) {
+                            recordEpisodeLocation(episodeId, episode.filePath);
+                        }
                         refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
                     }
                 });
@@ -676,12 +775,34 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     if (chosen === null) {
                         return { ok: false, reason: 'cancelled' };
                     }
+                    if (options.storage?.overlapsNonPrimaryVolume(chosen) === true) {
+                        return { ok: false, reason: 'conflict' };
+                    }
                     if (queue.pendingCount() > 0) {
                         return { ok: false, reason: 'busy' };
                     }
                     const outcome = await migrateAnimeFolder({
                         db,
                         files: options.migrationFiles,
+                        shouldInclude: (episode) => {
+                            if (episode.filePath === null) {
+                                return false;
+                            }
+                            if (isEpisodeOffline(episode.id) || isOfflinePath(episode.filePath)) {
+                                return false;
+                            }
+                            if (options.storage === undefined) {
+                                return true;
+                            }
+                            const stored = db.getEpisodeLocation(episode.id);
+                            if (stored?.volumeId !== null && stored?.volumeId !== undefined) {
+                                const currentOwner = options.storage.volumeContaining(currentDirectory);
+                                if (currentOwner !== null && stored.volumeId !== currentOwner.id) {
+                                    return false;
+                                }
+                            }
+                            return isInsideDirectory(episode.filePath, currentDirectory, options.platform);
+                        },
                         platform: options.platform,
                         currentDirectory,
                         newDirectory: chosen,
@@ -692,18 +813,50 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                             options.send(IPC.eventAnimeMigration, progress);
                         }
                     });
+                    if (outcome.ok) {
+                        const storage = options.storage;
+                        if (storage !== undefined) {
+                            const updated = db.episodeLocations().flatMap((row) => {
+                                if (row.filePath === null || !isInsideDirectory(row.filePath, chosen, options.platform)) {
+                                    return [];
+                                }
+                                const location = storage.locationOfPath(row.filePath);
+                                return location === null ? [] : [{ episodeId: row.episodeId, volumeId: location.volumeId, relativePath: location.relativePath }];
+                            });
+                            db.setEpisodeLocations(updated);
+                        }
+                    }
                     return outcome.ok ? { ...outcome, destination: chosen } : outcome;
                 } finally {
                     migrating = false;
                 }
             },
+            isFileOffline: isOfflinePath,
+            isEpisodeOffline,
+            resolveEpisodeState: (episode) => {
+                if (episode.status !== 'done') {
+                    return { fileMissing: false, volumeOffline: false };
+                }
+                if (episode.filePath === null) {
+                    return { fileMissing: true, volumeOffline: false };
+                }
+                if (options.storage !== undefined) {
+                    const stored = db.getEpisodeLocation(episode.id);
+                    const resolved = options.storage.resolveFilePath(
+                        { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: episode.filePath }
+                    );
+                    if (resolved.state === 'offline') {
+                        return { fileMissing: false, volumeOffline: true };
+                    }
+                    return { fileMissing: resolved.state === 'missing', volumeOffline: false };
+                }
+                return { fileMissing: fileSize(episode.filePath) === null, volumeOffline: false };
+            },
             openFolder: (path) => {
                 options.openFolder?.(path);
             },
             platform: options.platform,
-            baseDirectory: () => {
-                return animeBaseDirectory(options.getSettings(), options.defaultDownloadDir, options.platform);
-            },
+            baseDirectory: defaultAnimeBase,
             onLibraryChanged: () => {
                 options.send(IPC.eventAnimeLibrary);
             },
@@ -801,7 +954,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                     currentProvider();
                     const episode = db.getEpisode(episodeId);
                     const anime = episode ? db.getAnime(episode.animeId) : null;
-                    if (!episode || !anime) {
+                    if (!episode || !anime || isEpisodeOffline(episodeId) || (episode.filePath !== null && isOfflinePath(episode.filePath))) {
                         return { ok: false, reason: 'missing' };
                     }
                     return checkSubtitles(anime, episode, {

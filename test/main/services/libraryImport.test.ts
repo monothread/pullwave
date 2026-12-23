@@ -226,4 +226,45 @@ describe('importLibrary', () => {
         expect(importLibrary(db, { episodes: [], ignored: 0 }, options)).toEqual({ added: 0, relinked: 0, skipped: 0, ignored: 0 });
         expect(importLibrary(db, { episodes: [found()], ignored: 1 }, { fileSize: options.fileSize })).toEqual({ added: 1, relinked: 0, skipped: 0, ignored: 1 });
     });
+
+    it('skips relinking when the existing episode file is still present on disk', () => {
+        const original = '/lib/Naruto/Episode 1/Naruto Episode 1.mp4';
+        const orphan = '/other/Naruto/Episode 1/Naruto Episode 1.mp4';
+        const { db, saved, options } = setup({ [original]: 4096, [orphan]: 2048 });
+        importLibrary(db, { episodes: [found({ videoPath: original })], ignored: 0 }, options);
+        saved.length = 0;
+
+        const summary = importLibrary(db, { episodes: [found({ videoPath: orphan })], ignored: 0 }, options);
+
+        expect(summary).toEqual({ added: 0, relinked: 0, skipped: 1, ignored: 0 });
+        expect(db.getEpisode(1)?.filePath).toBe(original);
+        expect(saved).toEqual([]);
+    });
+
+    it('skips relinking when the existing episode is on an offline volume', () => {
+        const offline = '/usb/Naruto/Episode 1/Naruto Episode 1.mp4';
+        const orphan = '/other/Naruto/Episode 1/Naruto Episode 1.mp4';
+        const { db, saved } = setup({ [orphan]: 2048 });
+        importLibrary(db, { episodes: [found({ videoPath: offline })], ignored: 0 }, { fileSize: () => { return null; } });
+
+        const summary = importLibrary(
+            db,
+            { episodes: [found({ videoPath: orphan })], ignored: 0 },
+            {
+                fileSize: (path) => {
+                    return path === orphan ? 2048 : null;
+                },
+                isEpisodeOffline: (episodeId) => {
+                    return episodeId === 1;
+                },
+                onEpisodeSaved: (episodeId) => {
+                    saved.push(episodeId);
+                }
+            }
+        );
+
+        expect(summary).toEqual({ added: 0, relinked: 0, skipped: 1, ignored: 0 });
+        expect(db.getEpisode(1)?.filePath).toBe(offline);
+        expect(saved).toEqual([]);
+    });
 });

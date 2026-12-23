@@ -58,6 +58,7 @@ import type { ExplorerApi } from './explorer';
 import type { LogsApi } from './logs';
 import type { MangaApi, MangaOutputFormat } from './manga';
 import type { MergeApi } from './merge';
+import type { StorageApi } from './storage';
 import type { ProgramResetResult, ProgramsStatus, ProgramUpdateResult, ProgramVersions } from './programs';
 import type { ProgramId, ToolState } from './tools';
 import type { ProviderSetups, SpeechAddresses } from './providerSetups';
@@ -428,6 +429,7 @@ export interface ProgramsApi {
 
 export interface CyberApi {
     manga: MangaApi;
+    storage: StorageApi;
     getSettings: () => Promise<Settings>;
     saveSettings: (settings: Settings) => Promise<Settings>;
     addDownload: (url: string, downloadDir?: string, options?: DownloadOptions) => Promise<AddJobResult>;

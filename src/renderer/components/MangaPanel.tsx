@@ -16,6 +16,7 @@ import { MangaSetup } from './MangaSetup';
 import { MangaTranslationJobs } from './MangaTranslationJobs';
 import { MangaUpdates } from './MangaUpdates';
 import { SettingsPanel } from './SettingsPanel';
+import { StorageManagerPage } from './StorageManagerPage';
 import { SETTINGS_ICON, TabButton } from './TabButton';
 import { TabMenu } from './TabMenu';
 import { ErrorNotice } from './ErrorNotice';
@@ -61,6 +62,9 @@ export function MangaPanel() {
     const closeDownloads = useMangaStore((state) => {
         return state.closeDownloads;
     });
+    const closeStorage = useMangaStore((state) => {
+        return state.closeStorage;
+    });
     const refreshStatus = useMangaStore((state) => {
         return state.refreshStatus;
     });
@@ -105,6 +109,13 @@ export function MangaPanel() {
     }
     if (reading) {
         return <MangaReader />;
+    }
+    if (view === 'storage') {
+        return (
+            <section className="manga" aria-label={t('manga.aria')}>
+                <StorageManagerPage scope="manga" onBack={closeStorage} />
+            </section>
+        );
     }
     if (view === 'downloads') {
         return (

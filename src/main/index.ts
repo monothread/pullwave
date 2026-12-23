@@ -2,7 +2,7 @@ import { appendFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, shell, type Display } from 'electron';
-import { MANGA_PAGE_SCHEME } from '@shared/manga';
+import { MANGA_PAGE_SCHEME, isMangaSupported } from '@shared/manga';
 import { STUDIO_SCHEME } from '@shared/mangaStudio';
 import { ANIME_MEDIA_SCHEME, ANIME_STREAM_SCHEME, isAnimeSupported } from '@shared/anime';
 import { CUT_MEDIA_SCHEME } from '@shared/cut';
@@ -30,6 +30,11 @@ import { removeLegacyBinaries } from './services/tools/legacyBinaries';
 import { ProgramTools } from './services/tools/programTools';
 import { createMangaRuntime } from './mangaRuntime';
 import { registerHandlers } from './ipc/registerHandlers';
+import { registerStorageHandlers } from './ipc/registerStorageHandlers';
+import { animeBaseDirectory } from './services/animeFiles';
+import { DEFAULT_MANGA_FOLDER } from './services/manga/mangaFiles';
+import { createStorageOperationLock } from './services/storage/operationLock';
+import { StorageManager } from './services/storage/storageManager';
 import { registerLlmHandlers } from './ipc/registerLlmHandlers';
 import { registerLogHandlers, type LogWatchers } from './ipc/registerLogHandlers';
 import { processLogs } from './services/logHub';
@@ -314,6 +319,53 @@ interface BootstrapResult {
 function bootstrap(): BootstrapResult {
     const dataDir = app.getPath('userData');
     const settingsStore = new SettingsStore(join(dataDir, 'settings.json'));
+    const initialSettings = settingsStore.get();
+    const defaultDownloadsDir = app.getPath('downloads');
+    const animeStorage: StorageManager | null = isAnimeSupported(process.platform)
+        ? new StorageManager({
+              section: 'anime',
+              storePath: join(dataDir, 'anime-storage-volumes.json'),
+              initialPrimaryDir: animeBaseDirectory(initialSettings, defaultDownloadsDir, process.platform),
+              otherRoots: (): string[] => {
+                  return mangaStorage === null
+                      ? []
+                      : mangaStorage.getVolumes().map((volume) => {
+                            return volume.rootPath;
+                        });
+              },
+              platform: process.platform
+          })
+        : null;
+    const mangaStorage: StorageManager | null =
+        isMangaSupported(process.platform, process.arch) || Boolean(process.env.PULLWAVE_MANGA_URL)
+            ? new StorageManager({
+                  section: 'manga',
+                  storePath: join(dataDir, 'manga-storage-volumes.json'),
+                  initialPrimaryDir: initialSettings.mangaDirectory.length > 0 ? initialSettings.mangaDirectory : join(defaultDownloadsDir, DEFAULT_MANGA_FOLDER),
+                  otherRoots: (): string[] => {
+                      return animeStorage === null
+                          ? []
+                          : animeStorage.getVolumes().map((volume) => {
+                                return volume.rootPath;
+                            });
+                  },
+                  platform: process.platform
+              })
+            : null;
+    const syncStoragePrimary = (): void => {
+        const current = settingsStore.get();
+        if (animeStorage !== null) {
+            animeStorage.syncPrimaryPath(animeBaseDirectory(current, defaultDownloadsDir, process.platform));
+        }
+        if (mangaStorage !== null) {
+            mangaStorage.syncPrimaryPath(current.mangaDirectory.length > 0 ? current.mangaDirectory : join(defaultDownloadsDir, DEFAULT_MANGA_FOLDER));
+        }
+    };
+    syncStoragePrimary();
+    const operationLocks = {
+        anime: createStorageOperationLock(),
+        manga: createStorageOperationLock()
+    };
     readThemeChoice = () => {
         return settingsStore.get();
     };
@@ -439,7 +491,14 @@ function bootstrap(): BootstrapResult {
             return result.canceled ? null : (result.filePaths[0] ?? null);
         },
         saveAnimeDirectory: (directory) => {
-            settingsStore.save({ ...settingsStore.get(), animeDownloadDir: directory });
+            const previous = settingsStore.get();
+            settingsStore.save({ ...previous, animeDownloadDir: directory });
+            try {
+                syncStoragePrimary();
+            } catch (error) {
+                settingsStore.save(previous);
+                throw error;
+            }
         },
         disableAutoTranslate: () => {
             settingsStore.save({ ...settingsStore.get(), animeAutoTranslateNew: false });
@@ -455,6 +514,7 @@ function bootstrap(): BootstrapResult {
             const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
             return result.canceled ? null : (result.filePaths[0] ?? null);
         },
+        storage: animeStorage ?? undefined,
         send: sendToRenderer
     });
     const manga = createMangaRuntime({
@@ -501,7 +561,14 @@ function bootstrap(): BootstrapResult {
             return result.canceled ? null : (result.filePaths[0] ?? null);
         },
         saveMangaDirectory: (directory) => {
-            settingsStore.save({ ...settingsStore.get(), mangaDirectory: directory });
+            const previous = settingsStore.get();
+            settingsStore.save({ ...previous, mangaDirectory: directory });
+            try {
+                syncStoragePrimary();
+            } catch (error) {
+                settingsStore.save(previous);
+                throw error;
+            }
         },
         checkTimes: Number(process.env.PULLWAVE_MANGA_CHECK_MS) > 0 ? { firstMs: Number(process.env.PULLWAVE_MANGA_CHECK_MS), everyMs: Number(process.env.PULLWAVE_MANGA_CHECK_MS) } : undefined,
         systemLocale: app.getLocale(),
@@ -516,7 +583,8 @@ function bootstrap(): BootstrapResult {
             diagnosticLog?.write(message);
         },
         externalBaseUrl: process.env.PULLWAVE_MANGA_URL ?? null,
-        coverFallbackUrl: process.env.PULLWAVE_COVER_FALLBACK_URL
+        coverFallbackUrl: process.env.PULLWAVE_COVER_FALLBACK_URL,
+        storage: mangaStorage ?? undefined
     });
     if (manga) {
         protocol.handle(MANGA_PAGE_SCHEME, (request) => {
@@ -645,8 +713,8 @@ function bootstrap(): BootstrapResult {
         void endAll();
     });
 
-    registerAnimeHandlers(ipcMain, anime ? anime.handlers : null);
-    registerMangaHandlers(ipcMain, manga ? manga.handlers : null);
+    registerAnimeHandlers(ipcMain, anime ? { ...anime.handlers, operationLock: operationLocks.anime } : null);
+    registerMangaHandlers(ipcMain, manga ? { ...manga.handlers, operationLock: operationLocks.manga } : null);
     removeLegacyBinaries(dataDir, [settingsStore.get().ytdlpPath, settingsStore.get().ffmpegPath, process.env.PULLWAVE_ANI_CLI ?? ''], (message) => {
         diagnosticLog?.write(message);
     });
@@ -819,6 +887,7 @@ function bootstrap(): BootstrapResult {
         },
         browserCatalog,
         onSettingsSaved: (settings) => {
+            syncStoragePrimary();
             applyLanguage(settings.language, app.getLocale());
             repaintWindowBackground();
             autostart.sync(settings.launchAtLogin);
@@ -830,6 +899,9 @@ function bootstrap(): BootstrapResult {
         },
         animeFolderLocked: () => {
             return anime !== null && anime.db.list().length > 0;
+        },
+        mangaFolderLocked: () => {
+            return manga !== null && manga.db.list().length > 0;
         },
         chooseDirectory: async (defaultPath) => {
             const options = {
@@ -843,6 +915,36 @@ function bootstrap(): BootstrapResult {
             shell.showItemInFolder(path);
         },
         defaultDownloadDir: app.getPath('downloads')
+    });
+    registerStorageHandlers({
+        ipcMain,
+        storages: { anime: anime ? animeStorage : null, manga: manga ? mangaStorage : null },
+        anime,
+        manga,
+        platform: process.platform,
+        operationLocks,
+        chooseVolumeFolder: async (section) => {
+            if (process.env.PULLWAVE_STORAGE_ADD_DIR) {
+                return process.env.PULLWAVE_STORAGE_ADD_DIR;
+            }
+            const targetStorage = section === 'anime' ? animeStorage : mangaStorage;
+            const defaultPath = targetStorage?.defaultDirectory() ?? defaultDownloadsDir;
+            const options = { defaultPath, properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
+            const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+            return result.canceled ? null : (result.filePaths[0] ?? null);
+        },
+        chooseReconnectFolder: async (_section, startAt) => {
+            if (process.env.PULLWAVE_STORAGE_RECONNECT_DIR) {
+                return process.env.PULLWAVE_STORAGE_RECONNECT_DIR;
+            }
+            const options = { defaultPath: startAt, properties: ['openDirectory'] as Array<'openDirectory'> };
+            const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+            return result.canceled ? null : (result.filePaths[0] ?? null);
+        },
+        openFolder: (path) => {
+            void shell.openPath(path);
+        },
+        send: sendToRenderer
     });
     return {
         startMinimized: settingsStore.get().startMinimized,

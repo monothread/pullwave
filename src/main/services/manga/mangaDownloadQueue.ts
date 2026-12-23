@@ -37,6 +37,12 @@ export interface MangaQueueDependencies {
     onLibraryEntryChanged: (mangaId: number) => void;
     onChapterDownloaded?: (mangaId: number) => void;
     onHeldChange: (held: boolean) => void;
+    baseDirectory?: () => string;
+    canWriteTo?: (path: string) => boolean;
+    isVolumeOffline?: (path: string) => boolean;
+    isChapterOffline?: (chapterId: number) => boolean;
+    resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
+    onChapterLocationSaved?: (chapterId: number, filePath: string) => void;
     limits?: MangaDownloadLimits;
     platform?: NodeJS.Platform;
     now?: () => number;
@@ -516,7 +522,7 @@ export class MangaDownloadQueue {
 
     private targetFor(manga: MangaRecord, chapter: MangaChapterRecord): ChapterTarget {
         const known = this.outputPaths.get(chapter.id) ?? this.deps.db.outputPathOf(chapter.id);
-        if (known !== null && this.canReuse(chapter.id, known)) {
+        if (known !== null && this.deps.isVolumeOffline?.(known) !== true && this.canReuse(chapter.id, known)) {
             return { outputPath: known, format: formatOfPath(known) };
         }
         const platform = this.deps.platform ?? process.platform;
@@ -542,11 +548,33 @@ export class MangaDownloadQueue {
         return takenHere || this.deps.db.isOutputPathClaimed(outputPath, chapterId);
     }
 
+    private existingMangaFolder(mangaId: number, platform: NodeJS.Platform): string | null {
+        const path = pathFor(platform);
+        const downloaded = this.deps.db.chaptersOf(mangaId).find((chapter) => {
+            return (
+                hasChapterFile(chapter.status) &&
+                chapter.filePath !== null &&
+                this.deps.isChapterOffline?.(chapter.id) !== true &&
+                this.deps.isVolumeOffline?.(chapter.filePath) !== true
+            );
+        });
+        if (downloaded?.filePath) {
+            const folder = path.dirname(downloaded.filePath);
+            if (this.deps.pathExists(folder)) {
+                return folder;
+            }
+        }
+        return null;
+    }
+
     private wantedPath(manga: MangaRecord, chapter: MangaChapterRecord): string {
         const platform = this.deps.platform ?? process.platform;
         const settings = this.deps.getSettings();
-        const base = settings.mangaDirectory.length > 0 ? settings.mangaDirectory : pathFor(platform).join(this.deps.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
-        return chapterOutputPath(mangaDirectory(base, manga.title, platform), chapter, settings.mangaFormat, platform);
+        const existingFolder = this.existingMangaFolder(manga.id, platform);
+        const base =
+            this.deps.baseDirectory?.() ??
+            (settings.mangaDirectory.length > 0 ? settings.mangaDirectory : pathFor(platform).join(this.deps.defaultDownloadDir, DEFAULT_MANGA_FOLDER));
+        return chapterOutputPath(existingFolder ?? mangaDirectory(base, manga.title, platform), chapter, settings.mangaFormat, platform);
     }
 
     private findLeftoverWork(manga: MangaRecord, chapter: MangaChapterRecord): string | null {
@@ -575,6 +603,11 @@ export class MangaDownloadQueue {
             return false;
         }
         const { outputPath, format } = this.targetFor(manga, chapter);
+        if (this.deps.canWriteTo?.(outputPath) === false) {
+            this.finishWithError(job, { code: 'DISK', message: 'The storage volume is offline. Reconnect it before downloading.' });
+            this.deps.onLibraryEntryChanged(job.mangaId);
+            return false;
+        }
         try {
             this.deps.ensureDirectory(pathFor(this.deps.platform ?? process.platform).dirname(outputPath));
         } catch (error) {
@@ -688,10 +721,14 @@ export class MangaDownloadQueue {
 
     private finishDownloaded(job: MangaJob, result: ChapterDownloadResult): void {
         const { filePath, sizeBytes, pageCount, missingPages } = result;
+        const location = this.deps.resolveLocation?.(filePath) ?? null;
         if (missingPages.length > 0) {
-            this.deps.db.markIncomplete(job.chapterId, filePath, sizeBytes, pageCount);
+            this.deps.db.markIncomplete(job.chapterId, filePath, sizeBytes, pageCount, location);
         } else {
-            this.deps.db.markDone(job.chapterId, filePath, sizeBytes, pageCount);
+            this.deps.db.markDone(job.chapterId, filePath, sizeBytes, pageCount, location);
+        }
+        if (location === null) {
+            this.deps.onChapterLocationSaved?.(job.chapterId, filePath);
         }
         this.outputPaths.delete(job.chapterId);
         this.tries.delete(job.chapterId);

@@ -2,7 +2,7 @@ import { dirname } from 'node:path';
 import { asTranslationLanguage } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { hasChapterFile, IDLE_MANGA_CHECK_STATE } from '@shared/manga';
-import type { ComponentHealth, LibraryManga, MangaChapter, MangaCheckResponse, MangaCheckState, MangaUpdateEntry, ReadingEntry, MangaGroup, MangaHealth, MangaToolUpdateResult, MangaToolVersions, MangaGroupResponse, MangaImportResponse, MangaJob, MangaMigrationResponse, MangaRenameSeriesResponse, MangaResult, MangaRetitleResponse, MangaSeriesResponse, MangaSourceMigrationResponse, MangaStatusInfo } from '@shared/manga';
+import type { ComponentHealth, LibraryManga, MangaChapter, MangaChapterRecord, MangaCheckResponse, MangaCheckState, MangaUpdateEntry, ReadingEntry, MangaGroup, MangaHealth, MangaToolUpdateResult, MangaToolVersions, MangaGroupResponse, MangaImportResponse, MangaJob, MangaMigrationResponse, MangaRenameSeriesResponse, MangaResult, MangaRetitleResponse, MangaSeriesResponse, MangaSourceMigrationResponse, MangaStatusInfo } from '@shared/manga';
 import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MangaTranslations } from '../services/manga/mangaTranslations';
 import type { MangaDb } from '../services/manga/mangaDb';
@@ -16,8 +16,10 @@ import type { MangaToolUpdates } from '../services/manga/mangaToolUpdates';
 import type { MangaDownloadQueue } from '../services/manga/mangaDownloadQueue';
 import { asDownloadRequest, asReadingRecord, asExtensionAction, asGroupName, asId, asIds, asPageIndex, asListRequest, asPackageName, asPreferenceChange, asReadRequest, asRetitleRequest, asSeriesRequest, asSourceId, asSourceMigrationRequest, asStoreUrl } from '../services/manga/mangaRequests';
 import { cleanSeriesName } from '@shared/series';
+import { pathKey } from '../services/animeFiles';
 import type { MangaService } from '../services/manga/mangaService';
 import { fromStoredAddress, toStoredAddress } from '../services/manga/serverAddress';
+import { createStorageOperationLock, type StorageOperationLock } from '../services/storage/operationLock';
 import type { IpcMainLike } from './registerHandlers';
 
 export interface MangaHandlerDependencies {
@@ -33,8 +35,13 @@ export interface MangaHandlerDependencies {
     db: MangaDb;
     reader: Pick<MangaReader, 'pages'>;
     repair: Pick<MangaRepair, 'repair' | 'repairMissing' | 'isRepairing'>;
-    translations: Pick<MangaTranslations, 'list' | 'jobs' | 'isTranslating' | 'start' | 'cancel' | 'forget'>;
+    translations: Pick<MangaTranslations, 'list' | 'jobs' | 'isTranslating' | 'start' | 'cancel' | 'forget' | 'forgetWork' | 'relink'>;
     removeChapterFiles: (paths: string[]) => void;
+    operationLock?: StorageOperationLock;
+    platform?: NodeJS.Platform;
+    isFileOffline?: (path: string) => boolean;
+    isChapterOffline?: (chapterId: number) => boolean;
+    resolveChapterState?: (chapter: MangaChapterRecord) => { fileMissing: boolean; volumeOffline: boolean };
     folderOf: (mangaId: number) => string | null;
     openFolder: (path: string) => void;
     openSite: (url: string) => void;
@@ -192,11 +199,27 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         registerUnsupported(ipcMain);
         return;
     }
-    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, checkNewChapters, checkState, renameFolder, refreshMetadata, translations } = deps;
-    let migrating = false;
+    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, checkNewChapters, checkState, renameFolder, refreshMetadata, translations, isFileOffline, isChapterOffline, resolveChapterState } = deps;
+    const operationLock = deps.operationLock ?? createStorageOperationLock();
+    const platform = deps.platform ?? process.platform;
+    const releaseStack: Array<() => void> = [];
 
     function present(manga: LibraryManga): LibraryManga {
-        return { ...manga, thumbnailUrl: covers.urlOf(manga.id) ?? fromStoredAddress(manga.thumbnailUrl, service.baseUrl) };
+        const chapters =
+            resolveChapterState === undefined
+                ? manga.chapters
+                : manga.chapters.map((chapter) => {
+                      const state = resolveChapterState(chapter);
+                      if (!state.fileMissing && !state.volumeOffline) {
+                          return chapter;
+                      }
+                      return {
+                          ...chapter,
+                          ...(state.fileMissing ? { fileMissing: true } : {}),
+                          ...(state.volumeOffline ? { volumeOffline: true } : {})
+                      };
+                  });
+        return { ...manga, chapters, thumbnailUrl: covers.urlOf(manga.id) ?? fromStoredAddress(manga.thumbnailUrl, service.baseUrl) };
     }
 
     function store<T extends { thumbnailUrl: string | null }>(value: T): T {
@@ -215,9 +238,20 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         });
     }
 
+    function isMigrating(): boolean {
+        return operationLock.isBusy();
+    }
+
     function setMigrating(value: boolean): void {
-        migrating = value;
-        queue.setFoldersMoving(value);
+        if (value) {
+            releaseStack.push(operationLock.acquire());
+            queue.setFoldersMoving(true);
+            return;
+        }
+        releaseStack.pop()?.();
+        if (releaseStack.length === 0) {
+            queue.setFoldersMoving(false);
+        }
     }
 
     function isWorkingOn(mangaId: number): boolean {
@@ -243,7 +277,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (manga.title === title) {
             return { ok: true, manga: present(manga) };
         }
-        if (migrating || isWorkingOn(mangaId)) {
+        if (isMigrating() || isWorkingOn(mangaId)) {
             return { ok: false, reason: 'busy' };
         }
         setMigrating(true);
@@ -272,7 +306,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     function removeFilesOf(paths: Array<string | null>): void {
         removeChapterFiles(
             paths.filter((path): path is string => {
-                return path !== null;
+                return path !== null && isFileOffline?.(path) !== true;
             })
         );
     }
@@ -288,7 +322,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (id === null) {
             return { ok: false, reason: 'missing' };
         }
-        return migrating ? { ok: false, reason: 'moving' } : translations.start(id, again === true, asTranslationLanguage(language));
+        return isMigrating() ? { ok: false, reason: 'moving' } : translations.start(id, again === true, asTranslationLanguage(language));
     });
     ipcMain.handle(IPC.mangaTranslateCancel, (_event, chapterId) => {
         const id = asId(chapterId);
@@ -355,8 +389,16 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (id === null || (pageIndex !== null && index === null)) {
             return invalid('The chapter is not valid.');
         }
-        if (migrating) {
+        if (isMigrating()) {
             return invalid('The folder of the mangas is being moved.');
+        }
+        const chapter = db.getChapter(id);
+        if (
+            chapter?.filePath !== null &&
+            chapter?.filePath !== undefined &&
+            (isChapterOffline?.(id) === true || isFileOffline?.(chapter.filePath) === true)
+        ) {
+            return invalid('The storage volume is offline. Reconnect it before repairing.');
         }
         return repair.repair(id, index);
     });
@@ -414,7 +456,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     });
     ipcMain.handle(IPC.mangaDownload, (_event, request) => {
         const checked = asDownloadRequest(request);
-        if (checked === null || migrating) {
+        if (checked === null || isMigrating()) {
             return null;
         }
         const manga = queue.enqueue({
@@ -428,7 +470,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         return manga === null ? null : present(manga);
     });
     ipcMain.handle(IPC.mangaDownloadMissing, (_event, mangaIds) => {
-        if (!migrating) {
+        if (!isMigrating()) {
             const ids = asIds(mangaIds);
             queue.downloadMissing(ids);
             void repair.repairMissing(ids);
@@ -470,7 +512,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         queue.pauseAll();
     });
     ipcMain.handle(IPC.mangaResumeAll, (): void => {
-        if (!migrating) {
+        if (!isMigrating()) {
             queue.resumeAll();
         }
     });
@@ -478,7 +520,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         queue.pauseMangas(asIds(mangaIds));
     });
     ipcMain.handle(IPC.mangaResumeMangas, (_event, mangaIds): void => {
-        if (!migrating) {
+        if (!isMigrating()) {
             queue.resumeMangas(asIds(mangaIds));
         }
     });
@@ -488,7 +530,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     byChapter.forEach(([channel, action]) => {
         ipcMain.handle(channel, (_event, chapterId) => {
             const id = asId(chapterId);
-            if (id !== null && (!migrating || action === 'cancel' || action === 'pause' || action === 'stopAutoRetry')) {
+            if (id !== null && (!isMigrating() || action === 'cancel' || action === 'pause' || action === 'stopAutoRetry')) {
                 queue[action](id);
             }
         });
@@ -499,7 +541,10 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     ipcMain.handle(IPC.mangaRemoveDownload, (_event, chapterId) => {
         const id = asId(chapterId);
         const chapter = id === null ? null : db.getChapter(id);
-        if (id === null || chapter === null || migrating || !hasChapterFile(chapter.status)) {
+        if (id === null || chapter === null || isMigrating() || !hasChapterFile(chapter.status)) {
+            return;
+        }
+        if (chapter.filePath !== null && (isChapterOffline?.(id) === true || isFileOffline?.(chapter.filePath) === true)) {
             return;
         }
         queue.forget([id]);
@@ -514,24 +559,44 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     });
     ipcMain.handle(IPC.mangaRemoveManga, (_event, mangaId) => {
         const id = asId(mangaId);
-        if (id === null || migrating || db.getManga(id) === null) {
+        if (id === null || isMigrating() || db.getManga(id) === null) {
             return;
         }
-        const chapterIds = db.chaptersOf(id).map((chapter) => {
+        const chapters = db.chaptersOf(id);
+        const chapterIds = chapters.map((chapter) => {
             return chapter.id;
         });
+        const offlineChapterIds: number[] = [];
+        const onlineChapterIds: number[] = [];
+        const offlinePaths = new Set<string>();
+        chapters.forEach((chapter) => {
+            const isOffline =
+                isChapterOffline?.(chapter.id) === true ||
+                (chapter.filePath !== null && isFileOffline?.(chapter.filePath) === true);
+            if (isOffline) {
+                offlineChapterIds.push(chapter.id);
+                if (chapter.filePath !== null) {
+                    offlinePaths.add(pathKey(chapter.filePath, platform));
+                }
+            } else {
+                onlineChapterIds.push(chapter.id);
+            }
+        });
         queue.forget(chapterIds);
-        translations.forget(chapterIds);
-        const removed = db.removeManga(id);
+        if (offlineChapterIds.length > 0) {
+            translations.forgetWork(offlineChapterIds);
+        }
+        if (onlineChapterIds.length > 0) {
+            translations.forget(onlineChapterIds);
+        }
+        const removed = db.removeManga(id, platform).filter((path): path is string => {
+            return path !== null && !offlinePaths.has(pathKey(path, platform)) && isFileOffline?.(path) !== true;
+        });
         removeFilesOf(removed);
         deps.cleanupStaleMetadata?.(
-            removed
-                .filter((path): path is string => {
-                    return path !== null;
-                })
-                .map((path) => {
-                    return dirname(path);
-                })
+            removed.map((path) => {
+                return dirname(path);
+            })
         );
         covers.remove(id);
         deps.onLibraryChanged();
@@ -619,7 +684,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (checked === null) {
             return { ok: false, reason: 'invalid' };
         }
-        if (migrating || isWorkingOn(checked.mangaId)) {
+        if (isMigrating() || isWorkingOn(checked.mangaId)) {
             return { ok: false, reason: 'busy' };
         }
         const outcome = db.moveToSource(checked.mangaId, {
@@ -643,6 +708,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
                 queue.stopAutoRetry(id);
             });
             queue.forget(droppedIds);
+            translations.forgetWork(droppedIds);
         }
         deps.onLibraryChanged();
         refreshCover(checked.mangaId);
@@ -731,7 +797,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         }
     });
     ipcMain.handle(IPC.mangaMigrateFolder, async (): Promise<MangaMigrationResponse> => {
-        if (migrating || queue.pendingCount() > 0 || translations.jobs().length > 0) {
+        if (isMigrating() || queue.pendingCount() > 0 || translations.jobs().length > 0) {
             return { ok: false, reason: 'busy' };
         }
         setMigrating(true);
@@ -744,7 +810,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         }
     });
     ipcMain.handle(IPC.mangaImportLibrary, async (): Promise<MangaImportResponse> => {
-        if (migrating) {
+        if (isMigrating()) {
             return { ok: false, reason: 'busy' };
         }
         if (deps.importLibrary === undefined) {

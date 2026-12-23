@@ -342,6 +342,7 @@ describe('the console layer: the disk space', () => {
 
     it('draws the folder of the other section with a warm colour made of the red and the yellow of the theme', () => {
         expect(styleOf(sheet, '.disk')).toEqual({ '--disk-sibling': 'color-mix(in srgb, var(--red) 45%, var(--yellow))' });
+        expect(styleOf(sheet, '.storage')).toMatchObject({ '--disk-sibling': 'color-mix(in srgb, var(--red) 45%, var(--yellow))' });
         expect(styleOf(sheet, '.disk__segment--sibling')).toEqual({ stroke: 'var(--disk-sibling)' });
         expect(styleOf(sheet, '.disk__item--sibling .disk__swatch')).toEqual({
             background: 'var(--disk-sibling)',
@@ -351,6 +352,7 @@ describe('the console layer: the disk space', () => {
 
     it.each(['synthwave', 'synthwave-light', 'amber-city', 'amber-city-light', 'pink-noir', 'pink-noir-light', 'cyber-gold', 'cyber-gold-light', 'sakura', 'sakura-dark'])('uses the green of the %s theme for the folder of the other section, because its cyan or magenta is warm', (theme) => {
         expect(styleOf(sheet, `:root[data-theme='${theme}'] .disk`)).toEqual({ '--disk-sibling': 'var(--green)' });
+        expect(styleOf(sheet, `:root[data-theme='${theme}'] .storage`)).toEqual({ '--disk-sibling': 'var(--green)' });
     });
 
     it('does not change the colour of the folder of the other section in the other themes', () => {
@@ -361,9 +363,13 @@ describe('the console layer: the disk space', () => {
             .map((rule) => {
                 return rule.selector;
             });
-        expect(overridden.sort()).toEqual(['.disk', ...['synthwave', 'synthwave-light', 'amber-city', 'amber-city-light', 'pink-noir', 'pink-noir-light', 'cyber-gold', 'cyber-gold-light', 'sakura', 'sakura-dark'].map((theme) => {
-            return `:root[data-theme='${theme}'] .disk`;
-        })].sort());
+        expect(overridden.sort()).toEqual([
+            '.disk',
+            '.storage',
+            ...['synthwave', 'synthwave-light', 'amber-city', 'amber-city-light', 'pink-noir', 'pink-noir-light', 'cyber-gold', 'cyber-gold-light', 'sakura', 'sakura-dark'].flatMap((theme) => {
+                return [`:root[data-theme='${theme}'] .disk`, `:root[data-theme='${theme}'] .storage`];
+            })
+        ].sort());
     });
 
     it('lights the part of the ring of the line of the legend that is pointed at, and dims the others', () => {

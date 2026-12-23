@@ -1,5 +1,5 @@
 import { rmdirSync, rmSync } from 'node:fs';
-import { dirname, join, posix, win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 import { MAX_SEASON } from '@shared/series';
 import type { Settings } from '@shared/types';
 import { subtitleFilesOf, type SubtitleFileSystem } from './subtitleFiles';
@@ -9,7 +9,7 @@ export const MAX_FOLDER_NAME_LENGTH = 100;
 export const MIN_FOLDER_NAME_LENGTH = 20;
 export const WINDOWS_PATH_BUDGET = 240;
 const FORBIDDEN_FILE_CHARACTERS = new RegExp(`[<>:"/\\\\|?*${String.fromCharCode(0)}-${String.fromCharCode(31)}]`, 'g');
-const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 export interface FolderNameOptions {
     platform?: NodeJS.Platform;
@@ -25,8 +25,24 @@ export function subtitlePathFor(videoPath: string, platform: NodeJS.Platform = p
     return `${extension.length > 0 ? videoPath.slice(0, -extension.length) : videoPath}.vtt`;
 }
 
-export function filesOfEpisode(videoPath: string, files?: SubtitleFileSystem): string[] {
-    return [...new Set([videoPath, subtitlePathFor(videoPath), ...subtitleFilesOf(videoPath, files), metadataPathFor(videoPath)])];
+export function stripWindowsExtendedPrefix(target: string): string {
+    if (target.startsWith('\\\\?\\UNC\\') || target.startsWith('\\\\?\\unc\\')) {
+        return `\\\\${target.slice(8)}`;
+    }
+    if (target.startsWith('\\\\?\\')) {
+        return target.slice(4);
+    }
+    return target;
+}
+
+export function pathKey(target: string, platform: NodeJS.Platform = process.platform): string {
+    const cleaned = platform === 'win32' ? stripWindowsExtendedPrefix(target) : target;
+    const resolved = pathFor(platform).resolve(cleaned);
+    return platform === 'win32' || platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+
+export function filesOfEpisode(videoPath: string, files?: SubtitleFileSystem, platform: NodeJS.Platform = process.platform): string[] {
+    return [...new Set([videoPath, subtitlePathFor(videoPath, platform), ...subtitleFilesOf(videoPath, files, platform), metadataPathFor(videoPath, platform)])];
 }
 
 export function animeFolderName(title: string, options: FolderNameOptions = {}): string {
@@ -45,8 +61,9 @@ export function animeFileName(title: string, episode: string): string {
 
 export const METADATA_FILE_NAME = 'pullwave.json';
 
-export function metadataPathFor(videoPath: string): string {
-    return join(dirname(videoPath), METADATA_FILE_NAME);
+export function metadataPathFor(videoPath: string, platform: NodeJS.Platform = process.platform): string {
+    const path = pathFor(platform);
+    return path.join(path.dirname(videoPath), METADATA_FILE_NAME);
 }
 
 export const EPISODE_FOLDER_PREFIX = 'Episode ';
@@ -78,7 +95,13 @@ export function seriesFolderOf(animeFolder: string, platform: NodeJS.Platform = 
 
 export function isInsideDirectory(child: string, parent: string, platform: NodeJS.Platform = process.platform): boolean {
     const path = pathFor(platform);
-    const relative = path.relative(path.resolve(parent), path.resolve(child));
+    const cleanChild = platform === 'win32' ? stripWindowsExtendedPrefix(child) : child;
+    const cleanParent = platform === 'win32' ? stripWindowsExtendedPrefix(parent) : parent;
+    const resolvedParent = path.resolve(cleanParent);
+    const resolvedChild = path.resolve(cleanChild);
+    const compareParent = platform === 'win32' || platform === 'darwin' ? resolvedParent.toLowerCase() : resolvedParent;
+    const compareChild = platform === 'win32' || platform === 'darwin' ? resolvedChild.toLowerCase() : resolvedChild;
+    const relative = path.relative(compareParent, compareChild);
     const leavesParent = relative === '..' || relative.startsWith(`..${path.sep}`);
     return !leavesParent && !path.isAbsolute(relative);
 }
@@ -122,10 +145,12 @@ export function animeFoldersToRemove(title: string, filePaths: readonly string[]
         ...filePaths.map((file) => {
             return path.dirname(file);
         }),
-        animeDownloadDirectory(baseDir, title, platform)
+        ...(baseDir.length > 0 ? [animeDownloadDirectory(baseDir, title, platform)] : [])
     ];
     return [...new Set(candidates)].filter((folder) => {
-        return path.basename(folder) === expectedFolderName(path.dirname(folder), title, platform);
+        const actual = path.basename(folder);
+        const expected = expectedFolderName(path.dirname(folder), title, platform);
+        return platform === 'win32' || platform === 'darwin' ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
     });
 }
 

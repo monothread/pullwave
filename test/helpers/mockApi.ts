@@ -16,6 +16,7 @@ import type { LogLine, LogSource } from '@shared/logs';
 import type { LibraryManga, MangaApi, MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MergeChooseResponse, MergeProbeResponse, MergeRun, MergeStartResponse } from '@shared/merge';
+import type { StorageApi, StorageMoveProgress, StorageSection } from '@shared/storage';
 import type { ProgramInfo, ProgramResetResult, ProgramUpdateResult, ProgramVersions, ProgramsStatus } from '@shared/programs';
 import { PROGRAM_IDS, type ProgramId, type ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
@@ -27,6 +28,7 @@ export type MockConvertApi = { [K in keyof CyberApi['convert']]: ReturnType<type
 export type MockMergeApi = { [K in keyof CyberApi['merge']]: ReturnType<typeof vi.fn> };
 export type MockExplorerApi = { [K in keyof CyberApi['explorer']]: ReturnType<typeof vi.fn> };
 export type MockLogsApi = { [K in keyof CyberApi['logs']]: ReturnType<typeof vi.fn> };
+export type MockStorageApi = { [K in keyof StorageApi]: ReturnType<typeof vi.fn> };
 
 export function makeProgramInfo(id: ProgramId, overrides: Partial<ProgramInfo> = {}): ProgramInfo {
     return { id, state: { id, status: 'ready', version: '1.0.0', bytesDone: 0, bytesTotal: 0, percent: 100, error: null }, custom: false, directory: `/tools/${id}/1.0.0`, ...overrides };
@@ -51,8 +53,9 @@ export function makeProgramVersions(overrides: Partial<ProgramVersions> = {}): P
 }
 
 export interface MockApiHandle {
-    api: { [K in Exclude<keyof CyberApi, 'manga' | 'programs' | 'cut' | 'convert' | 'merge' | 'explorer' | 'logs'>]: ReturnType<typeof vi.fn> } & {
+    api: { [K in Exclude<keyof CyberApi, 'manga' | 'storage' | 'programs' | 'cut' | 'convert' | 'merge' | 'explorer' | 'logs'>]: ReturnType<typeof vi.fn> } & {
         manga: MockMangaApi;
+        storage: MockStorageApi;
         programs: MockProgramsApi;
         cut: MockCutApi;
         convert: MockConvertApi;
@@ -81,6 +84,8 @@ export interface MockApiHandle {
     emitJobUpdate: (job: DownloadJob) => void;
     emitJobRemoved: (id: string) => void;
     emitHistoryChanged: () => void;
+    emitStorageMoveProgress: (progress: StorageMoveProgress) => void;
+    emitStorageChanged: () => void;
     emitAppUpdateState: (state: AppUpdateState) => void;
     emitAnimeJob: (job: AnimeJob) => void;
     emitAnimeQueueHeld: (held: boolean) => void;
@@ -118,6 +123,8 @@ export function createMockApi(): MockApiHandle {
     const cutListeners: Array<(run: CutRun) => void> = [];
     const convertListeners: Array<(run: ConvertRun) => void> = [];
     const mergeListeners: Array<(run: MergeRun) => void> = [];
+    const storageMoveListeners: Array<(progress: StorageMoveProgress) => void> = [];
+    const storageChangedListeners: Array<(section?: StorageSection) => void> = [];
     const logListeners: Array<{ source: LogSource; listener: (lines: LogLine[]) => void }> = [];
     const programUpdateListeners: Array<(state: ToolState) => void> = [];
     const mangaToolListeners: Array<(state: ToolState) => void> = [];
@@ -528,8 +535,48 @@ export function createMockApi(): MockApiHandle {
         })
     };
 
+    const storage: MockStorageApi = {
+        list: vi.fn(async (section) => {
+            return { section, volumes: [], items: [] };
+        }),
+        addVolume: vi.fn(async () => {
+            return { ok: false, reason: 'cancelled' };
+        }),
+        renameVolume: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        setDefaultVolume: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        reconnectVolume: vi.fn(async () => {
+            return { ok: false, reason: 'cancelled' };
+        }),
+        removeVolume: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        openVolumeFolder: vi.fn(async () => {
+            return undefined;
+        }),
+        importFromVolume: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        moveItem: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        purgeItem: vi.fn(async () => {
+            return { ok: false, reason: 'not-found' };
+        }),
+        onMoveProgress: vi.fn((listener: (progress: StorageMoveProgress) => void) => {
+            return subscribe(storageMoveListeners, listener);
+        }),
+        onChanged: vi.fn((listener: (section?: StorageSection) => void) => {
+            return subscribe(storageChangedListeners, listener);
+        })
+    };
+
     const api: MockApiHandle['api'] = {
         manga,
+        storage,
         programs,
         cut,
         convert,
@@ -1035,6 +1082,16 @@ export function createMockApi(): MockApiHandle {
         emitHistoryChanged: () => {
             historyListeners.forEach((listener) => {
                 listener();
+            });
+        },
+        emitStorageMoveProgress: (progress) => {
+            storageMoveListeners.forEach((listener) => {
+                listener(progress);
+            });
+        },
+        emitStorageChanged: (section?: StorageSection) => {
+            storageChangedListeners.forEach((listener) => {
+                listener(section);
             });
         }
     };

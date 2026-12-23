@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { readEpisodeMetadata } from './episodeMetadata';
 
@@ -30,6 +30,10 @@ export const defaultScanFileSystem: ScanFileSystem = {
     },
     read: (path) => {
         try {
+            const stats = lstatSync(path);
+            if (!stats.isFile() || stats.isSymbolicLink() || stats.size > 2 * 1024 * 1024) {
+                return null;
+            }
             return readFileSync(path, 'utf-8');
         } catch {
             return null;

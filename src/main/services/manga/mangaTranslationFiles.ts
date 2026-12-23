@@ -60,18 +60,23 @@ export function translationStem(chapterFile: string): string {
     return `${startOf(chapterFile, MAX_STEM_BYTES - suffix.length)}${suffix}`;
 }
 
-function nameStart(path: string): number {
-    return (path.includes('/') ? path.lastIndexOf('/') : path.lastIndexOf('\\')) + 1;
+function nameStart(path: string, platform: NodeJS.Platform = process.platform): number {
+    const isWindowsPath = platform === 'win32' || /^[A-Za-z]:\\/.test(path) || path.startsWith('\\\\');
+    return isWindowsPath ? Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1 : path.lastIndexOf('/') + 1;
 }
 
-export function translationFilePath(chapterPath: string, language: TranslationLanguage): string {
-    const start = nameStart(chapterPath);
+export function translationFilePath(
+    chapterPath: string,
+    language: TranslationLanguage,
+    platform: NodeJS.Platform = process.platform
+): string {
+    const start = nameStart(chapterPath, platform);
     return `${chapterPath.slice(0, start)}${translationStem(chapterPath.slice(start))}.${languageSlug(language)}${TRANSLATION_EXTENSION}`;
 }
 
-export function translationFilePaths(chapterPath: string): string[] {
+export function translationFilePaths(chapterPath: string, platform: NodeJS.Platform = process.platform): string[] {
     return TRANSLATION_LANGUAGES.map((language) => {
-        return translationFilePath(chapterPath, language);
+        return translationFilePath(chapterPath, language, platform);
     });
 }
 

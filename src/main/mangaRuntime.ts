@@ -8,7 +8,7 @@ import { mangaTranslationTargetOf } from '@shared/subtitleTarget';
 import { mangaModelOf } from '@shared/translationModel';
 import type { Settings, SiteBrowser } from '@shared/types';
 import type { MangaHandlerDependencies } from './ipc/registerMangaHandlers';
-import { isInsideDirectory } from './services/animeFiles';
+import { isInsideDirectory, pathKey } from './services/animeFiles';
 import { createLlmAccess } from './services/llmAccess';
 import type { LlmFetch } from './services/llmProviders';
 import { createModelLoader } from './services/manga/mangaModels';
@@ -23,10 +23,10 @@ import { MangaDb } from './services/manga/mangaDb';
 import { MangaDownloadQueue } from './services/manga/mangaDownloadQueue';
 import { importMangaLibrary } from './services/manga/mangaLibraryImport';
 import { scanMangaLibraryFolder, type MangaScanFileSystem } from './services/manga/mangaLibraryScan';
-import { defaultMangaMetadataFiles, MANGA_METADATA_FILE, refreshMangaMetadata, refreshMangaMetadataFor, type MangaMetadataFiles } from './services/manga/mangaMetadata';
+import { defaultMangaMetadataFiles, MANGA_METADATA_FILE, refreshMangaMetadataFor, type MangaMetadataFiles } from './services/manga/mangaMetadata';
 import { migrateMangaFolder, renameMangaFolder, type MangaMigrationFileSystem } from './services/manga/mangaMigration';
 import { MangaUpdateChecker } from './services/manga/mangaUpdateChecker';
-import { COMIC_INFO_FILE, DEFAULT_MANGA_FOLDER, isCompletePage, mangaDirectory } from './services/manga/mangaFiles';
+import { COMIC_INFO_FILE, DEFAULT_MANGA_FOLDER, isCompletePage, mangaDirectory, pathFor } from './services/manga/mangaFiles';
 import { createImageFetcher } from './services/manga/mangaImages';
 import { LocalPages } from './services/manga/localPages';
 import { MangaCovers } from './services/manga/mangaCovers';
@@ -42,6 +42,7 @@ import { FlareSolverrDocker, FlareSolverrDockerError, type FlareSolverrDockerDep
 import { SUWAYOMI_SELECTED_FILE, suwayomiSpec } from './services/tools/suwayomiRelease';
 import { MangaToolUpdates } from './services/manga/mangaToolUpdates';
 import { readSelectedFlareSolverr } from './services/tools/flaresolverrUpdate';
+import type { StorageManager } from './services/storage/storageManager';
 import { SuwayomiServer, type SuwayomiServerDependencies } from './services/tools/suwayomiServer';
 import { ToolInstaller, type ToolInstallerDependencies } from './services/tools/toolInstaller';
 
@@ -73,6 +74,7 @@ export interface MangaRuntimeOptions {
     toolDependencies?: Partial<ToolInstallerDependencies>;
     serverDependencies?: Partial<SuwayomiServerDependencies>;
     helperDependencies?: FlareSolverrDockerDependencies;
+    storage?: StorageManager;
     fetchImpl?: typeof fetch;
 }
 
@@ -194,6 +196,48 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
     const spec = suwayomiSpec(options.platform, options.arch);
     const db = new MangaDb(join(root, 'manga.db'));
     db.failInterrupted();
+    const backfillChapterLocations = (): void => {
+        const storage = options.storage;
+        if (storage === undefined) {
+            return;
+        }
+        const updates = db.chapterLocationsWithoutVolume().flatMap((row) => {
+            if (row.filePath === null) {
+                return [];
+            }
+            const location = storage.locationOfPath(row.filePath);
+            return location === null ? [] : [{ chapterId: row.chapterId, volumeId: location.volumeId, relativePath: location.relativePath }];
+        });
+        db.setChapterLocations(updates);
+    };
+    const recordChapterLocation = (chapterId: number, filePath: string): void => {
+        const storage = options.storage;
+        if (storage === undefined) {
+            return;
+        }
+        const location = storage.locationOfPath(filePath);
+        if (location !== null) {
+            db.setChapterLocations([{ chapterId, volumeId: location.volumeId, relativePath: location.relativePath }]);
+        }
+    };
+    backfillChapterLocations();
+    const isOfflinePath = (path: string): boolean => {
+        return options.storage?.isPathOnOfflineVolume(path) ?? false;
+    };
+    const canWriteMangaPath = (path: string): boolean => {
+        return !isOfflinePath(path);
+    };
+    const baseDirectory = (): string => {
+        if (options.storage !== undefined) {
+            return options.storage.defaultDirectory();
+        }
+        const configured = options.getSettings().mangaDirectory;
+        return configured.length > 0 ? configured : join(options.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
+    };
+    const configuredBaseDirectory = (): string => {
+        const configured = options.getSettings().mangaDirectory;
+        return configured.length > 0 ? configured : join(options.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
+    };
     const installer = new ToolInstaller({
         rootDirectory: join(root, 'tools'),
         onState: (state) => {
@@ -300,8 +344,36 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
     const notifyLibraryEntryChanged = (mangaId: number): void => {
         send(IPC.eventMangaLibraryEntry, mangaId);
     };
+    const isOfflineChapter = (chapterId: number): boolean => {
+        const chapter = db.getChapter(chapterId);
+        if (chapter === null || chapter.filePath === null) {
+            return false;
+        }
+        if (options.storage === undefined) {
+            return false;
+        }
+        const stored = db.getChapterLocation(chapterId);
+        return (
+            options.storage.resolveFilePath(
+                { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: chapter.filePath }
+            ).state === 'offline'
+        );
+    };
     const refreshMetadata = (mangaId: number): void => {
-        refreshMangaMetadata(db, mangaId, options.metadataFiles ?? defaultMangaMetadataFiles, options.platform);
+        const manga = db.getLibraryManga(mangaId);
+        if (manga === null) {
+            return;
+        }
+        const onlineChapters = manga.chapters.filter((chapter) => {
+            return !hasChapterFile(chapter.status) || chapter.filePath === null || (!isOfflineChapter(chapter.id) && !isOfflinePath(chapter.filePath));
+        });
+        const hasOnlineFile = onlineChapters.some((chapter) => {
+            return hasChapterFile(chapter.status) && chapter.filePath !== null;
+        });
+        if (!hasOnlineFile) {
+            return;
+        }
+        refreshMangaMetadataFor({ ...manga, chapters: onlineChapters }, options.metadataFiles ?? defaultMangaMetadataFiles, options.platform);
     };
     const queue = new MangaDownloadQueue({
         db,
@@ -330,13 +402,17 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         onChapterDownloaded: refreshMetadata,
         onHeldChange: (held) => {
             send(IPC.eventMangaQueueHeld, held);
-        }
+        },
+        baseDirectory,
+        canWriteTo: canWriteMangaPath,
+        isVolumeOffline: isOfflinePath,
+        isChapterOffline: isOfflineChapter,
+        resolveLocation: (filePath) => {
+            return options.storage?.locationOfPath(filePath) ?? null;
+        },
+        onChapterLocationSaved: recordChapterLocation
     });
     queue.restore();
-    const baseDirectory = (): string => {
-        const configured = options.getSettings().mangaDirectory;
-        return configured.length > 0 ? configured : join(options.defaultDownloadDir, DEFAULT_MANGA_FOLDER);
-    };
     const localPages = new LocalPages();
     const icons = new MangaIcons({
         directory: join(root, 'icons'),
@@ -356,7 +432,17 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
     });
     const fileOf = (chapterId: number): string | null => {
         const chapter = db.getChapter(chapterId);
-        return chapter !== null && hasChapterFile(chapter.status) ? chapter.filePath : null;
+        if (chapter === null || !hasChapterFile(chapter.status) || chapter.filePath === null) {
+            return null;
+        }
+        if (options.storage !== undefined) {
+            const stored = db.getChapterLocation(chapterId);
+            const resolved = options.storage.resolveFilePath(
+                { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: chapter.filePath }
+            );
+            return resolved.state === 'offline' ? null : resolved.path;
+        }
+        return chapter.filePath;
     };
     const reader = new MangaReader({
         fileOf,
@@ -374,9 +460,14 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         repair: (repairOptions, signal) => {
             return downloader.repair(repairOptions, signal);
         },
-        pathExists: existsSync,
+        pathExists: (path) => {
+            return !isOfflinePath(path) && existsSync(path);
+        },
         onLibraryEntryChanged: notifyLibraryEntryChanged,
-        onChapterRepaired: refreshMetadata
+        onChapterRepaired: refreshMetadata,
+        resolveLocation: (filePath) => {
+            return options.storage?.locationOfPath(filePath) ?? null;
+        }
     });
     const updates = new MangaToolUpdates({
         flaresolverrFile,
@@ -452,7 +543,20 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         chapters: () => {
             return db.list().flatMap((manga) => {
                 return manga.chapters.flatMap((chapter) => {
-                    return hasChapterFile(chapter.status) && chapter.filePath !== null ? [{ id: chapter.id, path: chapter.filePath }] : [];
+                    if (!hasChapterFile(chapter.status) || chapter.filePath === null) {
+                        return [];
+                    }
+                    if (options.storage !== undefined) {
+                        const stored = db.getChapterLocation(chapter.id);
+                        const resolved = options.storage.resolveFilePath(
+                            { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: chapter.filePath }
+                        );
+                        if (resolved.state === 'offline' || resolved.path === null) {
+                            return [];
+                        }
+                        return [{ id: chapter.id, path: resolved.path }];
+                    }
+                    return [{ id: chapter.id, path: chapter.filePath }];
                 });
             });
         },
@@ -468,6 +572,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         isKnown: (chapterId) => {
             return db.getChapter(chapterId) !== null;
         },
+        isOffline: isOfflineChapter,
         language: () => {
             const settings = options.getSettings();
             return mangaTranslationTargetOf(settings, resolveLanguage(settings.language, options.systemLocale));
@@ -498,19 +603,28 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 return null;
             }
             const downloaded = manga.chapters.find((chapter) => {
-                return hasChapterFile(chapter.status) && chapter.filePath !== null;
+                return hasChapterFile(chapter.status) && chapter.filePath !== null && !isOfflineChapter(chapter.id) && !isOfflinePath(chapter.filePath);
             });
-            return downloaded?.filePath != null ? dirname(downloaded.filePath) : mangaDirectory(baseDirectory(), manga.title, options.platform);
+            if (downloaded?.filePath != null) {
+                return pathFor(options.platform).dirname(downloaded.filePath);
+            }
+            const hasOfflineOnly = manga.chapters.some((chapter) => {
+                return hasChapterFile(chapter.status) && chapter.filePath !== null && (isOfflineChapter(chapter.id) || isOfflinePath(chapter.filePath));
+            });
+            return hasOfflineOnly ? null : mangaDirectory(baseDirectory(), manga.title, options.platform);
         },
         openFolder: options.openFolder,
         openSite: (url) => {
             options.openSite?.(url, options.getSettings().mangaSiteBrowser);
         },
         migrateFolder: async () => {
-            const currentDirectory = baseDirectory();
+            const currentDirectory = configuredBaseDirectory();
             const chosen = await (options.chooseMigrationFolder?.(currentDirectory) ?? Promise.resolve(null));
             if (chosen === null) {
                 return { ok: false, reason: 'cancelled' };
+            }
+            if (options.storage?.overlapsNonPrimaryVolume(chosen) === true) {
+                return { ok: false, reason: 'conflict' };
             }
             const outcome = await migrateMangaFolder({
                 db,
@@ -526,13 +640,29 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 }
             });
             if (outcome.ok) {
+                const storage = options.storage;
+                if (storage !== undefined) {
+                    const updated = db.chapterLocations().flatMap((row) => {
+                        if (row.filePath === null || !isInsideDirectory(row.filePath, chosen, options.platform)) {
+                            return [];
+                        }
+                        const location = storage.locationOfPath(row.filePath);
+                        return location === null ? [] : [{ chapterId: row.chapterId, volumeId: location.volumeId, relativePath: location.relativePath }];
+                    });
+                    db.setChapterLocations(updated);
+                }
                 db.list().forEach((manga) => {
-                    if (
-                        manga.chapters.some((chapter) => {
-                            return hasChapterFile(chapter.status) && chapter.filePath !== null;
-                        })
-                    ) {
-                        refreshMangaMetadataFor(manga, options.metadataFiles ?? defaultMangaMetadataFiles, options.platform);
+                    const onlineChapters = manga.chapters.filter((chapter) => {
+                        return (
+                            hasChapterFile(chapter.status) &&
+                            chapter.filePath !== null &&
+                            !isOfflineChapter(chapter.id) &&
+                            !isOfflinePath(chapter.filePath) &&
+                            isInsideDirectory(chapter.filePath, chosen, options.platform)
+                        );
+                    });
+                    if (onlineChapters.length > 0) {
+                        refreshMangaMetadataFor({ ...manga, chapters: onlineChapters }, options.metadataFiles ?? defaultMangaMetadataFiles, options.platform);
                     }
                 });
             }
@@ -545,17 +675,52 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 return { ok: false, reason: 'cancelled' };
             }
             const currentBase = baseDirectory();
-            const allowed = options.scanFiles === undefined ? isRealPathInside(chosen, currentBase, options.platform) : isInsideDirectory(chosen, currentBase, options.platform);
+            const allowed =
+                options.storage !== undefined
+                    ? options.storage.isInsideAnyOnlineVolume(chosen, options.scanFiles === undefined)
+                    : options.scanFiles === undefined
+                      ? isRealPathInside(chosen, currentBase, options.platform)
+                      : isInsideDirectory(chosen, currentBase, options.platform);
             if (!allowed) {
                 return { ok: false, reason: 'outside', folder: currentBase };
             }
             const scan = await scanMangaLibraryFolder(chosen, options.scanFiles, options.platform);
             const summary = importMangaLibrary(db, scan, {
                 pathSize,
-                onMangaSaved: refreshMetadata
+                isVolumeOffline: isOfflinePath,
+                isChapterOffline: isOfflineChapter,
+                onMangaSaved: (mangaId) => {
+                    db.chaptersOf(mangaId).forEach((chapter) => {
+                        if (hasChapterFile(chapter.status) && chapter.filePath !== null) {
+                            recordChapterLocation(chapter.id, chapter.filePath);
+                        }
+                    });
+                    refreshMetadata(mangaId);
+                }
             });
             await translations.relink();
             return { ok: true, ...summary };
+        },
+        isFileOffline: isOfflinePath,
+        isChapterOffline: isOfflineChapter,
+        resolveChapterState: (chapter) => {
+            if (!hasChapterFile(chapter.status)) {
+                return { fileMissing: false, volumeOffline: false };
+            }
+            if (chapter.filePath === null) {
+                return { fileMissing: true, volumeOffline: false };
+            }
+            if (options.storage !== undefined) {
+                const stored = db.getChapterLocation(chapter.id);
+                const resolved = options.storage.resolveFilePath(
+                    { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: chapter.filePath }
+                );
+                if (resolved.state === 'offline') {
+                    return { fileMissing: false, volumeOffline: true };
+                }
+                return { fileMissing: resolved.state === 'missing', volumeOffline: false };
+            }
+            return { fileMissing: pathSize(chapter.filePath) === null, volumeOffline: false };
         },
         refreshMetadata,
         cleanupStaleMetadata: (folders) => {
@@ -563,15 +728,16 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
                 return;
             }
             const activeFolders = new Set<string>();
+            const pathApi = pathFor(options.platform);
             db.list().forEach((manga) => {
                 manga.chapters.forEach((chapter) => {
                     if (hasChapterFile(chapter.status) && chapter.filePath !== null) {
-                        activeFolders.add(dirname(chapter.filePath));
+                        activeFolders.add(pathKey(pathApi.dirname(chapter.filePath), options.platform));
                     }
                 });
             });
             new Set(folders).forEach((folder) => {
-                if (activeFolders.has(folder)) {
+                if (activeFolders.has(pathKey(folder, options.platform)) || isOfflinePath(folder)) {
                     return;
                 }
                 removeMetadataIfRegularFile(join(folder, MANGA_METADATA_FILE));
@@ -585,13 +751,55 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
             });
         },
         renameFolder: (manga, title) => {
+            const downloadedChapters = manga.chapters.filter((chapter) => {
+                return hasChapterFile(chapter.status) && chapter.filePath !== null;
+            });
+            const hasOffline = downloadedChapters.some((chapter) => {
+                return chapter.filePath !== null && (isOfflinePath(chapter.filePath) || isOfflineChapter(chapter.id));
+            });
+            if (hasOffline) {
+                return Promise.resolve({ ok: false, reason: 'failed' });
+            }
+            const pathApi = pathFor(options.platform);
+            const distinctFolders = new Set(
+                downloadedChapters.map((chapter) => {
+                    return pathKey(pathApi.dirname(chapter.filePath as string), options.platform);
+                })
+            );
+            if (distinctFolders.size > 1) {
+                return Promise.resolve({ ok: false, reason: 'failed' });
+            }
+            const downloaded = downloadedChapters[0];
+            const currentFolder = downloaded?.filePath != null ? pathApi.dirname(downloaded.filePath) : mangaDirectory(baseDirectory(), manga.title, options.platform);
+            const currentFolderKey = pathKey(currentFolder, options.platform);
+            const sharesCurrentFolder = db.list().some((other) => {
+                if (other.id === manga.id) {
+                    return false;
+                }
+                return other.chapters.some((chapter) => {
+                    return hasChapterFile(chapter.status) && chapter.filePath !== null && pathKey(pathApi.dirname(chapter.filePath), options.platform) === currentFolderKey;
+                });
+            });
+            if (sharesCurrentFolder) {
+                return Promise.resolve({ ok: false, reason: 'conflict' });
+            }
+            const parentDirectory = pathApi.dirname(currentFolder);
             return renameMangaFolder({
                 db,
                 files: options.migrationFiles,
                 platform: options.platform,
                 manga,
-                currentFolder: mangaDirectory(baseDirectory(), manga.title, options.platform),
-                newFolder: mangaDirectory(baseDirectory(), title, options.platform)
+                currentFolder,
+                newFolder: mangaDirectory(parentDirectory, title, options.platform)
+            }).then((outcome) => {
+                if (outcome.ok) {
+                    db.chaptersOf(manga.id).forEach((chapter) => {
+                        if (hasChapterFile(chapter.status) && chapter.filePath !== null) {
+                            recordChapterLocation(chapter.id, chapter.filePath);
+                        }
+                    });
+                }
+                return outcome;
             });
         },
         onLibraryChanged: notifyLibraryChanged

@@ -180,7 +180,13 @@ export class AniCliLocator {
     }
 
     private forScript(path: string): string {
-        return this.platform === 'win32' ? path.replace(/\\/g, '/') : path;
+        if (this.platform !== 'win32') {
+            return path;
+        }
+        if (path.startsWith('\\\\?\\')) {
+            return path;
+        }
+        return path.replace(/\\/g, '/');
     }
 
     get toolsDir(): string {

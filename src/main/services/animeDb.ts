@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 import type { FoundInSource } from './animeSourceLookup';
 import { anilistIdOfSource, isToldByWords } from './animeSourceMatch';
 import { JOURNAL_PRAGMAS } from './sqliteJournal';
+import { pathKey } from './animeFiles';
 import type {
     AniError,
     AniErrorCode,
@@ -113,7 +114,10 @@ const MIGRATIONS: readonly string[] = [
         episode_id INTEGER PRIMARY KEY REFERENCES episode (id) ON DELETE CASCADE,
         attempts INTEGER NOT NULL DEFAULT 0,
         next_retry_at INTEGER
-    );`
+    );`,
+    `ALTER TABLE episode ADD COLUMN volume_id TEXT;
+    ALTER TABLE episode ADD COLUMN relative_path TEXT;
+    CREATE INDEX episode_volume ON episode (volume_id);`
 ];
 
 export const MAX_HISTORY_ENTRIES = 50;
@@ -165,6 +169,15 @@ export interface EpisodeAutoRetryRecord {
     episodeId: number;
     attempts: number;
     nextRetryAt: number | null;
+}
+
+export interface StoredEpisodeLocation {
+    episodeId: number;
+    animeId: number;
+    volumeId: string | null;
+    relativePath: string | null;
+    filePath: string | null;
+    sizeBytes: number | null;
 }
 
 export interface AutoRetryEpisode {
@@ -341,6 +354,10 @@ export class AnimeDb {
         this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     }
 
+    checkpointFull(): void {
+        this.db.exec('PRAGMA wal_checkpoint(FULL)');
+    }
+
     get schemaVersion(): number {
         return numeric(this.one('PRAGMA user_version') ?? {}, 'user_version');
     }
@@ -501,6 +518,194 @@ export class AnimeDb {
             this.db.exec('ROLLBACK');
             throw error;
         }
+    }
+
+    getEpisodeLocation(episodeId: number): StoredEpisodeLocation | null {
+        const row = this.one('SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE id = ?', episodeId);
+        if (row === null) {
+            return null;
+        }
+        return {
+            episodeId: numeric(row, 'id'),
+            animeId: numeric(row, 'anime_id'),
+            volumeId: nullableText(row, 'volume_id'),
+            relativePath: nullableText(row, 'relative_path'),
+            filePath: nullableText(row, 'file_path'),
+            sizeBytes: nullableNumeric(row, 'size_bytes')
+        };
+    }
+
+    episodeLocations(): StoredEpisodeLocation[] {
+        return this.all('SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE status = \'done\' AND file_path IS NOT NULL').map((row) => {
+            return {
+                episodeId: numeric(row, 'id'),
+                animeId: numeric(row, 'anime_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    episodeLocationsWithoutVolume(): StoredEpisodeLocation[] {
+        return this.all(`SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE status = 'done' AND file_path IS NOT NULL AND volume_id IS NULL`).map((row) => {
+            return {
+                episodeId: numeric(row, 'id'),
+                animeId: numeric(row, 'anime_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    episodesOfVolume(volumeId: string): StoredEpisodeLocation[] {
+        return this.all(`SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE volume_id = ?`, volumeId).map((row) => {
+            return {
+                episodeId: numeric(row, 'id'),
+                animeId: numeric(row, 'anime_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    setEpisodeLocations(updates: ReadonlyArray<{ episodeId: number; volumeId: string | null; relativePath: string | null; filePath?: string; sizeBytes?: number | null }>): void {
+        if (updates.length === 0) {
+            return;
+        }
+        this.db.exec('BEGIN');
+        try {
+            updates.forEach((update) => {
+                if (update.filePath !== undefined) {
+                    if (update.sizeBytes !== undefined) {
+                        this.run(
+                            'UPDATE episode SET volume_id = ?, relative_path = ?, file_path = ?, size_bytes = ? WHERE id = ?',
+                            update.volumeId,
+                            update.relativePath,
+                            update.filePath,
+                            update.sizeBytes,
+                            update.episodeId
+                        );
+                    } else {
+                        this.run(
+                            'UPDATE episode SET volume_id = ?, relative_path = ?, file_path = ? WHERE id = ?',
+                            update.volumeId,
+                            update.relativePath,
+                            update.filePath,
+                            update.episodeId
+                        );
+                    }
+                } else {
+                    this.run('UPDATE episode SET volume_id = ?, relative_path = ? WHERE id = ?', update.volumeId, update.relativePath, update.episodeId);
+                }
+            });
+            this.db.exec('COMMIT');
+        } catch (error) {
+            try {
+                this.db.exec('ROLLBACK');
+            } catch {
+                throw error;
+            }
+            throw error;
+        }
+    }
+
+    relinkVolumeEpisodes(volumeId: string, resolvePath: (relativePath: string) => string | null): number {
+        const rows = this.episodesOfVolume(volumeId);
+        const updates: Array<{ episodeId: number; volumeId: string | null; relativePath: string | null; filePath: string }> = [];
+        rows.forEach((row) => {
+            if (row.relativePath === null) {
+                return;
+            }
+            const nextPath = resolvePath(row.relativePath);
+            if (nextPath !== null && nextPath !== row.filePath) {
+                updates.push({ episodeId: row.episodeId, volumeId, relativePath: row.relativePath, filePath: nextPath });
+            }
+        });
+        this.setEpisodeLocations(updates);
+        return updates.length;
+    }
+
+    purgeVolumeEpisodes(volumeId: string, extraEpisodeIds: readonly number[] = []): { episodeIds: number[]; removedAnimeIds: number[] } {
+        const rows = this.episodesOfVolume(volumeId);
+        const byId = new Map<number, StoredEpisodeLocation>();
+        rows.forEach((row) => {
+            byId.set(row.episodeId, row);
+        });
+        const missingIds = extraEpisodeIds.filter((id) => {
+            return !byId.has(id);
+        });
+        if (missingIds.length > 0) {
+            const placeholders = missingIds.map(() => {
+                return '?';
+            }).join(', ');
+            this.all(
+                `SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE id IN (${placeholders})`,
+                ...missingIds
+            ).forEach((row) => {
+                const entry: StoredEpisodeLocation = {
+                    episodeId: numeric(row, 'id'),
+                    animeId: numeric(row, 'anime_id'),
+                    volumeId: nullableText(row, 'volume_id'),
+                    relativePath: nullableText(row, 'relative_path'),
+                    filePath: nullableText(row, 'file_path'),
+                    sizeBytes: nullableNumeric(row, 'size_bytes')
+                };
+                byId.set(entry.episodeId, entry);
+            });
+        }
+        const episodeIds = [...byId.keys()];
+        const animeIds = [
+            ...new Set(
+                [...byId.values()].map((row) => {
+                    return row.animeId;
+                })
+            )
+        ];
+        const removedAnimeIds: number[] = [];
+        this.db.exec('BEGIN');
+        try {
+            this.run('DELETE FROM episode WHERE volume_id = ?', volumeId);
+            if (missingIds.length > 0) {
+                const extraPlaceholders = missingIds.map(() => {
+                    return '?';
+                }).join(', ');
+                this.run(`DELETE FROM episode WHERE id IN (${extraPlaceholders})`, ...missingIds);
+            }
+            if (animeIds.length > 0) {
+                const placeholders = animeIds.map(() => {
+                    return '?';
+                }).join(', ');
+                const orphaned = this.all(
+                    `SELECT id FROM anime WHERE id IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM episode WHERE episode.anime_id = anime.id)`,
+                    ...animeIds
+                );
+                orphaned.forEach((row) => {
+                    const animeId = numeric(row, 'id');
+                    removedAnimeIds.push(animeId);
+                });
+                if (removedAnimeIds.length > 0) {
+                    const orphanPlaceholders = removedAnimeIds.map(() => {
+                        return '?';
+                    }).join(', ');
+                    this.run(`DELETE FROM anime WHERE id IN (${orphanPlaceholders})`, ...removedAnimeIds);
+                }
+            }
+            this.db.exec('COMMIT');
+        } catch (error) {
+            try {
+                this.db.exec('ROLLBACK');
+            } catch {
+                throw error;
+            }
+            throw error;
+        }
+        return { episodeIds, removedAnimeIds };
     }
 
     registerEpisodes(animeId: number, numbers: readonly string[]): void {
@@ -797,7 +1002,7 @@ export class AnimeDb {
     }
 
     markForRedownload(episodeId: number): void {
-        this.run(`UPDATE episode SET status = 'queued', file_path = NULL, size_bytes = NULL, no_audio = NULL, error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND status = 'done'`, episodeId);
+        this.run(`UPDATE episode SET status = 'queued', file_path = NULL, volume_id = NULL, relative_path = NULL, size_bytes = NULL, no_audio = NULL, error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND status = 'done'`, episodeId);
     }
 
     markForReplacement(episodeId: number): void {
@@ -805,16 +1010,35 @@ export class AnimeDb {
     }
 
     forgetOldVideo(episodeId: number): void {
-        this.run('UPDATE episode SET file_path = NULL, size_bytes = NULL, no_audio = NULL WHERE id = ?', episodeId);
+        this.run('UPDATE episode SET file_path = NULL, volume_id = NULL, relative_path = NULL, size_bytes = NULL, no_audio = NULL WHERE id = ?', episodeId);
     }
 
     keepOldVideo(episodeId: number): void {
         this.run(`UPDATE episode SET status = 'done', error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ? AND file_path IS NOT NULL`, episodeId);
     }
 
-    markDone(episodeId: number, filePath: string, sizeBytes: number | null): void {
+    markDone(
+        episodeId: number,
+        filePath: string,
+        sizeBytes: number | null,
+        location?: { volumeId: string; relativePath: string } | null,
+        resetAudio = false
+    ): void {
+        const audioAssignment = resetAudio ? ', no_audio = NULL' : '';
+        if (location !== undefined) {
+            this.run(
+                `UPDATE episode SET status = 'done', file_path = ?, volume_id = ?, relative_path = ?, size_bytes = ?${audioAssignment}, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
+                filePath,
+                location?.volumeId ?? null,
+                location?.relativePath ?? null,
+                sizeBytes,
+                this.now(),
+                episodeId
+            );
+            return;
+        }
         this.run(
-            `UPDATE episode SET status = 'done', file_path = ?, size_bytes = ?, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
+            `UPDATE episode SET status = 'done', file_path = ?, size_bytes = ?${audioAssignment}, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
             filePath,
             sizeBytes,
             this.now(),
@@ -1024,19 +1248,79 @@ export class AnimeDb {
         );
     }
 
-    removeEpisode(episodeId: number): string | null {
-        const filePath = this.getEpisode(episodeId)?.filePath ?? null;
-        this.run('DELETE FROM episode WHERE id = ?', episodeId);
-        return filePath !== null && this.one('SELECT 1 AS found FROM episode WHERE file_path = ?', filePath) === null ? filePath : null;
+    private referencedIndex(platform: NodeJS.Platform): { paths: Set<string>; byVolume: Map<string, Set<string>> } {
+        const paths = new Set<string>();
+        const byVolume = new Map<string, Set<string>>();
+        this.all('SELECT volume_id, relative_path, file_path FROM episode WHERE file_path IS NOT NULL OR relative_path IS NOT NULL').forEach((row) => {
+            const candidatePath = nullableText(row, 'file_path');
+            if (candidatePath !== null) {
+                paths.add(pathKey(candidatePath, platform));
+            }
+            const volumeId = nullableText(row, 'volume_id');
+            const relativePath = nullableText(row, 'relative_path');
+            if (volumeId !== null && relativePath !== null) {
+                const normalized = platform === 'win32' ? relativePath.replace(/\\/g, '/').toLowerCase() : relativePath;
+                const set = byVolume.get(volumeId) ?? new Set<string>();
+                set.add(normalized);
+                byVolume.set(volumeId, set);
+            }
+        });
+        return { paths, byVolume };
     }
 
-    removeAnime(animeId: number): string[] {
-        const files = this.episodesOf(animeId).flatMap((episode) => {
-            return episode.filePath === null ? [] : [episode.filePath];
-        });
+    private isReferencedInIndex(
+        filePath: string,
+        location: StoredEpisodeLocation | null,
+        index: { paths: Set<string>; byVolume: Map<string, Set<string>> },
+        platform: NodeJS.Platform
+    ): boolean {
+        if (index.paths.has(pathKey(filePath, platform))) {
+            return true;
+        }
+        if (location?.volumeId !== null && location?.volumeId !== undefined && location.relativePath !== null) {
+            const wantedRelative = platform === 'win32' ? location.relativePath.replace(/\\/g, '/').toLowerCase() : location.relativePath;
+            return index.byVolume.get(location.volumeId)?.has(wantedRelative) ?? false;
+        }
+        return false;
+    }
+
+    removeEpisode(episodeId: number, platform: NodeJS.Platform = process.platform): string | null {
+        const location = this.getEpisodeLocation(episodeId);
+        const filePath = location?.filePath ?? null;
+        this.run('DELETE FROM episode WHERE id = ?', episodeId);
+        if (filePath === null) {
+            return null;
+        }
+        return !this.isReferencedInIndex(filePath, location, this.referencedIndex(platform), platform) ? filePath : null;
+    }
+
+    removeAnime(animeId: number, platform: NodeJS.Platform = process.platform): string[] {
+        const locations = this.all('SELECT * FROM episode WHERE anime_id = ? AND file_path IS NOT NULL', animeId)
+            .sort((first, second) => {
+                return compareEpisodes(toEpisode(first), toEpisode(second));
+            })
+            .map((row) => {
+                const loc: StoredEpisodeLocation = {
+                    episodeId: numeric(row, 'id'),
+                    animeId: numeric(row, 'anime_id'),
+                    volumeId: nullableText(row, 'volume_id'),
+                    relativePath: nullableText(row, 'relative_path'),
+                    filePath: nullableText(row, 'file_path'),
+                    sizeBytes: nullableNumeric(row, 'size_bytes')
+                };
+                return { filePath: loc.filePath as string, location: loc };
+            });
         this.run('DELETE FROM anime WHERE id = ?', animeId);
-        return files.filter((path) => {
-            return this.one('SELECT 1 AS found FROM episode WHERE file_path = ?', path) === null;
-        });
+        if (locations.length === 0) {
+            return [];
+        }
+        const index = this.referencedIndex(platform);
+        return locations
+            .filter(({ filePath, location }) => {
+                return !this.isReferencedInIndex(filePath, location, index, platform);
+            })
+            .map(({ filePath }) => {
+                return filePath;
+            });
     }
 }

@@ -33,6 +33,7 @@ const FILES_WITH_BARS: Record<string, string[]> = {
     'ProgramsSetup.tsx': ['progress'],
     'ProgramsStatusBlock.tsx': ['progress'],
     'ReaderChapterZone.tsx': ['progress'],
+    'StorageManagerPage.tsx': ['progress'],
     'VideoControls.tsx': ['player__range', 'player__seek', 'player__volume'],
     'mediaToolHelpers.tsx': ['progress']
 };

@@ -8,11 +8,12 @@ import type { MangaTranslationStore, PageHasher } from './mangaTranslationStore'
 
 export interface MangaTranslationsDependencies {
     queue: Pick<MangaTranslationQueue, 'list' | 'has' | 'start' | 'cancel'>;
-    store: Pick<MangaTranslationStore, 'list' | 'remove' | 'unfinished' | 'close' | 'relink'>;
+    store: Pick<MangaTranslationStore, 'list' | 'remove' | 'removeWork' | 'unfinished' | 'close' | 'relink'>;
     llm: () => LlmAccess<LlmUserContent>;
     chapters: () => ChapterLocation[];
     fileOf: (chapterId: number) => string | null;
     isKnown: (chapterId: number) => boolean;
+    isOffline?: (chapterId: number) => boolean;
     pathExists: (path: string) => boolean;
     hashOf: PageHasher;
     language: () => TranslationLanguage;
@@ -61,6 +62,13 @@ export class MangaTranslations {
         });
     }
 
+    forgetWork(chapterIds: readonly number[]): void {
+        chapterIds.forEach((chapterId) => {
+            this.deps.queue.cancel(chapterId);
+            this.deps.store.removeWork(chapterId);
+        });
+    }
+
     async storeUnfinished(): Promise<void> {
         for (const { chapterId, language } of this.deps.store.unfinished()) {
             try {
@@ -72,8 +80,18 @@ export class MangaTranslations {
     }
 
     private async storeOrRemove(chapterId: number, language: TranslationLanguage): Promise<void> {
+        if (!this.deps.isKnown(chapterId)) {
+            this.deps.store.remove(chapterId, null);
+            return;
+        }
+        if (this.deps.isOffline?.(chapterId) === true) {
+            return;
+        }
         const path = this.deps.fileOf(chapterId);
-        if (!this.deps.isKnown(chapterId) || path === null) {
+        if (path === null) {
+            if (this.deps.isOffline?.(chapterId) === true) {
+                return;
+            }
             this.deps.store.remove(chapterId, null);
             return;
         }

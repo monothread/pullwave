@@ -44,7 +44,7 @@ describe('AnimeDb schema', () => {
     });
 
     it('applies the migrations and remembers the version', () => {
-        expect(makeDb().schemaVersion).toBe(15);
+        expect(makeDb().schemaVersion).toBe(16);
     });
 
     it('keeps the data and does not migrate again when the file is opened twice', () => {
@@ -57,7 +57,7 @@ describe('AnimeDb schema', () => {
         first.close();
 
         const second = new AnimeDb(path);
-        expect(second.schemaVersion).toBe(15);
+        expect(second.schemaVersion).toBe(16);
         expect(second.list()).toEqual([
             {
                 id: anime.id,
@@ -130,7 +130,7 @@ describe('AnimeDb schema', () => {
 
         new AnimeDb(path).close();
 
-        expect(versionOf(path)).toBe(15);
+        expect(versionOf(path)).toBe(16);
         expect(tablesOf(path)).toEqual(['anime', 'anime_cover', 'anime_history', 'anime_schedule_cache', 'episode', 'episode_auto_retry', 'episode_update']);
     });
 
@@ -581,10 +581,10 @@ describe('AnimeDb status changes', () => {
         first.markFailed(episode.id, 'error', { code: 'NETWORK', raw: 'offline' });
         first.close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; PRAGMA user_version = 9;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; PRAGMA user_version = 9;');
         raw.close();
         const db = new AnimeDb(path);
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(db.getEpisode(episode.id)?.error).toEqual({ code: 'NETWORK', raw: 'offline' });
         db.markFailed(episode.id, 'error', { code: 'NETWORK', raw: 'offline again', details: { occurredAt: 7 } });
         expect(db.getEpisode(episode.id)?.error).toEqual({ code: 'NETWORK', raw: 'offline again', details: { occurredAt: 7 } });
@@ -839,7 +839,7 @@ describe('AnimeDb series and seasons', () => {
         const db = new AnimeDb(path, () => {
             return NOW;
         });
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(db.list()).toEqual([{ id: 1, title: 'Naruto', query: 'naruto', searchIndex: 1, sourceId: null, createdAt: 5, series: null, season: null, seasonName: null, airing: { status: null, override: null, complete: false }, episodes: [] }]);
         db.close();
     });
@@ -975,11 +975,11 @@ describe('AnimeDb series and seasons', () => {
         first.setSeries(anime.id, 'Series', 2);
         first.close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; ALTER TABLE anime DROP COLUMN airing_override; ALTER TABLE anime DROP COLUMN airing_checked_at; ALTER TABLE anime DROP COLUMN airing_status; ALTER TABLE anime DROP COLUMN anilist_id; DROP TABLE episode_update; ALTER TABLE episode DROP COLUMN added_at; ALTER TABLE anime DROP COLUMN episodes_baseline_at; ALTER TABLE anime DROP COLUMN season_name; DROP TABLE anime_history; DROP TABLE anime_cover; DROP TABLE anime_schedule_cache; PRAGMA user_version = 2;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; ALTER TABLE anime DROP COLUMN airing_override; ALTER TABLE anime DROP COLUMN airing_checked_at; ALTER TABLE anime DROP COLUMN airing_status; ALTER TABLE anime DROP COLUMN anilist_id; DROP TABLE episode_update; ALTER TABLE episode DROP COLUMN added_at; ALTER TABLE anime DROP COLUMN episodes_baseline_at; ALTER TABLE anime DROP COLUMN season_name; DROP TABLE anime_history; DROP TABLE anime_cover; DROP TABLE anime_schedule_cache; PRAGMA user_version = 2;');
         raw.close();
 
         const db = new AnimeDb(path);
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(db.getAnime(anime.id)).toMatchObject({ series: 'Series', season: 2, seasonName: null });
         db.close();
     }, 30_000);
@@ -1157,13 +1157,13 @@ describe('AnimeDb history', () => {
         old.ensureEpisode(anime.id, '1');
         old.close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; ALTER TABLE anime DROP COLUMN airing_override; ALTER TABLE anime DROP COLUMN airing_checked_at; ALTER TABLE anime DROP COLUMN airing_status; ALTER TABLE anime DROP COLUMN anilist_id; DROP TABLE episode_update; ALTER TABLE episode DROP COLUMN added_at; ALTER TABLE anime DROP COLUMN episodes_baseline_at; DROP TABLE anime_history; DROP TABLE anime_cover; DROP TABLE anime_schedule_cache; PRAGMA user_version = 3;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id; ALTER TABLE episode DROP COLUMN error_details; ALTER TABLE anime DROP COLUMN airing_override; ALTER TABLE anime DROP COLUMN airing_checked_at; ALTER TABLE anime DROP COLUMN airing_status; ALTER TABLE anime DROP COLUMN anilist_id; DROP TABLE episode_update; ALTER TABLE episode DROP COLUMN added_at; ALTER TABLE anime DROP COLUMN episodes_baseline_at; DROP TABLE anime_history; DROP TABLE anime_cover; DROP TABLE anime_schedule_cache; PRAGMA user_version = 3;');
         raw.close();
 
         const db = new AnimeDb(path, () => {
             return NOW;
         });
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(db.listHistory()).toEqual([]);
         expect(db.list()).toHaveLength(1);
         expect(db.list()[0]?.episodes).toHaveLength(1);
@@ -1307,7 +1307,7 @@ describe('AnimeDb upgrade of the last release', () => {
 
         new AnimeDb(path).close();
 
-        expect(versionOf(path)).toBe(15);
+        expect(versionOf(path)).toBe(16);
         expect(tablesOf(path)).toEqual(['anime', 'anime_cover', 'anime_history', 'anime_schedule_cache', 'episode', 'episode_auto_retry', 'episode_update']);
     });
 
@@ -1412,7 +1412,7 @@ describe('AnimeDb upgrade of the last release', () => {
             return NOW;
         });
 
-        expect(second.schemaVersion).toBe(15);
+        expect(second.schemaVersion).toBe(16);
         expect(second.getCover('naruto')).toEqual({ url: null, checkedAt: NOW });
         second.close();
         expect(schemaOf(path)).toEqual(schema);
@@ -1427,7 +1427,7 @@ describe('AnimeDb upgrade of the last release', () => {
 
         new AnimeDb(upgraded).close();
 
-        expect(versionOf(upgraded)).toBe(15);
+        expect(versionOf(upgraded)).toBe(16);
         expect(schemaOf(upgraded)).toEqual(schemaOf(fresh));
     });
 
@@ -1453,15 +1453,15 @@ describe('AnimeDb upgrade of the last release', () => {
         makeReleasedDatabase(path);
         fillReleasedDatabase(path);
         const raw = new DatabaseSync(path);
-        raw.exec('CREATE TABLE from_the_future (id INTEGER); PRAGMA user_version = 16;');
+        raw.exec('CREATE TABLE from_the_future (id INTEGER); PRAGMA user_version = 17;');
         raw.close();
 
         const db = new AnimeDb(path);
 
-        expect(db.schemaVersion).toBe(16);
+        expect(db.schemaVersion).toBe(17);
         expect(db.list()).toHaveLength(4);
         db.close();
-        expect(versionOf(path)).toBe(16);
+        expect(versionOf(path)).toBe(17);
         expect(tablesOf(path)).toContain('from_the_future');
     });
 });
@@ -1544,7 +1544,7 @@ describe('AnimeDb migrations 7 and 8 on a database of the last release', () => {
 
         new AnimeDb(path).close();
 
-        expect(versionOf(path)).toBe(15);
+        expect(versionOf(path)).toBe(16);
         expect(tablesOf(path)).toEqual(['anime', 'anime_cover', 'anime_history', 'anime_schedule_cache', 'episode', 'episode_auto_retry', 'episode_update']);
         expect(columnsOf(path, 'anime')).toEqual(['id', 'title', 'query', 'search_index', 'audio', 'created_at', 'series', 'season', 'season_name', 'episodes_baseline_at', 'anilist_id', 'airing_status', 'airing_checked_at', 'airing_override', 'source_id', 'source_provider']);
         expect(columnsOf(path, 'episode')).toEqual([
@@ -1562,7 +1562,9 @@ describe('AnimeDb migrations 7 and 8 on a database of the last release', () => {
             'downloaded_at',
             'added_at',
             'error_details',
-            'no_audio'
+            'no_audio',
+            'volume_id',
+            'relative_path'
         ]);
         expect(columnsOf(path, 'episode_update')).toEqual(['id', 'anime_id', 'episode_id', 'found_at', 'origin']);
         expect(
@@ -2601,6 +2603,7 @@ describe('AnimeDb migration 9 on a database of the last release', () => {
              ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; DROP INDEX anime_source_id; ALTER TABLE anime DROP COLUMN source_provider; ALTER TABLE anime DROP COLUMN source_id;
              ALTER TABLE episode DROP COLUMN error_details;
              ALTER TABLE anime DROP COLUMN airing_override; ALTER TABLE anime DROP COLUMN airing_checked_at; ALTER TABLE anime DROP COLUMN airing_status; ALTER TABLE anime DROP COLUMN anilist_id;
+             DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id;
              PRAGMA user_version = 8;`
         );
         raw.close();
@@ -2613,7 +2616,7 @@ describe('AnimeDb migration 9 on a database of the last release', () => {
 
         const db = new AnimeDb(path);
 
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(columnsOf(path).slice(-6)).toEqual(['anilist_id', 'airing_status', 'airing_checked_at', 'airing_override', 'source_id', 'source_provider']);
         expect(db.list()).toEqual([
             {
@@ -2675,7 +2678,7 @@ describe('AnimeDb migration 12: when an episode was last watched', () => {
         first.recordHistory({ title: 'Bleach', query: 'bleach', index: 4, episode: '12' });
         first.close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; PRAGMA user_version = 11;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; ALTER TABLE anime_history DROP COLUMN watched_at; PRAGMA user_version = 11;');
         raw.close();
     }
 
@@ -2694,7 +2697,7 @@ describe('AnimeDb migration 12: when an episode was last watched', () => {
             return NOW + 5000;
         });
 
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(columnsOf(path)).toEqual(['id', 'title', 'query', 'search_index', 'audio', 'episode', 'opened_at', 'watched_at', 'source_provider']);
         expect(db.listHistory()).toEqual([
             { id: 2, title: 'Bleach', query: 'bleach', searchIndex: 4, episode: '12', openedAt: NOW, watchedAt: null },
@@ -2723,7 +2726,7 @@ describe('AnimeDb migration 12: when an episode was last watched', () => {
         previousVersionWith(path);
         new AnimeDb(path).close();
         const second = new AnimeDb(path);
-        expect(second.schemaVersion).toBe(15);
+        expect(second.schemaVersion).toBe(16);
         expect(columnsOf(path).filter((name) => { return name === 'watched_at'; })).toHaveLength(1);
         second.close();
     });
@@ -2877,14 +2880,14 @@ describe('AnimeDb migration 13: audio of an episode', () => {
         first.markDone(first.ensureEpisode(anime.id, '2').id, '/lib/Naruto/2.mp4', 200);
         first.close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; PRAGMA user_version = 12;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; ALTER TABLE episode DROP COLUMN no_audio; PRAGMA user_version = 12;');
         raw.close();
     }
 
     it('has the column in a new database', () => {
         const path = join(makeTempDir(), 'anime.db');
         new AnimeDb(path).close();
-        expect(episodeColumns(path).at(-1)).toBe('no_audio');
+        expect(episodeColumns(path)).toContain('no_audio');
     });
 
     it('adds the column to the database of the previous version, keeping every episode, and does not guess about any audio', () => {
@@ -2894,7 +2897,7 @@ describe('AnimeDb migration 13: audio of an episode', () => {
 
         const db = new AnimeDb(path);
 
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         expect(episodeColumns(path).filter((name) => { return name === 'no_audio'; })).toHaveLength(1);
         expect(
             db.list()[0]?.episodes.map((episode) => {
@@ -2921,7 +2924,7 @@ describe('AnimeDb migration 13: audio of an episode', () => {
 
         const second = new AnimeDb(path);
 
-        expect(second.schemaVersion).toBe(15);
+        expect(second.schemaVersion).toBe(16);
         expect(second.getEpisode(1)).toMatchObject({ noAudio: true });
         expect(second.getEpisode(2)).toMatchObject({ noAudio: false });
         expect(second.episodesToCheckAudio().map((episode) => {
@@ -3004,14 +3007,14 @@ describe('AnimeDb migration 14: provider invalidation across provider switches',
         const path = join(makeTempDir(), 'v13.db');
         new AnimeDb(path).close();
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; PRAGMA user_version = 13;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; ALTER TABLE anime_history DROP COLUMN source_provider; PRAGMA user_version = 13;');
         raw.prepare('INSERT INTO anime_history (title, query, search_index, audio, episode, opened_at, watched_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('Naruto', 'naruto', 3, 'sub', '1', 100, 100);
         raw.close();
 
         const db = new AnimeDb(path, () => {
             return NOW;
         });
-        expect(db.schemaVersion).toBe(15);
+        expect(db.schemaVersion).toBe(16);
         db.invalidateOtherProvider('miruro.cx');
         expect(db.listHistory()[0]?.searchIndex).toBe(0);
 
@@ -3308,13 +3311,13 @@ describe('AnimeDb auto-retry persistence', () => {
         initial.close();
 
         const raw = new DatabaseSync(path);
-        raw.exec('DROP TABLE episode_auto_retry; PRAGMA user_version = 14;');
+        raw.exec('DROP INDEX episode_volume; ALTER TABLE episode DROP COLUMN relative_path; ALTER TABLE episode DROP COLUMN volume_id; DROP TABLE episode_auto_retry; PRAGMA user_version = 14;');
         raw.close();
 
         const upgraded = new AnimeDb(path, () => {
             return NOW;
         });
-        expect(upgraded.schemaVersion).toBe(15);
+        expect(upgraded.schemaVersion).toBe(16);
         const inspect = new DatabaseSync(path);
         const columns = (inspect.prepare('PRAGMA table_info(episode_auto_retry)').all() as Array<{ name: string }>).map((column) => {
             return column.name;
@@ -3348,7 +3351,7 @@ describe('AnimeDb auto-retry persistence', () => {
         upgraded.close();
 
         const reopened = new AnimeDb(path);
-        expect(reopened.schemaVersion).toBe(15);
+        expect(reopened.schemaVersion).toBe(16);
         expect(reopened.getAutoRetry(episode.id)).toEqual({ episodeId: episode.id, attempts: 1, nextRetryAt: NOW + 3_600_000 });
         reopened.close();
     });

@@ -8,6 +8,7 @@ export interface MangaRepairDependencies {
     pathExists: (path: string) => boolean;
     onLibraryEntryChanged: (mangaId: number) => void;
     onChapterRepaired?: (mangaId: number) => void;
+    resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
 }
 
 function invalid(message: string): MangaResult<never> {
@@ -86,10 +87,11 @@ export class MangaRepair {
                 return result.status === 'error' ? { ok: false, error: result.error } : { ok: false, error: { code: 'UNKNOWN', message: 'The pages were not downloaded.' } };
             }
             const { filePath, sizeBytes, pageCount, missingPages } = result.value;
+            const location = this.deps.resolveLocation?.(filePath) ?? null;
             if (missingPages.length === 0) {
-                db.markDone(chapterId, filePath, sizeBytes, pageCount);
+                db.markDone(chapterId, filePath, sizeBytes, pageCount, location);
             } else {
-                db.markIncomplete(chapterId, filePath, sizeBytes, pageCount);
+                db.markIncomplete(chapterId, filePath, sizeBytes, pageCount, location);
             }
             this.deps.onChapterRepaired?.(chapter.mangaId);
             this.deps.onLibraryEntryChanged(chapter.mangaId);

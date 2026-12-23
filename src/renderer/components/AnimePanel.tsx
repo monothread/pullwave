@@ -16,6 +16,7 @@ import { AnimeUpdates } from './AnimeUpdates';
 import { AudioReportDialog } from './AudioReportDialog';
 import { ProgramsGate } from './ProgramsSetup';
 import { SettingsPanel } from './SettingsPanel';
+import { StorageManagerPage } from './StorageManagerPage';
 import { SETTINGS_ICON, TabButton } from './TabButton';
 import { TabMenu } from './TabMenu';
 
@@ -46,6 +47,9 @@ export function AnimePanel() {
     const closeDownloads = useAnimeStore((state) => {
         return state.closeDownloads;
     });
+    const closeStorage = useAnimeStore((state) => {
+        return state.closeStorage;
+    });
     const closeSubtitleJobs = useAnimeStore((state) => {
         return state.closeSubtitleJobs;
     });
@@ -70,6 +74,13 @@ export function AnimePanel() {
                 {(hasSubtitleJobs || mangaTranslations.length === 0) && <AnimeSubtitleJobs />}
                 <AnimePlayer />
                 <LazyAnimeStreamPlayer />
+            </section>
+        );
+    }
+    if (view === 'storage') {
+        return (
+            <section className="anime" aria-label={t('anime.aria')}>
+                <StorageManagerPage scope="anime" onBack={closeStorage} />
             </section>
         );
     }

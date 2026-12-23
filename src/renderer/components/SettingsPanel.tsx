@@ -198,6 +198,9 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     const migrateFolder = useAnimeStore((state) => {
         return state.migrateFolder;
     });
+    const openAnimeStorage = useAnimeStore((state) => {
+        return state.openStorage;
+    });
     const checkingAudio = useAnimeStore((state) => {
         return state.checkingAudio;
     });
@@ -212,6 +215,9 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     });
     const migrateMangaFolder = useMangaStore((state) => {
         return state.migrateFolder;
+    });
+    const openMangaStorage = useMangaStore((state) => {
+        return state.openStorage;
     });
     const llmStatus = useAppStore((state) => {
         return state.llmStatus;
@@ -763,6 +769,19 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                             </div>
                             <span className="field__hint">{t('settings.mangaMigrate.hint')}</span>
                         </div>
+                        <div className="field">
+                            <div className="field-row">
+                                <button
+                                    type="button"
+                                    className="btn btn--small"
+                                    data-testid="manga-manage-storage"
+                                    onClick={openMangaStorage}
+                                >
+                                    {t('settings.storage.manage')}
+                                </button>
+                            </div>
+                            <span className="field__hint">{t('settings.storage.manage.mangaHint')}</span>
+                        </div>
                         <SelectField
                             label={t('settings.mangaFormat')}
                             value={draft.mangaFormat}
@@ -875,6 +894,19 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                                 </button>
                             </div>
                             <span className="field__hint">{t('settings.animeMigrate.hint')}</span>
+                        </div>
+                        <div className="field">
+                            <div className="field-row">
+                                <button
+                                    type="button"
+                                    className="btn btn--small"
+                                    data-testid="anime-manage-storage"
+                                    onClick={openAnimeStorage}
+                                >
+                                    {t('settings.storage.manage')}
+                                </button>
+                            </div>
+                            <span className="field__hint">{t('settings.storage.manage.animeHint')}</span>
                         </div>
                         <div className="field">
                             <div className="field-row">

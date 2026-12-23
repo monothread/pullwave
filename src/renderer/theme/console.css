@@ -445,20 +445,31 @@ body::before {
 }
 
 
-.disk {
+.disk,
+.storage {
     --disk-sibling: color-mix(in srgb, var(--red) 45%, var(--yellow));
 }
 
 :root[data-theme='synthwave'] .disk,
+:root[data-theme='synthwave'] .storage,
 :root[data-theme='synthwave-light'] .disk,
+:root[data-theme='synthwave-light'] .storage,
 :root[data-theme='amber-city'] .disk,
+:root[data-theme='amber-city'] .storage,
 :root[data-theme='amber-city-light'] .disk,
+:root[data-theme='amber-city-light'] .storage,
 :root[data-theme='pink-noir'] .disk,
+:root[data-theme='pink-noir'] .storage,
 :root[data-theme='pink-noir-light'] .disk,
+:root[data-theme='pink-noir-light'] .storage,
 :root[data-theme='cyber-gold'] .disk,
+:root[data-theme='cyber-gold'] .storage,
 :root[data-theme='cyber-gold-light'] .disk,
+:root[data-theme='cyber-gold-light'] .storage,
 :root[data-theme='sakura'] .disk,
-:root[data-theme='sakura-dark'] .disk {
+:root[data-theme='sakura'] .storage,
+:root[data-theme='sakura-dark'] .disk,
+:root[data-theme='sakura-dark'] .storage {
     --disk-sibling: var(--green);
 }
 
@@ -627,4 +638,251 @@ body::before {
 
 @keyframes bp-disk-spin {
     to { transform: rotate(360deg); }
+}
+
+.storage {
+    display: grid;
+    gap: 16px;
+}
+
+.storage__toolbar {
+    align-items: center;
+    gap: 12px;
+}
+
+.storage__heading {
+    margin: 0;
+    margin-right: auto;
+    font-size: 1.05rem;
+}
+
+.storage__input {
+    flex: 1 1 220px;
+    min-width: 0;
+    width: auto;
+}
+
+.storage__notice {
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: var(--bp-radius-small);
+    border: 1px solid var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 10%, transparent);
+    color: var(--cyan);
+}
+
+.storage__notice--error {
+    border-color: var(--yellow);
+    background: color-mix(in srgb, var(--yellow) 10%, transparent);
+    color: var(--yellow);
+}
+
+.storage__progress {
+    display: grid;
+    gap: 8px;
+}
+
+.storage__volumes {
+    display: grid;
+    gap: 12px;
+}
+
+.storage__volume {
+    display: grid;
+    gap: 12px;
+    cursor: pointer;
+}
+
+.storage__volume:not(.storage__volume--selected):hover {
+    border-color: color-mix(in srgb, var(--cyan) 50%, var(--line));
+}
+
+.storage__volume--selected {
+    border-color: var(--cyan);
+}
+
+.storage__volume--offline {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--yellow) 45%, var(--line));
+}
+
+.storage__volume-head {
+    display: grid;
+    gap: 4px;
+}
+
+.storage__volume-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.storage__volume-title .badge--new {
+    align-self: auto;
+}
+
+.storage__volume-select {
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.storage__path {
+    word-break: break-all;
+}
+
+.storage__badge--warn {
+    border-color: var(--yellow);
+    color: var(--yellow);
+}
+
+.episode-cards > .history__item.storage__item-card--offline,
+.storage__item-card--offline {
+    border-top-color: var(--yellow);
+    border-left-color: var(--yellow);
+}
+
+.storage__meter {
+    display: grid;
+    gap: 8px;
+}
+
+.storage__bar {
+    display: flex;
+    width: 100%;
+    height: 12px;
+    border-radius: var(--bp-radius-small);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.storage__seg {
+    height: 100%;
+    min-width: 3px;
+}
+
+.storage__seg--anime {
+    background: var(--cyan);
+}
+
+.storage__seg--manga {
+    background: var(--disk-sibling);
+}
+
+.storage__seg--others {
+    background: color-mix(in srgb, var(--muted) 80%, var(--yellow));
+}
+
+.storage__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.storage__legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.storage__dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.storage__dot--anime {
+    background: var(--cyan);
+}
+
+.storage__dot--manga {
+    background: var(--disk-sibling);
+}
+
+.storage__dot--others {
+    background: color-mix(in srgb, var(--muted) 80%, var(--yellow));
+}
+
+.storage__dot--free {
+    background: color-mix(in srgb, var(--text) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text) 40%, transparent);
+}
+
+.storage__volume-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.storage__items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+}
+
+.storage__item {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--bp-radius-small);
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.storage__item-main {
+    flex: 1 1 260px;
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+}
+
+.storage__item-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    overflow-wrap: anywhere;
+}
+
+.storage__item-actions {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.storage__select {
+    width: auto;
+    min-width: 150px;
+    min-height: 28px;
+    padding: 3px 8px;
+    font-size: 12px;
+}
+
+@media (max-width: 560px) {
+    .storage__item-actions {
+        width: 100%;
+        margin-left: 0;
+        justify-content: flex-start;
+    }
+
+    .storage__select {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
 }

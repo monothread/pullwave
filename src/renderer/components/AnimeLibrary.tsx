@@ -75,12 +75,12 @@ function EpisodeRow({ anime, episode, t }: EpisodeRowProps) {
         return state.setWatched;
     });
     const label = t('anime.episode', { number: episode.number });
-    const openable = episode.status === 'done' && !episode.fileMissing;
-    const silent = episode.status === 'done' && !episode.fileMissing && episode.noAudio;
+    const openable = episode.status === 'done' && !episode.fileMissing && episode.volumeOffline !== true;
+    const silent = episode.status === 'done' && !episode.fileMissing && episode.volumeOffline !== true && episode.noAudio;
 
     return (
         <li
-            className={`history__item${episode.status === 'error' || episode.fileMissing || silent ? ' history__item--error' : ''}${episode.watched ? ' history__item--watched' : ''}${openable ? ' row--link' : ''}`}
+            className={`history__item${episode.status === 'error' || episode.fileMissing || silent ? ' history__item--error' : ''}${episode.volumeOffline === true ? ' storage__item-card--offline' : ''}${episode.watched ? ' history__item--watched' : ''}${openable ? ' row--link' : ''}`}
             data-testid="anime-episode"
         >
             <div className="history__main">
@@ -103,7 +103,12 @@ function EpisodeRow({ anime, episode, t }: EpisodeRowProps) {
                             {t('anime.episode.new')}
                         </span>
                     )}
-                    {episode.fileMissing && (
+                    {episode.volumeOffline === true && (
+                        <span className="badge storage__badge--warn" data-testid="anime-episode-offline" title={t('storage.offline.hint')}>
+                            {t('storage.badge.offline')}
+                        </span>
+                    )}
+                    {episode.fileMissing && episode.volumeOffline !== true && (
                         <span className="missing-mark" role="img" aria-label={t('anime.fileMissing')} title={t('anime.fileMissing.hint')}>
                             !
                         </span>

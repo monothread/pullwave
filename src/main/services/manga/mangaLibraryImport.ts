@@ -4,6 +4,8 @@ import type { MangaScanResult } from './mangaLibraryScan';
 
 export interface MangaLibraryImportOptions {
     pathSize: (path: string) => number | null;
+    isVolumeOffline?: (path: string) => boolean;
+    isChapterOffline?: (chapterId: number) => boolean;
     onMangaSaved?: (mangaId: number) => void;
 }
 
@@ -75,7 +77,12 @@ export function importMangaLibrary(db: MangaDb, scan: MangaScanResult, options: 
                     return;
                 }
                 if (known !== null && hasChapterFile(known.status)) {
-                    if (known.filePath !== null && options.pathSize(known.filePath) !== null) {
+                    if (
+                        known.filePath !== null &&
+                        (options.pathSize(known.filePath) !== null ||
+                            options.isChapterOffline?.(known.id) === true ||
+                            options.isVolumeOffline?.(known.filePath) === true)
+                    ) {
                         summary.skipped += 1;
                         return;
                     }

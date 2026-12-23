@@ -118,7 +118,7 @@ export function previousDownloadedEpisode(library: readonly LibraryAnime[], anim
 }
 
 function isUnwatchedFile(episode: AnimeEpisodeRecord): boolean {
-    return episode.status === 'done' && !episode.watched && !episode.fileMissing;
+    return episode.status === 'done' && !episode.watched && !episode.fileMissing && episode.volumeOffline !== true;
 }
 
 export function episodeToResume(library: readonly LibraryAnime[], anime: LibraryAnime, episodeNumber: string): PlayableEpisode | null {
@@ -240,6 +240,9 @@ export function libraryProblems(library: readonly LibraryAnime[], unreadableIds:
 }
 
 function problemKind(episode: AnimeEpisodeRecord, unreadableIds: readonly number[]): LibraryProblemKind | null {
+    if (episode.volumeOffline === true) {
+        return null;
+    }
     if (episode.fileMissing) {
         return 'file-missing';
     }

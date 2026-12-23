@@ -12,10 +12,11 @@ interface SetupOptions {
     files?: Record<number, string>;
     running?: number[];
     present?: boolean;
+    offline?: number[];
     access?: LlmAccess<LlmUserContent>;
 }
 
-function setup({ files = { 1: '/m/1.cbz', 4: '/m/4.cbz' }, running = [], present = true, access = { ok: true, ask: vi.fn() } }: SetupOptions = {}) {
+function setup({ files = { 1: '/m/1.cbz', 4: '/m/4.cbz' }, running = [], present = true, offline = [], access = { ok: true, ask: vi.fn() } }: SetupOptions = {}) {
     const queue = {
         list: vi.fn(() => {
             return [JOB];
@@ -31,6 +32,7 @@ function setup({ files = { 1: '/m/1.cbz', 4: '/m/4.cbz' }, running = [], present
             return Promise.resolve([TRANSLATION]);
         }),
         remove: vi.fn(),
+        removeWork: vi.fn(),
         unfinished: vi.fn<MangaTranslationStore['unfinished']>(() => {
             return [
                 { chapterId: 1, language: 'Spanish' },
@@ -60,6 +62,9 @@ function setup({ files = { 1: '/m/1.cbz', 4: '/m/4.cbz' }, running = [], present
         },
         isKnown: (chapterId) => {
             return chapterId !== 2;
+        },
+        isOffline: (chapterId) => {
+            return offline.includes(chapterId);
         },
         pathExists: () => {
             return present;
@@ -145,6 +150,21 @@ describe('MangaTranslations', () => {
         failing.store.close.mockRejectedValueOnce(new Error('EROFS'));
         await expect(failing.translations.storeUnfinished()).resolves.toBeUndefined();
         expect(failing.store.close).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps work drafts when forgetting only work data without touching translation files', () => {
+        const { translations, queue, store } = setup();
+        translations.forgetWork([4, 5]);
+        expect(queue.cancel.mock.calls).toEqual([[4], [5]]);
+        expect(store.removeWork.mock.calls).toEqual([[4], [5]]);
+        expect(store.remove).not.toHaveBeenCalled();
+    });
+
+    it('preserves unfinished translation drafts when a chapter volume is offline', async () => {
+        const { translations, store } = setup({ files: {}, offline: [1, 4] });
+        await translations.storeUnfinished();
+        expect(store.close).not.toHaveBeenCalled();
+        expect(store.remove.mock.calls).toEqual([[2, null]]);
     });
 
     it('gives back to renamed chapters their translations', async () => {

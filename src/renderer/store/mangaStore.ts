@@ -54,8 +54,8 @@ import { useAppStore } from './appStore';
 import { libraryEntryRefresh, withEntry } from './libraryEntryRefresh';
 import { mangaListKey, useSortPrefsStore } from './sortPrefsStore';
 
-export type MangaView = 'browse' | 'search' | 'updates' | 'library' | 'history' | 'extensions' | 'settings' | 'downloads';
-export type MangaBrowseView = Exclude<MangaView, 'downloads'>;
+export type MangaView = 'browse' | 'search' | 'updates' | 'library' | 'history' | 'extensions' | 'settings' | 'downloads' | 'storage';
+export type MangaBrowseView = Exclude<MangaView, 'downloads' | 'storage'>;
 
 export type MangaSearchSourceStatus = 'waiting' | 'searching' | 'found' | 'none' | 'error';
 
@@ -188,7 +188,7 @@ interface MangaState {
     reader: MangaReaderState;
     selectionFrom: 'browse' | 'search' | 'library';
     status: MangaStatusInfo;
-    view: MangaBrowseView | 'downloads';
+    view: MangaView;
     previousView: MangaBrowseView;
     library: LibraryManga[];
     groups: MangaGroup[];
@@ -255,6 +255,8 @@ interface MangaState {
     setView: (view: MangaBrowseView) => void;
     openDownloads: () => void;
     closeDownloads: () => void;
+    openStorage: () => void;
+    closeStorage: () => void;
 
     loadSources: () => Promise<void>;
     setSearchAllLanguages: (value: boolean) => void;
@@ -392,6 +394,7 @@ const MIGRATION_ERRORS: Record<Exclude<MangaMigrationFailure, 'cancelled'>, Mess
     same: 'manga.migrate.error.same',
     inside: 'manga.migrate.error.inside',
     conflict: 'manga.migrate.error.conflict',
+    'no-space': 'storage.error.noSpace',
     failed: 'manga.migrate.error.failed'
 };
 
@@ -1026,11 +1029,31 @@ export const useMangaStore = create<MangaState>((set, get) => {
 
         openDownloads: () => {
             set((state) => {
-                return { view: 'downloads', previousView: state.view === 'downloads' ? state.previousView : state.view, reader: CLOSED_READER };
+                return {
+                    view: 'downloads',
+                    previousView: state.view === 'downloads' || state.view === 'storage' ? state.previousView : state.view,
+                    reader: CLOSED_READER
+                };
             });
         },
 
         closeDownloads: () => {
+            set((state) => {
+                return { view: state.previousView };
+            });
+        },
+
+        openStorage: () => {
+            set((state) => {
+                return {
+                    view: 'storage',
+                    previousView: state.view === 'downloads' || state.view === 'storage' ? state.previousView : state.view,
+                    reader: CLOSED_READER
+                };
+            });
+        },
+
+        closeStorage: () => {
             set((state) => {
                 return { view: state.previousView };
             });

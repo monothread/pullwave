@@ -1,7 +1,8 @@
 import { isUtf8 } from 'node:buffer';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, extname, join, posix, win32 } from 'node:path';
 import { MAX_SUBTITLE_BYTES, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack } from '@shared/anime';
+import { writeFileAtomicSync } from './storage/atomicWrite';
 import { decodeSubtitle } from './subtitleText';
 
 export const SOURCE_SUBTITLE_PREFIX = 'subtitle-';
@@ -41,6 +42,10 @@ export const defaultSubtitleFileSystem: SubtitleFileSystem = {
     },
     read: (path) => {
         try {
+            const stats = lstatSync(path);
+            if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
             return readFileSync(path, 'utf-8');
         } catch {
             return null;
@@ -48,21 +53,25 @@ export const defaultSubtitleFileSystem: SubtitleFileSystem = {
     },
     size: (path) => {
         try {
-            const stats = statSync(path);
-            return stats.isFile() ? stats.size : null;
+            const stats = lstatSync(path);
+            return stats.isFile() && !stats.isSymbolicLink() ? stats.size : null;
         } catch {
             return null;
         }
     },
     write: (path, content) => {
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, content, 'utf-8');
+        writeFileAtomicSync(path, content);
     },
     remove: (path) => {
         rmSync(path, { force: true });
     },
     readBytes: (path) => {
         try {
+            const stats = lstatSync(path);
+            if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
             return readFileSync(path);
         } catch {
             return null;
@@ -78,9 +87,14 @@ export interface SubtitleFile {
     path: string;
 }
 
-function baseNameOf(videoPath: string): string {
-    const name = basename(videoPath);
-    const extension = extname(name);
+function pathFor(platform: NodeJS.Platform): typeof posix {
+    return platform === 'win32' ? win32 : posix;
+}
+
+function baseNameOf(videoPath: string, platform: NodeJS.Platform = process.platform): string {
+    const path = pathFor(platform);
+    const name = path.basename(videoPath);
+    const extension = path.extname(name);
     return extension.length > 0 ? name.slice(0, -extension.length) : name;
 }
 
@@ -102,28 +116,47 @@ function trackOf(middle: string): AnimeSubtitleTrack | null {
 
 const KIND_ORDER = { default: 0, source: 1, imported: 2, generated: 3, translated: 4 } as const;
 
-export function listSubtitleFiles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): SubtitleFile[] {
-    const directory = dirname(videoPath);
-    const base = baseNameOf(videoPath);
+function isCaseInsensitive(platform: NodeJS.Platform): boolean {
+    return platform === 'win32' || platform === 'darwin';
+}
+
+function fileNameKey(name: string, platform: NodeJS.Platform): string {
+    return isCaseInsensitive(platform) ? name.toLowerCase() : name;
+}
+
+export function listSubtitleFiles(
+    videoPath: string,
+    files: SubtitleFileSystem = defaultSubtitleFileSystem,
+    platform: NodeJS.Platform = process.platform
+): SubtitleFile[] {
+    const path = pathFor(platform);
+    const directory = path.dirname(videoPath);
+    const base = baseNameOf(videoPath, platform);
+    const basePrefix = fileNameKey(`${base}.`, platform);
     const names = files.list(directory);
     const others: SubtitleFile[] = [];
     names.forEach((name) => {
-        if (!name.startsWith(`${base}.`) || !name.endsWith('.vtt')) {
+        const nameKey = fileNameKey(name, platform);
+        if (!nameKey.startsWith(basePrefix) || !nameKey.endsWith('.vtt')) {
             return;
         }
         const track = trackOf(name.slice(base.length + 1, -'.vtt'.length));
         if (track !== null) {
-            others.push({ track, path: join(directory, name) });
+            others.push({ track, path: path.join(directory, name) });
         }
     });
     others.sort((first, second) => {
         return KIND_ORDER[first.track.kind] - KIND_ORDER[second.track.kind] || first.track.label.localeCompare(second.track.label);
     });
     const defaultName = `${base}.vtt`;
-    if (!names.includes(defaultName)) {
+    const defaultKey = fileNameKey(defaultName, platform);
+    const matchedDefault = names.find((name) => {
+        return fileNameKey(name, platform) === defaultKey;
+    });
+    if (matchedDefault === undefined) {
         return others;
     }
-    const defaultPath = join(directory, defaultName);
+    const defaultPath = path.join(directory, matchedDefault);
     const defaultText = files.read(defaultPath);
     const same = others.findIndex((other) => {
         return defaultText !== null && files.read(other.path) === defaultText;
@@ -151,13 +184,24 @@ export function resolveSubtitlePath(videoPath: string, trackId: string, files: S
     return trackId === '' ? join(dirname(videoPath), `${baseNameOf(videoPath)}.vtt`) : null;
 }
 
-export function subtitleFilesOf(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): string[] {
-    const directory = dirname(videoPath);
-    const base = baseNameOf(videoPath);
+export function subtitleFilesOf(
+    videoPath: string,
+    files: SubtitleFileSystem = defaultSubtitleFileSystem,
+    platform: NodeJS.Platform = process.platform
+): string[] {
+    const path = pathFor(platform);
+    const directory = path.dirname(videoPath);
+    const base = baseNameOf(videoPath, platform);
+    const defaultKey = fileNameKey(`${base}.vtt`, platform);
+    const basePrefix = fileNameKey(`${base}.`, platform);
     return files.list(directory).filter((name) => {
-        return name === `${base}.vtt` || (name.startsWith(`${base}.`) && name.endsWith('.vtt') && trackOf(name.slice(base.length + 1, -'.vtt'.length)) !== null);
+        const nameKey = fileNameKey(name, platform);
+        return (
+            nameKey === defaultKey ||
+            (nameKey.startsWith(basePrefix) && nameKey.endsWith('.vtt') && trackOf(name.slice(base.length + 1, -'.vtt'.length)) !== null)
+        );
     }).map((name) => {
-        return join(directory, name);
+        return path.join(directory, name);
     });
 }
 
@@ -192,9 +236,18 @@ export function translatedSubtitlePath(videoPath: string, language: string): str
     return join(dirname(videoPath), `${baseNameOf(videoPath)}.${TRANSLATED_SUBTITLE_PREFIX}${importedLabel(language)}.vtt`);
 }
 
-export function hasTranslatedSubtitle(videoPath: string, language: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): boolean {
+export function hasTranslatedSubtitle(
+    videoPath: string,
+    language: string,
+    files: SubtitleFileSystem = defaultSubtitleFileSystem,
+    platform: NodeJS.Platform = process.platform
+): boolean {
+    const path = pathFor(platform);
     const target = translatedSubtitlePath(videoPath, language);
-    return files.list(dirname(target)).includes(basename(target));
+    const wantedKey = fileNameKey(path.basename(target), platform);
+    return files.list(path.dirname(target)).some((name) => {
+        return fileNameKey(name, platform) === wantedKey;
+    });
 }
 
 export function toWebVtt(text: string): string | null {
@@ -354,30 +407,43 @@ function freeLabel(label: string, taken: Set<string>): string {
     return free;
 }
 
-export function nameDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
-    const directory = dirname(videoPath);
-    const base = join(directory, baseNameOf(videoPath));
+export function nameDownloadedSubtitles(
+    videoPath: string,
+    files: SubtitleFileSystem = defaultSubtitleFileSystem,
+    platform: NodeJS.Platform = process.platform
+): void {
+    const pathApi = pathFor(platform);
+    const directory = pathApi.dirname(videoPath);
+    const baseName = baseNameOf(videoPath, platform);
+    const base = pathApi.join(directory, baseName);
     const list = files.read(`${base}.subtitles.tsv`);
     if (list === null) {
         return;
     }
-    const saved = new Set(files.list(directory));
+    const savedByKey = new Map<string, string>();
+    files.list(directory).forEach((name) => {
+        savedByKey.set(fileNameKey(name, platform), name);
+    });
     const taken = new Set<string>();
     list.split('\n').forEach((line) => {
         const [, number, label] = LISTED_SUBTITLE.exec(line.trimEnd()) ?? [];
-        const path = `${base}.${SOURCE_SUBTITLE_PREFIX}${number ?? ''}.vtt`;
-        if (label !== undefined && saved.delete(basename(path))) {
+        const fileName = `${baseName}.${SOURCE_SUBTITLE_PREFIX}${number ?? ''}.vtt`;
+        const fileKey = fileNameKey(fileName, platform);
+        const actualName = savedByKey.get(fileKey);
+        if (label !== undefined && actualName !== undefined) {
+            savedByKey.delete(fileKey);
             tryChange(() => {
-                files.rename?.(path, sourceSubtitlePath(videoPath, freeLabel(label, taken)));
+                files.rename?.(pathApi.join(directory, actualName), sourceSubtitlePath(videoPath, freeLabel(label, taken)));
             });
         }
     });
-    const leftovers = [...saved].filter((name) => {
-        return name.startsWith(`${basename(base)}.`) && NUMBERED_SUBTITLE.test(name);
+    const basePrefixKey = fileNameKey(`${baseName}.`, platform);
+    const leftovers = [...savedByKey.values()].filter((name) => {
+        return fileNameKey(name, platform).startsWith(basePrefixKey) && NUMBERED_SUBTITLE.test(name);
     });
-    [`${basename(base)}.subtitles.tsv`, ...leftovers].forEach((name) => {
+    [`${baseName}.subtitles.tsv`, ...leftovers].forEach((name) => {
         tryChange(() => {
-            files.remove?.(join(directory, name));
+            files.remove?.(pathApi.join(directory, name));
         });
     });
 }
@@ -391,10 +457,18 @@ function readSubtitle(path: string, files: SubtitleFileSystem): { text: string |
     return bytes === null ? null : { text: decodeSubtitle(bytes), isUtf8: isUtf8(bytes) };
 }
 
-export function normalizeDownloadedSubtitles(videoPath: string, files: SubtitleFileSystem = defaultSubtitleFileSystem): void {
-    const base = baseNameOf(videoPath);
-    const downloaded = subtitleFilesOf(videoPath, files).filter((path) => {
-        return basename(path) === `${base}.vtt` || basename(path).startsWith(`${base}.${SOURCE_SUBTITLE_PREFIX}`);
+export function normalizeDownloadedSubtitles(
+    videoPath: string,
+    files: SubtitleFileSystem = defaultSubtitleFileSystem,
+    platform: NodeJS.Platform = process.platform
+): void {
+    const pathApi = pathFor(platform);
+    const base = baseNameOf(videoPath, platform);
+    const defaultKey = fileNameKey(`${base}.vtt`, platform);
+    const sourcePrefixKey = fileNameKey(`${base}.${SOURCE_SUBTITLE_PREFIX}`, platform);
+    const downloaded = subtitleFilesOf(videoPath, files, platform).filter((filePath) => {
+        const nameKey = fileNameKey(pathApi.basename(filePath), platform);
+        return nameKey === defaultKey || nameKey.startsWith(sourcePrefixKey);
     });
     downloaded.forEach((path) => {
         const size = files.size(path);
@@ -456,8 +530,9 @@ export async function importSubtitle(videoPath: string, dependencies: SubtitleIm
         return { ok: false, reason: 'unreadable' };
     }
     const tracks = listSubtitleFiles(videoPath, files);
+    const targetKey = fileNameKey(target, process.platform);
     const imported = tracks.find((file) => {
-        return file.path === target;
+        return fileNameKey(file.path, process.platform) === targetKey;
     });
     if (!imported) {
         return { ok: false, reason: 'unreadable' };

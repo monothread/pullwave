@@ -57,6 +57,11 @@ export interface AnimeQueueDependencies {
     isSameFile?: (first: string, second: string) => boolean;
     platform?: NodeJS.Platform;
     sourceProvider?: () => string | null;
+    baseDirectory?: () => string;
+    canWriteTo?: (path: string) => boolean;
+    isVolumeOffline?: (path: string) => boolean;
+    resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
+    onEpisodeLocationSaved?: (episodeId: number, filePath: string) => void;
     maxConcurrent?: number;
     startGapMs?: number;
     now?: () => number;
@@ -84,7 +89,7 @@ export const MAX_SERVER_FAILURES = 8;
 export const START_GAP_MS = 2000;
 export const TOO_MANY_WAIT_MS = 60_000;
 export const AUTO_RETRY_BUSY_WAIT_MS = 60_000;
-const LOCAL_PROBLEM = /no space left|disk full|permission denied|read-only file system/i;
+const LOCAL_PROBLEM = /no space left|disk full|permission denied|read-only file system|input\/output error|\beio\b|\benodev\b|no such device|device not configured/i;
 const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'NO_SERVERS', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
 
 function unknownError(error: unknown): AniError {
@@ -110,6 +115,7 @@ export class AnimeDownloadQueue {
     private nextStart: ReturnType<typeof setTimeout> | null = null;
     private held = false;
     private heldByFailure = false;
+    private foldersMoving = false;
     private readonly startsWhileHeld = new Set<number>();
     private readonly pendingReplacements = new Map<number, PendingReplacement>();
     private readonly retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -127,6 +133,13 @@ export class AnimeDownloadQueue {
 
     isHeld(): boolean {
         return this.held;
+    }
+
+    setFoldersMoving(moving: boolean): void {
+        this.foldersMoving = moving;
+        if (!moving) {
+            this.pump();
+        }
     }
 
     enqueue(request: AnimeDownloadRequest): LibraryAnime | null {
@@ -584,7 +597,11 @@ export class AnimeDownloadQueue {
     private removePartial(animeId: number, episode: string): void {
         const anime = this.deps.db.getAnime(animeId);
         if (anime) {
-            this.clearDirectory(this.downloadDirectoryOf(anime, episode, this.deps.platform ?? process.platform));
+            const directory = this.downloadDirectoryOf(anime, episode, this.deps.platform ?? process.platform);
+            if (this.deps.isVolumeOffline?.(directory) === true) {
+                return;
+            }
+            this.clearDirectory(directory);
         }
     }
 
@@ -607,7 +624,7 @@ export class AnimeDownloadQueue {
     }
 
     private pump(): void {
-        if (this.closed) {
+        if (this.closed || this.foldersMoving) {
             return;
         }
         const limit = this.deps.maxConcurrent ?? CONCURRENT_DOWNLOADS;
@@ -644,6 +661,12 @@ export class AnimeDownloadQueue {
         const episodeDir = this.downloadDirectoryOf(anime, job.episode, platform);
         const replacement = this.pendingReplacements.get(job.episodeId);
         const downloadDir = replacement === undefined ? episodeDir : this.stagingDirectoryOf(replacement, episodeDir, platform);
+        if (this.deps.canWriteTo?.(downloadDir) === false) {
+            this.finishWithError(job, { code: 'UNKNOWN', raw: 'The storage volume is offline. Reconnect it before downloading.' });
+            this.startsWhileHeld.delete(job.episodeId);
+            this.deps.onLibraryEntryChanged(job.animeId);
+            return false;
+        }
         try {
             this.deps.ensureDirectory(downloadDir);
         } catch (error) {
@@ -765,7 +788,7 @@ export class AnimeDownloadQueue {
     }
 
     private newAnimeDirectory(anime: AnimeRecord, settings: Settings, platform: NodeJS.Platform): string {
-        const baseDirectory = animeBaseDirectory(settings, this.deps.defaultDownloadDir, platform);
+        const baseDirectory = this.deps.baseDirectory?.() ?? animeBaseDirectory(settings, this.deps.defaultDownloadDir, platform);
         if (anime.series !== null && anime.season !== null) {
             return seasonDownloadDirectory(baseDirectory, anime.series, anime.season, anime.title, platform);
         }
@@ -776,14 +799,18 @@ export class AnimeDownloadQueue {
         const downloaded = this.deps.db.getLibraryAnime(animeId)?.episodes.find((episode) => {
             return episode.status === 'done' && episode.filePath !== null && episodeFolderOf(episode.filePath, episode.number, platform) !== null;
         });
-        if (downloaded?.filePath) {
+        if (downloaded?.filePath && this.deps.isVolumeOffline?.(downloaded.filePath) !== true) {
             const folder = animeFolderOf(downloaded.filePath, downloaded.number, platform);
             if (this.deps.directoryExists(folder)) {
                 return folder;
             }
         }
         for (const replacement of this.pendingReplacements.values()) {
-            if (replacement.animeId === animeId && episodeFolderOf(replacement.filePath, replacement.episodeNumber, platform) !== null) {
+            if (
+                replacement.animeId === animeId &&
+                episodeFolderOf(replacement.filePath, replacement.episodeNumber, platform) !== null &&
+                this.deps.isVolumeOffline?.(replacement.filePath) !== true
+            ) {
                 const folder = animeFolderOf(replacement.filePath, replacement.episodeNumber, platform);
                 if (this.deps.directoryExists(folder)) {
                     return folder;
@@ -891,6 +918,7 @@ export class AnimeDownloadQueue {
             this.finishWithError(job, { code: 'UNKNOWN', raw: `The downloaded file was not found: ${path}` });
             return;
         }
+        const wasReplacement = this.pendingReplacements.has(job.episodeId);
         let finalPath: string;
         try {
             finalPath = this.putInPlace(job.episodeId, path, platform);
@@ -903,7 +931,11 @@ export class AnimeDownloadQueue {
         if (this.heldByFailure) {
             this.setHeld(false);
         }
-        this.deps.db.markDone(job.episodeId, finalPath, size);
+        const location = this.deps.resolveLocation?.(finalPath) ?? null;
+        this.deps.db.markDone(job.episodeId, finalPath, size, location, wasReplacement);
+        if (location === null) {
+            this.deps.onEpisodeLocationSaved?.(job.episodeId, finalPath);
+        }
         this.tellDownloaded(job.episodeId);
         this.update(job, { status: 'done', percent: 100, speed: '', eta: '', postProcess: null });
         this.jobs.delete(job.episodeId);
@@ -919,7 +951,6 @@ export class AnimeDownloadQueue {
         const directory = dirname(replacement.stagingDir);
         this.deps.moveFiles?.(replacement.stagingDir, directory);
         this.pendingReplacements.delete(episodeId);
-        this.deps.db.forgetOldVideo(episodeId);
         this.clearDirectory(replacement.stagingDir);
         const finalPath = join(directory, basename(path));
         if (finalPath !== replacement.filePath && this.deps.isSameFile?.(replacement.filePath, finalPath) !== true) {

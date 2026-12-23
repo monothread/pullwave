@@ -551,7 +551,7 @@ export function MangaDetail() {
                                 );
                             };
                             return (
-                                <li key={chapter.remoteId} className={`history__item row--link${read ? ' history__item--watched' : ''}`} data-testid="manga-chapter">
+                                <li key={chapter.remoteId} className={`history__item row--link${state?.volumeOffline === true ? ' storage__item-card--offline' : ''}${read ? ' history__item--watched' : ''}`} data-testid="manga-chapter">
                                     <div className="history__main">
                                         <span className="history__title">
                                             {read && <WatchedMark label={t('manga.detail.read')} />}
@@ -565,6 +565,8 @@ export function MangaDetail() {
                                     </div>
                                     <span className="anime__actions">
                                         {state && isNewChapter(state, undefined, timeZone) && <span className="badge badge--new">{t('manga.detail.new')}</span>}
+                                        {state?.volumeOffline === true && <span className="badge storage__badge--warn">{t('storage.badge.offline')}</span>}
+                                        {state?.fileMissing === true && state.volumeOffline !== true && <span className="badge storage__badge--warn">{t('storage.badge.missing')}</span>}
                                         {state && <span className={`badge badge--${state.status}`}>{t(chapterStatusKey(state.status))}</span>}
                                         {inLibraryPage && (
                                             <button

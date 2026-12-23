@@ -1756,3 +1756,30 @@ describe('MangaDetail translating a chapter', () => {
         expect(screen.getByRole('button', { name: 'TRANSLATE AGAIN: Romance Dawn' })).toBeInTheDocument();
     });
 });
+
+describe('MangaDetail offline and missing chapter badges', () => {
+    it('shows OFFLINE badge and offline card style when volumeOffline is true', () => {
+        useMangaStore.setState({
+            selectionFrom: 'library',
+            library: [makeLibraryManga([makeChapterRecord({ id: 5, remoteId: 11, status: 'done', volumeOffline: true, fileMissing: true })])]
+        });
+        open();
+        render(<MangaDetail />);
+        const row = screen.getAllByTestId('manga-chapter')[0]!;
+        expect(row).toHaveClass('storage__item-card--offline');
+        expect(within(row).getByText('OFFLINE')).toBeInTheDocument();
+        expect(within(row).queryByText('MISSING')).not.toBeInTheDocument();
+    });
+
+    it('shows MISSING badge when fileMissing is true and volume is online', () => {
+        useMangaStore.setState({
+            selectionFrom: 'library',
+            library: [makeLibraryManga([makeChapterRecord({ id: 5, remoteId: 11, status: 'done', fileMissing: true })])]
+        });
+        open();
+        render(<MangaDetail />);
+        const row = screen.getAllByTestId('manga-chapter')[0]!;
+        expect(row).not.toHaveClass('storage__item-card--offline');
+        expect(within(row).getByText('MISSING')).toBeInTheDocument();
+    });
+});

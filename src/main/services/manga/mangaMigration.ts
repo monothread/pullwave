@@ -2,8 +2,9 @@ import { copyFileSync, constants, existsSync, mkdirSync, readdirSync, renameSync
 import { posix, win32 } from 'node:path';
 import { hasChapterFile } from '@shared/manga';
 import type { LibraryManga, MangaChapterRecord, MangaMigrationFailure, MangaMigrationProgress } from '@shared/manga';
-import { isInsideDirectory, removeEmptyDirectories } from '../animeFiles';
+import { isInsideDirectory, pathKey, removeEmptyDirectories } from '../animeFiles';
 import type { MangaDb } from './mangaDb';
+import { checkFreeSpace, readSpaceSnapshot, type SpaceSnapshot } from '../storage/freeSpace';
 import { chapterWorkDirectory } from './mangaFiles';
 import { MANGA_METADATA_FILE } from './mangaMetadata';
 import { translationFilePaths } from './mangaTranslationFiles';
@@ -78,6 +79,7 @@ export const defaultMangaMigrationFileSystem: MangaMigrationFileSystem = {
 export interface MangaMigrationDependencies {
     db: Pick<MangaDb, 'list' | 'relinkChapters'>;
     files?: MangaMigrationFileSystem;
+    readSpace?: (path: string) => Promise<SpaceSnapshot | null>;
     platform: NodeJS.Platform;
     currentDirectory: string;
     newDirectory: string;
@@ -146,13 +148,14 @@ function planChapters(library: readonly LibraryManga[], dependencies: MangaMigra
     });
 }
 
-function hasConflict(chapters: readonly PlannedChapter[], files: MangaMigrationFileSystem): boolean {
+function hasConflict(chapters: readonly PlannedChapter[], files: MangaMigrationFileSystem, platform: NodeJS.Platform): boolean {
     const destinations = new Set<string>();
     return plannedFiles(chapters).some((file) => {
-        if (destinations.has(file.to) || files.exists(file.to)) {
+        const key = pathKey(file.to, platform);
+        if (destinations.has(key) || files.exists(file.to)) {
             return true;
         }
-        destinations.add(file.to);
+        destinations.add(key);
         return false;
     });
 }
@@ -227,9 +230,10 @@ function foldersToClean(chapters: readonly PlannedChapter[], files: MangaMigrati
             folders.add(chapter.oldPath);
         }
     });
+    const currentKey = pathKey(dependencies.currentDirectory, dependencies.platform);
     return [
         ...byDepth(folders).filter((folder) => {
-            return path.resolve(folder) !== path.resolve(dependencies.currentDirectory);
+            return pathKey(folder, dependencies.platform) !== currentKey;
         }),
         dependencies.currentDirectory
     ];
@@ -239,17 +243,26 @@ export async function migrateMangaFolder(dependencies: MangaMigrationDependencie
     const { db, platform, currentDirectory, newDirectory } = dependencies;
     const files = dependencies.files ?? defaultMangaMigrationFileSystem;
     const path = pathFor(platform);
-    if (path.resolve(newDirectory) === path.resolve(currentDirectory)) {
+    if (pathKey(newDirectory, platform) === pathKey(currentDirectory, platform)) {
         return { ok: false, reason: 'same' };
     }
     if (isInsideDirectory(newDirectory, currentDirectory, platform)) {
         return { ok: false, reason: 'inside' };
     }
     const chapters = planChapters(db.list(), dependencies, files);
-    if (hasConflict(chapters, files)) {
+    if (hasConflict(chapters, files, platform)) {
         return { ok: false, reason: 'conflict' };
     }
     const plan = plannedFiles(chapters);
+    const totalBytes = plan.reduce((sum, file) => {
+        return sum + (files.size(file.from) ?? 0);
+    }, 0);
+    const spaceCheck = await checkFreeSpace(newDirectory, totalBytes, dependencies.readSpace ?? (dependencies.files === undefined ? readSpaceSnapshot : () => {
+        return Promise.resolve(null);
+    }));
+    if (spaceCheck !== null && !spaceCheck.ok) {
+        return { ok: false, reason: 'no-space' };
+    }
     const copied: string[] = [];
     const created = new Set<string>();
     dependencies.onProgress({ done: 0, total: plan.length });
@@ -279,11 +292,16 @@ export async function migrateMangaFolder(dependencies: MangaMigrationDependencie
         );
         dependencies.saveDirectory(newDirectory);
     } catch {
-        db.relinkChapters(
-            chapters.map((chapter) => {
-                return { chapterId: chapter.chapterId, filePath: chapter.oldPath, sizeBytes: chapter.oldSizeBytes };
-            })
-        );
+        try {
+            db.relinkChapters(
+                chapters.map((chapter) => {
+                    return { chapterId: chapter.chapterId, filePath: chapter.oldPath, sizeBytes: chapter.oldSizeBytes };
+                })
+            );
+        } catch {
+            undoCopy(copied, created, files);
+            return { ok: false, reason: 'failed' };
+        }
         undoCopy(copied, created, files);
         return { ok: false, reason: 'failed' };
     }
@@ -335,10 +353,7 @@ interface FolderLinks {
 }
 
 function isSameFolder(first: string, second: string, platform: NodeJS.Platform): boolean {
-    const path = pathFor(platform);
-    const resolvedFirst = path.resolve(first);
-    const resolvedSecond = path.resolve(second);
-    return platform === 'win32' ? resolvedFirst.toLowerCase() === resolvedSecond.toLowerCase() : resolvedFirst === resolvedSecond;
+    return pathKey(first, platform) === pathKey(second, platform);
 }
 
 function movedInto(target: string, dependencies: MangaFolderRenameDependencies): string | null {
@@ -418,7 +433,7 @@ async function copyFolder(dependencies: MangaFolderRenameDependencies, files: Ma
     if (!outcome.ok && outcome.reason !== 'same') {
         return { ok: false, reason: outcome.reason === 'conflict' ? 'conflict' : 'failed' };
     }
-    moveCutShortWork(dependencies, files);
+    await moveCutShortWork(dependencies, files);
     return { ok: true };
 }
 
@@ -427,29 +442,90 @@ interface WorkMove {
     to: string;
 }
 
-function moveWork(move: WorkMove, files: MangaMigrationFileSystem, platform: NodeJS.Platform): boolean {
+async function moveWork(move: WorkMove, files: MangaMigrationFileSystem, platform: NodeJS.Platform): Promise<boolean> {
     if (!files.exists(move.from)) {
         return true;
     }
     if (files.exists(move.to)) {
         return false;
     }
+    const path = pathFor(platform);
     try {
-        files.makeDirectory(pathFor(platform).dirname(move.to));
+        files.makeDirectory(path.dirname(move.to));
         files.rename(move.from, move.to);
         return true;
+    } catch (error) {
+        const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
+        if (code !== 'EXDEV') {
+            return false;
+        }
+    }
+    const copied: string[] = [];
+    const created = new Set<string>();
+    try {
+        const items = files.isDirectory(move.from)
+            ? files.listFiles(move.from).map((relative) => {
+                  const parts = relative.split('/');
+                  return { from: path.join(move.from, ...parts), to: path.join(move.to, ...parts) };
+              })
+            : [{ from: move.from, to: move.to }];
+        for (const item of items) {
+            const folder = path.dirname(item.to);
+            missingFolders(folder, files, platform).forEach((missing) => {
+                created.add(missing);
+            });
+            files.makeDirectory(folder);
+            await files.copy(item.from, item.to);
+            copied.push(item.to);
+        }
+        const ok = items.every((item) => {
+            const size = files.size(item.from);
+            return size !== null && files.size(item.to) === size;
+        });
+        if (!ok) {
+            throw new Error('Work copy size mismatch.');
+        }
+        items.forEach((item) => {
+            try {
+                files.removeFile(item.from);
+            } catch {
+                return;
+            }
+        });
+        if (files.isDirectory(move.from)) {
+            const nested = new Set<string>([move.from]);
+            const resolvedMoveFrom = path.resolve(move.from);
+            items.forEach((item) => {
+                let current = path.dirname(item.from);
+                while (path.resolve(current) !== resolvedMoveFrom && current !== path.dirname(current)) {
+                    nested.add(current);
+                    current = path.dirname(current);
+                }
+            });
+            const ordered = [...nested].sort((first, second) => {
+                return second.length - first.length;
+            });
+            removeEmptyDirectories(ordered, (folder) => {
+                files.removeEmptyDirectory(folder);
+            });
+        }
+        return true;
     } catch {
+        undoCopy(copied, created, files);
         return false;
     }
 }
 
-function moveCutShortWork(dependencies: MangaFolderRenameDependencies, files: MangaMigrationFileSystem): void {
+async function moveCutShortWork(dependencies: MangaFolderRenameDependencies, files: MangaMigrationFileSystem): Promise<void> {
     const { db, platform, currentFolder } = dependencies;
-    const moved = folderLinks(dependencies).outputs.flatMap((link) => {
+    const moved: Array<{ link: { chapterId: number; outputPath: string }; move: WorkMove }> = [];
+    for (const link of folderLinks(dependencies).outputs) {
         const outputPath = db.outputPathOf(link.chapterId);
         const move = outputPath === null ? null : { from: chapterWorkDirectory(outputPath), to: chapterWorkDirectory(link.outputPath) };
-        return move !== null && moveWork(move, files, platform) ? [{ link, move }] : [];
-    });
+        if (move !== null && (await moveWork(move, files, platform))) {
+            moved.push({ link, move });
+        }
+    }
     if (moved.length === 0) {
         return;
     }
@@ -461,9 +537,9 @@ function moveCutShortWork(dependencies: MangaFolderRenameDependencies, files: Ma
             })
         });
     } catch {
-        moved.forEach((item) => {
-            moveWork({ from: item.move.to, to: item.move.from }, files, platform);
-        });
+        for (const item of moved) {
+            await moveWork({ from: item.move.to, to: item.move.from }, files, platform);
+        }
         return;
     }
     removeEmptyDirectories([currentFolder], (folder) => {

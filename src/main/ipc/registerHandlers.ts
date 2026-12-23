@@ -37,6 +37,7 @@ export interface HandlerDependencies {
     onSettingsSaved: (settings: Settings) => void;
     chooseDirectory: (defaultPath?: string) => Promise<string | null>;
     animeFolderLocked?: () => boolean;
+    mangaFolderLocked?: () => boolean;
     showItemInFolder: (path: string) => void;
     defaultDownloadDir: string;
 }
@@ -48,18 +49,26 @@ function asString(value: unknown): string {
 export function registerHandlers(deps: HandlerDependencies): void {
     const { ipcMain, settingsStore, historyStore, queue } = deps;
 
-    function keepLockedAnimeFolder(input: unknown): unknown {
-        if (!deps.animeFolderLocked?.() || typeof input !== 'object' || input === null) {
+    function keepLockedFolders(input: unknown): unknown {
+        if (typeof input !== 'object' || input === null) {
             return input;
         }
-        return { ...input, animeDownloadDir: settingsStore.get().animeDownloadDir };
+        const current = settingsStore.get();
+        let result: Record<string, unknown> = input as Record<string, unknown>;
+        if (deps.animeFolderLocked?.()) {
+            result = { ...result, animeDownloadDir: current.animeDownloadDir };
+        }
+        if (deps.mangaFolderLocked?.()) {
+            result = { ...result, mangaDirectory: current.mangaDirectory };
+        }
+        return result;
     }
 
     ipcMain.handle(IPC.settingsGet, (): Settings => {
         return settingsStore.get();
     });
     ipcMain.handle(IPC.settingsSave, (_event, input): Settings => {
-        const saved = settingsStore.save(keepLockedAnimeFolder(input));
+        const saved = settingsStore.save(keepLockedFolders(input));
         deps.onSettingsSaved(saved);
         return saved;
     });

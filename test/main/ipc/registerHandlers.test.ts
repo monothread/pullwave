@@ -31,7 +31,7 @@ const JOB: DownloadJob = {
     id: 'j1', url: 'https://x.com/a', status: 'queued', title: null, percent: 0, speed: '', eta: '', filePath: null, error: null, createdAt: 1, live: false, elapsedSeconds: 0, downloadedBytes: 0, hasPartial: false, customized: false, waitingForLive: false, endCheck: null, merging: false, saving: false, postProcess: null, postProcessSteps: [], thumbnail: null, parts: null
 };
 
-function setup(animeFolderLocked?: () => boolean) {
+function setup(animeFolderLocked?: () => boolean, mangaFolderLocked?: () => boolean) {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const ipcMain: IpcMainLike = {
         handle: (channel, listener) => {
@@ -91,7 +91,7 @@ function setup(animeFolderLocked?: () => boolean) {
             return null;
         }
     });
-    registerHandlers({ ipcMain, settingsStore, historyStore, queue: queue as unknown as QueueManager, resolver, appUpdates: appUpdates as unknown as AppUpdateService, refreshTraySupport, browserCatalog: browserCatalog as unknown as BrowserCatalog, onSettingsSaved, chooseDirectory, showItemInFolder, animeFolderLocked, defaultDownloadDir: join(dir, 'Downloads') });
+    registerHandlers({ ipcMain, settingsStore, historyStore, queue: queue as unknown as QueueManager, resolver, appUpdates: appUpdates as unknown as AppUpdateService, refreshTraySupport, browserCatalog: browserCatalog as unknown as BrowserCatalog, onSettingsSaved, chooseDirectory, showItemInFolder, animeFolderLocked, mangaFolderLocked, defaultDownloadDir: join(dir, 'Downloads') });
     const call = (channel: string, ...args: unknown[]): unknown => {
         const handler = handlers.get(channel);
         if (!handler) {
@@ -172,6 +172,20 @@ describe('registerHandlers', () => {
                 return true;
             });
             expect(call(IPC.settingsSave, null)).toEqual(DEFAULT_SETTINGS);
+        });
+    });
+
+    describe('the folder of the manga', () => {
+        it('stays as it is while it is locked, and changes once unlocked', () => {
+            let locked = false;
+            const { call } = setup(undefined, () => {
+                return locked;
+            });
+            call(IPC.settingsSave, { ...DEFAULT_SETTINGS, mangaDirectory: '/manga-lib' });
+            locked = true;
+            expect((call(IPC.settingsSave, { ...DEFAULT_SETTINGS, mangaDirectory: '/other' }) as { mangaDirectory: string }).mangaDirectory).toBe('/manga-lib');
+            locked = false;
+            expect((call(IPC.settingsSave, { ...DEFAULT_SETTINGS, mangaDirectory: '/other' }) as { mangaDirectory: string }).mangaDirectory).toBe('/other');
         });
     });
 

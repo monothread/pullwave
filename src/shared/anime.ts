@@ -104,6 +104,7 @@ export interface AnimeEpisodeRecord {
     downloadedAt: number | null;
     addedAt: number | null;
     fileMissing: boolean;
+    volumeOffline?: boolean;
     noAudio: boolean;
 }
 
@@ -315,7 +316,7 @@ export interface AnimeImportSummary {
     ignored: number;
 }
 
-export type AnimeImportResponse = ({ ok: true } & AnimeImportSummary) | { ok: false; reason: 'cancelled' } | { ok: false; reason: 'outside'; folder: string };
+export type AnimeImportResponse = ({ ok: true } & AnimeImportSummary) | { ok: false; reason: 'cancelled' | 'busy' } | { ok: false; reason: 'outside'; folder: string };
 
 export interface AnimeAudioCheckSummary {
     checked: number;
@@ -340,7 +341,7 @@ export interface AnimeMigrationProgress {
     total: number;
 }
 
-export type AnimeMigrationFailure = 'cancelled' | 'busy' | 'same' | 'inside' | 'conflict' | 'failed';
+export type AnimeMigrationFailure = 'cancelled' | 'busy' | 'same' | 'inside' | 'conflict' | 'no-space' | 'failed';
 
 export type AnimeMigrationResponse =
     | { ok: true; episodes: number; files: number; destination: string }
@@ -354,7 +355,7 @@ export type AnimeSubtitleImportResponse =
 
 export type AnimeSubtitleDeleteResponse =
     | { ok: true; tracks: AnimeSubtitleTrack[] }
-    | { ok: false; reason: 'missing' | 'not-found' | 'unreadable' };
+    | { ok: false; reason: 'missing' | 'not-found' | 'unreadable' | 'busy' };
 
 export type AnimeSubtitleCheckResponse =
     | { ok: true; added: string[]; tracks: AnimeSubtitleTrack[] }

@@ -203,6 +203,8 @@ export interface MangaChapterRecord {
     error: MangaError | null;
     downloadedAt: number | null;
     addedAt: number | null;
+    fileMissing?: boolean;
+    volumeOffline?: boolean;
 }
 
 export interface LibraryManga extends MangaRecord {
@@ -377,7 +379,7 @@ export interface MangaMigrationProgress {
     total: number;
 }
 
-export type MangaMigrationFailure = 'cancelled' | 'busy' | 'same' | 'inside' | 'conflict' | 'failed';
+export type MangaMigrationFailure = 'cancelled' | 'busy' | 'same' | 'inside' | 'conflict' | 'no-space' | 'failed';
 
 export type MangaMigrationResponse = { ok: true; chapters: number; files: number; destination: string } | { ok: false; reason: MangaMigrationFailure };
 

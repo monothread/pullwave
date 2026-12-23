@@ -15,12 +15,12 @@ import { createDoneLinger } from './doneLinger';
 import { animeListKey, useSortPrefsStore } from './sortPrefsStore';
 import { activitiesOf, isGenerationInQueue, removeGeneration, updatesOf, upsertSubtitleActivity, withoutEpisodes, type SubtitleActivity } from './subtitleActivity';
 
-export type AnimeView = 'schedule' | 'search' | 'library' | 'updates' | 'history' | 'settings' | 'downloads' | 'subtitles';
-export type AnimeOverlayView = Extract<AnimeView, 'downloads' | 'subtitles'>;
+export type AnimeView = 'schedule' | 'search' | 'library' | 'updates' | 'history' | 'settings' | 'downloads' | 'subtitles' | 'storage';
+export type AnimeOverlayView = Extract<AnimeView, 'downloads' | 'subtitles' | 'storage'>;
 export type AnimeBrowseView = Exclude<AnimeView, AnimeOverlayView>;
 
 function isOverlayView(view: AnimeView): view is AnimeOverlayView {
-    return view === 'downloads' || view === 'subtitles';
+    return view === 'downloads' || view === 'subtitles' || view === 'storage';
 }
 
 export interface AnimeSearchState {
@@ -102,6 +102,8 @@ export interface AnimeState {
     setView: (view: AnimeBrowseView) => void;
     openDownloads: () => void;
     closeDownloads: () => void;
+    openStorage: () => void;
+    closeStorage: () => void;
     openSubtitleJobs: () => void;
     closeSubtitleJobs: () => void;
     cancelSubtitleJob: (activity: SubtitleActivity) => Promise<void>;
@@ -240,6 +242,7 @@ const MIGRATION_ERRORS: Record<Exclude<AnimeMigrationFailure, 'cancelled'>, Mess
     same: 'anime.migrate.error.same',
     inside: 'anime.migrate.error.inside',
     conflict: 'anime.migrate.error.conflict',
+    'no-space': 'storage.error.noSpace',
     failed: 'anime.migrate.error.failed'
 };
 
@@ -431,6 +434,16 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
         },
 
         closeDownloads: () => {
+            set(overlayClosed);
+        },
+
+        openStorage: () => {
+            set((state) => {
+                return overlayOpened(state, 'storage');
+            });
+        },
+
+        closeStorage: () => {
             set(overlayClosed);
         },
 

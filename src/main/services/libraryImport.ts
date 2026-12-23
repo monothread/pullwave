@@ -4,6 +4,8 @@ import type { ScanResult } from './libraryScan';
 
 export interface LibraryImportOptions {
     fileSize: (path: string) => number | null;
+    isVolumeOffline?: (path: string) => boolean;
+    isEpisodeOffline?: (episodeId: number) => boolean;
     onEpisodeSaved?: (episodeId: number) => void;
 }
 
@@ -21,6 +23,15 @@ export function importLibrary(db: AnimeDb, scan: ScanResult, options: LibraryImp
             return;
         }
         if (known?.status === 'done') {
+            if (
+                known.filePath !== null &&
+                (options.fileSize(known.filePath) !== null ||
+                    options.isEpisodeOffline?.(known.id) === true ||
+                    options.isVolumeOffline?.(known.filePath) === true)
+            ) {
+                summary.skipped += 1;
+                return;
+            }
             db.relinkEpisode(known.id, found.videoPath, size);
             options.onEpisodeSaved?.(known.id);
             summary.relinked += 1;

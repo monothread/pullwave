@@ -266,7 +266,11 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
             return { ok: true };
         }),
         cancel: vi.fn(),
-        forget: vi.fn()
+        forget: vi.fn(),
+        forgetWork: vi.fn(),
+        relink: vi.fn((): Promise<number> => {
+            return Promise.resolve(0);
+        })
     };
     const coverRequests: string[] = [];
     const checks: Array<number | null> = [];

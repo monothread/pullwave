@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import { JOURNAL_PRAGMAS } from '../sqliteJournal';
+import { pathKey } from '../animeFiles';
 import { matchChapters, droppedChapters } from '@shared/mangaSourceMigration';
 import { sameSeries } from '@shared/series';
 import { parseErrorDetails, serializeErrorDetails } from '../errorDetails';
@@ -121,7 +122,10 @@ const MIGRATIONS: readonly string[] = [
         chapter_id INTEGER PRIMARY KEY REFERENCES chapter (id) ON DELETE CASCADE,
         attempts INTEGER NOT NULL DEFAULT 0,
         next_retry_at INTEGER
-    );`
+    );`,
+    `ALTER TABLE chapter ADD COLUMN volume_id TEXT;
+    ALTER TABLE chapter ADD COLUMN relative_path TEXT;
+    CREATE INDEX chapter_volume ON chapter (volume_id);`
 ];
 
 type Row = Record<string, unknown>;
@@ -232,6 +236,15 @@ export interface ChapterAutoRetryRecord {
     chapterId: number;
     attempts: number;
     nextRetryAt: number | null;
+}
+
+export interface StoredChapterLocation {
+    chapterId: number;
+    mangaId: number;
+    volumeId: string | null;
+    relativePath: string | null;
+    filePath: string | null;
+    sizeBytes: number | null;
 }
 
 export interface AutoRetryChapter {
@@ -347,6 +360,10 @@ export class MangaDb {
 
     checkpoint(): void {
         this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    }
+
+    checkpointFull(): void {
+        this.db.exec('PRAGMA wal_checkpoint(FULL)');
     }
 
     get schemaVersion(): number {
@@ -493,15 +510,36 @@ export class MangaDb {
         this.run('UPDATE chapter SET page_count = ? WHERE id = ?', pageCount, chapterId);
     }
 
-    markDone(chapterId: number, filePath: string, sizeBytes: number | null, pageCount: number): void {
-        this.markDownloaded('done', chapterId, filePath, sizeBytes, pageCount);
+    markDone(chapterId: number, filePath: string, sizeBytes: number | null, pageCount: number, location?: { volumeId: string; relativePath: string } | null): void {
+        this.markDownloaded('done', chapterId, filePath, sizeBytes, pageCount, location);
     }
 
-    markIncomplete(chapterId: number, filePath: string, sizeBytes: number | null, pageCount: number): void {
-        this.markDownloaded('incomplete', chapterId, filePath, sizeBytes, pageCount);
+    markIncomplete(chapterId: number, filePath: string, sizeBytes: number | null, pageCount: number, location?: { volumeId: string; relativePath: string } | null): void {
+        this.markDownloaded('incomplete', chapterId, filePath, sizeBytes, pageCount, location);
     }
 
-    private markDownloaded(status: 'done' | 'incomplete', chapterId: number, filePath: string, sizeBytes: number | null, pageCount: number): void {
+    private markDownloaded(
+        status: 'done' | 'incomplete',
+        chapterId: number,
+        filePath: string,
+        sizeBytes: number | null,
+        pageCount: number,
+        location?: { volumeId: string; relativePath: string } | null
+    ): void {
+        if (location !== undefined) {
+            this.run(
+                `UPDATE chapter SET status = ?, file_path = ?, volume_id = ?, relative_path = ?, size_bytes = ?, page_count = ?, output_path = NULL, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
+                status,
+                filePath,
+                location?.volumeId ?? null,
+                location?.relativePath ?? null,
+                sizeBytes,
+                pageCount,
+                this.now(),
+                chapterId
+            );
+            return;
+        }
         this.run(
             `UPDATE chapter SET status = ?, file_path = ?, size_bytes = ?, page_count = ?, output_path = NULL, error_code = NULL, error_raw = NULL, error_details = NULL, downloaded_at = ? WHERE id = ?`,
             status,
@@ -621,6 +659,230 @@ export class MangaDb {
             this.db.exec('ROLLBACK');
             throw error;
         }
+    }
+
+    getChapterLocation(chapterId: number): StoredChapterLocation | null {
+        const row = this.one('SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE id = ?', chapterId);
+        if (row === null) {
+            return null;
+        }
+        return {
+            chapterId: numeric(row, 'id'),
+            mangaId: numeric(row, 'manga_id'),
+            volumeId: nullableText(row, 'volume_id'),
+            relativePath: nullableText(row, 'relative_path'),
+            filePath: nullableText(row, 'file_path'),
+            sizeBytes: nullableNumeric(row, 'size_bytes')
+        };
+    }
+
+    chapterLocations(): StoredChapterLocation[] {
+        return this.all(`SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE status IN ('done', 'incomplete') AND file_path IS NOT NULL`).map((row) => {
+            return {
+                chapterId: numeric(row, 'id'),
+                mangaId: numeric(row, 'manga_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    chapterLocationsWithoutVolume(): StoredChapterLocation[] {
+        return this.all(`SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE status IN ('done', 'incomplete') AND file_path IS NOT NULL AND volume_id IS NULL`).map((row) => {
+            return {
+                chapterId: numeric(row, 'id'),
+                mangaId: numeric(row, 'manga_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    chaptersOfVolume(volumeId: string): StoredChapterLocation[] {
+        return this.all(`SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE volume_id = ? AND status IN ('done', 'incomplete') AND file_path IS NOT NULL`, volumeId).map((row) => {
+            return {
+                chapterId: numeric(row, 'id'),
+                mangaId: numeric(row, 'manga_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    setChapterLocations(updates: ReadonlyArray<{ chapterId: number; volumeId: string | null; relativePath: string | null; filePath?: string; sizeBytes?: number | null }>): void {
+        if (updates.length === 0) {
+            return;
+        }
+        this.db.exec('BEGIN');
+        try {
+            updates.forEach((update) => {
+                if (update.filePath !== undefined) {
+                    if (update.sizeBytes !== undefined) {
+                        this.run(
+                            'UPDATE chapter SET volume_id = ?, relative_path = ?, file_path = ?, size_bytes = ? WHERE id = ?',
+                            update.volumeId,
+                            update.relativePath,
+                            update.filePath,
+                            update.sizeBytes,
+                            update.chapterId
+                        );
+                    } else {
+                        this.run(
+                            'UPDATE chapter SET volume_id = ?, relative_path = ?, file_path = ? WHERE id = ?',
+                            update.volumeId,
+                            update.relativePath,
+                            update.filePath,
+                            update.chapterId
+                        );
+                    }
+                } else {
+                    this.run('UPDATE chapter SET volume_id = ?, relative_path = ? WHERE id = ?', update.volumeId, update.relativePath, update.chapterId);
+                }
+            });
+            this.db.exec('COMMIT');
+        } catch (error) {
+            try {
+                this.db.exec('ROLLBACK');
+            } catch {
+                throw error;
+            }
+            throw error;
+        }
+    }
+
+    relinkVolumeChapters(
+        volumeId: string,
+        resolvePath: (relativePath: string) => string | null,
+        remapOutputPath?: (outputPath: string) => string | null
+    ): number {
+        const rows = this.chaptersOfVolume(volumeId);
+        const updates: Array<{ chapterId: number; volumeId: string | null; relativePath: string | null; filePath: string }> = [];
+        rows.forEach((row) => {
+            if (row.relativePath === null) {
+                return;
+            }
+            const nextPath = resolvePath(row.relativePath);
+            if (nextPath !== null && nextPath !== row.filePath) {
+                updates.push({ chapterId: row.chapterId, volumeId, relativePath: row.relativePath, filePath: nextPath });
+            }
+        });
+        this.db.exec('BEGIN');
+        try {
+            updates.forEach((update) => {
+                this.run(
+                    'UPDATE chapter SET volume_id = ?, relative_path = ?, file_path = ? WHERE id = ?',
+                    update.volumeId,
+                    update.relativePath,
+                    update.filePath,
+                    update.chapterId
+                );
+            });
+            if (remapOutputPath !== undefined) {
+                const paused = this.all(`SELECT id, output_path FROM chapter WHERE output_path IS NOT NULL`);
+                paused.forEach((row) => {
+                    const outputPath = nullableText(row, 'output_path');
+                    if (outputPath === null) {
+                        return;
+                    }
+                    const remapped = remapOutputPath(outputPath);
+                    if (remapped !== null && remapped !== outputPath) {
+                        this.run('UPDATE chapter SET output_path = ? WHERE id = ?', remapped, numeric(row, 'id'));
+                    }
+                });
+            }
+            this.db.exec('COMMIT');
+        } catch (error) {
+            try {
+                this.db.exec('ROLLBACK');
+            } catch {
+                throw error;
+            }
+            throw error;
+        }
+        return updates.length;
+    }
+
+    purgeVolumeChapters(volumeId: string, extraChapterIds: readonly number[] = []): { chapterIds: number[]; removedMangaIds: number[] } {
+        const rows = this.chaptersOfVolume(volumeId);
+        const byId = new Map<number, StoredChapterLocation>();
+        rows.forEach((row) => {
+            byId.set(row.chapterId, row);
+        });
+        const missingIds = extraChapterIds.filter((id) => {
+            return !byId.has(id);
+        });
+        if (missingIds.length > 0) {
+            const placeholders = missingIds.map(() => {
+                return '?';
+            }).join(', ');
+            this.all(
+                `SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE id IN (${placeholders})`,
+                ...missingIds
+            ).forEach((row) => {
+                const entry: StoredChapterLocation = {
+                    chapterId: numeric(row, 'id'),
+                    mangaId: numeric(row, 'manga_id'),
+                    volumeId: nullableText(row, 'volume_id'),
+                    relativePath: nullableText(row, 'relative_path'),
+                    filePath: nullableText(row, 'file_path'),
+                    sizeBytes: nullableNumeric(row, 'size_bytes')
+                };
+                byId.set(entry.chapterId, entry);
+            });
+        }
+        const chapterIds = [...byId.keys()];
+        const mangaIds = [
+            ...new Set(
+                [...byId.values()].map((row) => {
+                    return row.mangaId;
+                })
+            )
+        ];
+        const removedMangaIds: number[] = [];
+        this.db.exec('BEGIN');
+        try {
+            this.run('DELETE FROM chapter WHERE volume_id = ?', volumeId);
+            if (missingIds.length > 0) {
+                const extraPlaceholders = missingIds.map(() => {
+                    return '?';
+                }).join(', ');
+                this.run(`DELETE FROM chapter WHERE id IN (${extraPlaceholders})`, ...missingIds);
+            }
+            if (mangaIds.length > 0) {
+                const placeholders = mangaIds.map(() => {
+                    return '?';
+                }).join(', ');
+                const orphaned = this.all(
+                    `SELECT id FROM manga WHERE id IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM chapter WHERE chapter.manga_id = manga.id)`,
+                    ...mangaIds
+                );
+                orphaned.forEach((row) => {
+                    const mangaId = numeric(row, 'id');
+                    removedMangaIds.push(mangaId);
+                });
+                if (removedMangaIds.length > 0) {
+                    const orphanPlaceholders = removedMangaIds.map(() => {
+                        return '?';
+                    }).join(', ');
+                    this.run(`DELETE FROM manga WHERE id IN (${orphanPlaceholders})`, ...removedMangaIds);
+                }
+            }
+            this.db.exec('COMMIT');
+        } catch (error) {
+            try {
+                this.db.exec('ROLLBACK');
+            } catch {
+                throw error;
+            }
+            throw error;
+        }
+        return { chapterIds, removedMangaIds };
     }
 
     relinkChapter(chapterId: number, filePath: string, sizeBytes: number | null, pageCount?: number): void {
@@ -925,13 +1187,53 @@ export class MangaDb {
             });
     }
 
-    removeDownload(chapterId: number): string | null {
+    private referencedIndex(platform: NodeJS.Platform): { paths: Set<string>; byVolume: Map<string, Set<string>> } {
+        const paths = new Set<string>();
+        const byVolume = new Map<string, Set<string>>();
+        this.all('SELECT volume_id, relative_path, file_path FROM chapter WHERE file_path IS NOT NULL OR relative_path IS NOT NULL').forEach((row) => {
+            const candidatePath = nullableText(row, 'file_path');
+            if (candidatePath !== null) {
+                paths.add(pathKey(candidatePath, platform));
+            }
+            const volumeId = nullableText(row, 'volume_id');
+            const relativePath = nullableText(row, 'relative_path');
+            if (volumeId !== null && relativePath !== null) {
+                const normalized = platform === 'win32' ? relativePath.replace(/\\/g, '/').toLowerCase() : relativePath;
+                const set = byVolume.get(volumeId) ?? new Set<string>();
+                set.add(normalized);
+                byVolume.set(volumeId, set);
+            }
+        });
+        return { paths, byVolume };
+    }
+
+    private isReferencedInIndex(
+        filePath: string,
+        location: StoredChapterLocation | null,
+        index: { paths: Set<string>; byVolume: Map<string, Set<string>> },
+        platform: NodeJS.Platform
+    ): boolean {
+        if (index.paths.has(pathKey(filePath, platform))) {
+            return true;
+        }
+        if (location?.volumeId !== null && location?.volumeId !== undefined && location.relativePath !== null) {
+            const wantedRelative = platform === 'win32' ? location.relativePath.replace(/\\/g, '/').toLowerCase() : location.relativePath;
+            return index.byVolume.get(location.volumeId)?.has(wantedRelative) ?? false;
+        }
+        return false;
+    }
+
+    removeDownload(chapterId: number, platform: NodeJS.Platform = process.platform): string | null {
         const chapter = this.getChapter(chapterId);
         if (chapter === null || !hasChapterFile(chapter.status)) {
             return null;
         }
-        this.run(`UPDATE chapter SET status = 'idle', file_path = NULL, size_bytes = NULL, downloaded_at = NULL, error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ?`, chapterId);
-        return chapter.filePath;
+        const location = this.getChapterLocation(chapterId);
+        this.run(`UPDATE chapter SET status = 'idle', file_path = NULL, volume_id = NULL, relative_path = NULL, size_bytes = NULL, downloaded_at = NULL, error_code = NULL, error_raw = NULL, error_details = NULL WHERE id = ?`, chapterId);
+        if (chapter.filePath === null) {
+            return null;
+        }
+        return !this.isReferencedInIndex(chapter.filePath, location, this.referencedIndex(platform), platform) ? chapter.filePath : null;
     }
 
     updates(limit = 200): MangaUpdateEntry[] {
@@ -1037,11 +1339,33 @@ export class MangaDb {
         this.run('DELETE FROM reading_history');
     }
 
-    removeManga(mangaId: number): string[] {
-        const paths = this.chaptersOf(mangaId).flatMap((chapter) => {
-            return chapter.filePath === null ? [] : [chapter.filePath];
-        });
+    removeManga(mangaId: number, platform: NodeJS.Platform = process.platform): string[] {
+        const locations = this.all('SELECT * FROM chapter WHERE manga_id = ? AND file_path IS NOT NULL', mangaId)
+            .sort((first, second) => {
+                return compareChapters(toChapter(first), toChapter(second));
+            })
+            .map((row) => {
+                const location: StoredChapterLocation = {
+                    chapterId: numeric(row, 'id'),
+                    mangaId: numeric(row, 'manga_id'),
+                    volumeId: nullableText(row, 'volume_id'),
+                    relativePath: nullableText(row, 'relative_path'),
+                    filePath: nullableText(row, 'file_path'),
+                    sizeBytes: nullableNumeric(row, 'size_bytes')
+                };
+                return { filePath: location.filePath as string, location };
+            });
         this.run('DELETE FROM manga WHERE id = ?', mangaId);
-        return paths;
+        if (locations.length === 0) {
+            return [];
+        }
+        const index = this.referencedIndex(platform);
+        return locations
+            .filter(({ filePath, location }) => {
+                return !this.isReferencedInIndex(filePath, location, index, platform);
+            })
+            .map(({ filePath }) => {
+                return filePath;
+            });
     }
 }

@@ -1,7 +1,8 @@
 import { copyFileSync, constants, existsSync, mkdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import type { AnimeMigrationFailure, AnimeMigrationProgress, LibraryAnime } from '@shared/anime';
+import type { AnimeEpisodeRecord, AnimeMigrationFailure, AnimeMigrationProgress, LibraryAnime } from '@shared/anime';
 import type { AnimeDb } from './animeDb';
+import { checkFreeSpace, readSpaceSnapshot, type SpaceSnapshot } from './storage/freeSpace';
 import {
     animeDownloadDirectory,
     animeFolderOf,
@@ -9,6 +10,7 @@ import {
     episodeFolderOf,
     filesOfEpisode,
     isInsideDirectory,
+    pathKey,
     removeEmptyDirectories,
     seasonDownloadDirectory,
     seriesFolderOf
@@ -62,6 +64,8 @@ export interface MigrationDependencies {
     db: Pick<AnimeDb, 'list' | 'relinkEpisodes'>;
     filesOf?: (videoPath: string) => string[];
     files?: MigrationFileSystem;
+    shouldInclude?: (episode: AnimeEpisodeRecord) => boolean;
+    readSpace?: (path: string) => Promise<SpaceSnapshot | null>;
     platform: NodeJS.Platform;
     currentDirectory: string;
     newDirectory: string;
@@ -110,12 +114,12 @@ function withoutRepeats(planned: readonly PlannedFile[], platform: NodeJS.Platfo
 }
 
 function planEpisodes(library: readonly LibraryAnime[], dependencies: MigrationDependencies, files: MigrationFileSystem): PlannedEpisode[] {
-    const { platform, newDirectory } = dependencies;
+    const { platform, newDirectory, shouldInclude } = dependencies;
     const path = pathFor(platform);
     const filesOf = dependencies.filesOf ?? filesOfEpisode;
     return library.flatMap((anime) => {
         return anime.episodes.flatMap((episode) => {
-            if (episode.status !== 'done' || episode.filePath === null || files.size(episode.filePath) === null) {
+            if (episode.status !== 'done' || episode.filePath === null || (shouldInclude !== undefined && !shouldInclude(episode)) || files.size(episode.filePath) === null) {
                 return [];
             }
             const folder = newEpisodeFolder(anime, episode.number, newDirectory, platform);
@@ -143,17 +147,18 @@ function planEpisodes(library: readonly LibraryAnime[], dependencies: MigrationD
     });
 }
 
-function hasConflict(episodes: readonly PlannedEpisode[], files: MigrationFileSystem): boolean {
+function hasConflict(episodes: readonly PlannedEpisode[], files: MigrationFileSystem, platform: NodeJS.Platform): boolean {
     const destinations = new Set<string>();
     return episodes
         .flatMap((episode) => {
             return episode.files;
         })
         .some((file) => {
-            if (destinations.has(file.to) || files.exists(file.to)) {
+            const key = pathKey(file.to, platform);
+            if (destinations.has(key) || files.exists(file.to)) {
                 return true;
             }
-            destinations.add(file.to);
+            destinations.add(key);
             return false;
         });
 }
@@ -217,10 +222,10 @@ function foldersToClean(episodes: readonly PlannedEpisode[], dependencies: Migra
             }
         });
     });
-    const path = pathFor(platform);
+    const currentKey = pathKey(currentDirectory, platform);
     return [
         ...byDepth(folders).filter((folder) => {
-            return folder !== path.resolve(currentDirectory);
+            return pathKey(folder, platform) !== currentKey;
         }),
         currentDirectory
     ];
@@ -230,19 +235,28 @@ export async function migrateAnimeFolder(dependencies: MigrationDependencies): P
     const { db, platform, currentDirectory, newDirectory } = dependencies;
     const files = dependencies.files ?? defaultMigrationFileSystem;
     const path = pathFor(platform);
-    if (path.resolve(newDirectory) === path.resolve(currentDirectory)) {
+    if (pathKey(newDirectory, platform) === pathKey(currentDirectory, platform)) {
         return { ok: false, reason: 'same' };
     }
     if (isInsideDirectory(newDirectory, currentDirectory, platform)) {
         return { ok: false, reason: 'inside' };
     }
     const episodes = planEpisodes(db.list(), dependencies, files);
-    if (hasConflict(episodes, files)) {
+    if (hasConflict(episodes, files, platform)) {
         return { ok: false, reason: 'conflict' };
     }
     const plan = episodes.flatMap((episode) => {
         return episode.files;
     });
+    const totalBytes = plan.reduce((sum, file) => {
+        return sum + (files.size(file.from) ?? 0);
+    }, 0);
+    const spaceCheck = await checkFreeSpace(newDirectory, totalBytes, dependencies.readSpace ?? (dependencies.files === undefined ? readSpaceSnapshot : () => {
+        return Promise.resolve(null);
+    }));
+    if (spaceCheck !== null && !spaceCheck.ok) {
+        return { ok: false, reason: 'no-space' };
+    }
     const copied: string[] = [];
     const created = new Set<string>();
     dependencies.onProgress({ done: 0, total: plan.length });
@@ -272,11 +286,16 @@ export async function migrateAnimeFolder(dependencies: MigrationDependencies): P
         );
         dependencies.saveDirectory(newDirectory);
     } catch {
-        db.relinkEpisodes(
-            episodes.map((episode) => {
-                return { episodeId: episode.episodeId, filePath: episode.oldVideoPath, sizeBytes: episode.oldSizeBytes };
-            })
-        );
+        try {
+            db.relinkEpisodes(
+                episodes.map((episode) => {
+                    return { episodeId: episode.episodeId, filePath: episode.oldVideoPath, sizeBytes: episode.oldSizeBytes };
+                })
+            );
+        } catch {
+            undoCopy(copied, created, files);
+            return { ok: false, reason: 'failed' };
+        }
         undoCopy(copied, created, files);
         return { ok: false, reason: 'failed' };
     }
