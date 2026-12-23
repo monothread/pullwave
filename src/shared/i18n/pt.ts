@@ -1894,6 +1894,7 @@ export const pt: Messages = {
     'storage.remove.confirmPurge': 'REMOVER E LIMPAR',
     'storage.items.title': 'Itens da biblioteca',
     'storage.items.volumeTitle': 'Itens em {label}',
+    'storage.loading': 'Carregando discos…',
     'storage.items.emptyAnime': 'Nenhum anime baixado encontrado neste disco.',
     'storage.items.emptyManga': 'Nenhum mangá baixado encontrado neste disco.',
     'storage.item.metaOne': '{count} arquivo · {size} · {volume}',

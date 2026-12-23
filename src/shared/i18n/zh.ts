@@ -1888,6 +1888,7 @@ export const zh: Messages = {
     'storage.remove.confirmPurge': '移除并清理记录',
     'storage.items.title': '资料库项目',
     'storage.items.volumeTitle': '{label} 上的项目',
+    'storage.loading': '正在加载磁盘…',
     'storage.items.emptyAnime': '此磁盘上没有已下载的动画。',
     'storage.items.emptyManga': '此磁盘上没有已下载的漫画。',
     'storage.item.metaOne': '{count} 个文件 · {size} · {volume}',

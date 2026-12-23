@@ -21,6 +21,7 @@ export interface StorageSectionState {
     items: StorageItemSummary[];
     loading: boolean;
     loaded: boolean;
+    error: boolean;
     selectedVolumeId: string | null;
 }
 
@@ -29,6 +30,7 @@ const EMPTY_SECTION: StorageSectionState = {
     items: [],
     loading: false,
     loaded: false,
+    error: false,
     selectedVolumeId: null
 };
 
@@ -106,7 +108,7 @@ export const useStorageStore = create<StorageState>((set, get) => {
         refresh: async (section) => {
             const seq = refreshSeq[section] + 1;
             refreshSeq[section] = seq;
-            updateSection(section, { loading: true });
+            updateSection(section, { loading: true, error: false });
             try {
                 const snapshot = await window.api.storage.list(section);
                 if (refreshSeq[section] !== seq) {
@@ -123,8 +125,13 @@ export const useStorageStore = create<StorageState>((set, get) => {
                     volumes: snapshot.volumes,
                     items: snapshot.items,
                     selectedVolumeId: nextSelected,
-                    loaded: true
+                    loaded: true,
+                    error: false
                 });
+            } catch {
+                if (refreshSeq[section] === seq) {
+                    updateSection(section, { error: true });
+                }
             } finally {
                 if (refreshSeq[section] === seq) {
                     updateSection(section, { loading: false });

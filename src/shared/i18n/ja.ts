@@ -1889,6 +1889,7 @@ export const ja: Messages = {
     'storage.remove.confirmPurge': '削除して記録を整理',
     'storage.items.title': 'ライブラリ項目',
     'storage.items.volumeTitle': '{label} の項目',
+    'storage.loading': 'ディスクを読み込み中…',
     'storage.items.emptyAnime': 'このディスクにダウンロード済みのアニメはありません。',
     'storage.items.emptyManga': 'このディスクにダウンロード済みのマンガはありません。',
     'storage.item.metaOne': '{count} ファイル · {size} · {volume}',

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useStorageStore } from '@renderer/store/storageStore';
-import type { StorageMigrateResponse } from '@shared/storage';
+import type { StorageMigrateResponse, StorageSnapshot } from '@shared/storage';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 
 let mock: MockApiHandle;
@@ -9,8 +9,8 @@ beforeEach(() => {
     mock = installMockApi();
     useStorageStore.setState({
         bySection: {
-            anime: { volumes: [], items: [], loading: false, loaded: false, selectedVolumeId: null },
-            manga: { volumes: [], items: [], loading: false, loaded: false, selectedVolumeId: null }
+            anime: { volumes: [], items: [], loading: false, loaded: false, error: false, selectedVolumeId: null },
+            manga: { volumes: [], items: [], loading: false, loaded: false, error: false, selectedVolumeId: null }
         },
         moveProgress: null,
         migrateProgress: { anime: null, manga: null },
@@ -91,5 +91,64 @@ describe('useStorageStore', () => {
         await failedPending;
         expect(mock.api.storage.list).toHaveBeenCalledTimes(2);
         expect(mock.api.storage.list).toHaveBeenLastCalledWith('anime');
+    });
+
+    it('tracks loading, loaded, error, and ignores stale refresh responses', async () => {
+        let resolveFirst: (value: StorageSnapshot) => void = () => {
+            return;
+        };
+        let resolveSecond: (value: StorageSnapshot) => void = () => {
+            return;
+        };
+        mock.api.storage.list
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    resolveFirst = resolve;
+                })
+            )
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    resolveSecond = resolve;
+                })
+            )
+            .mockRejectedValueOnce(new Error('boom'));
+
+        const first = useStorageStore.getState().refresh('anime');
+        expect(useStorageStore.getState().bySection.anime).toMatchObject({ loading: true, loaded: false, error: false });
+
+        const second = useStorageStore.getState().refresh('anime');
+        resolveFirst({
+            section: 'anime',
+            volumes: [
+                {
+                    id: 'stale',
+                    section: 'anime',
+                    label: 'Stale',
+                    rootPath: '/stale',
+                    createdAt: 1,
+                    isPrimary: true,
+                    isDefault: true,
+                    online: true,
+                    offlineReason: null,
+                    deviceId: 1,
+                    sameDiskAs: [],
+                    totalBytes: 1,
+                    freeBytes: 1,
+                    sectionBytes: 0,
+                    othersBytes: 0,
+                    itemCount: 0
+                }
+            ],
+            items: []
+        });
+        await first;
+        expect(useStorageStore.getState().bySection.anime).toMatchObject({ loading: true, loaded: false, volumes: [] });
+
+        resolveSecond({ section: 'anime', volumes: [], items: [] });
+        await second;
+        expect(useStorageStore.getState().bySection.anime).toMatchObject({ loading: false, loaded: true, error: false, volumes: [] });
+
+        await useStorageStore.getState().refresh('manga');
+        expect(useStorageStore.getState().bySection.manga).toMatchObject({ loading: false, loaded: false, error: true });
     });
 });

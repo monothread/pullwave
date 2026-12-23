@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { StorageSnapshot } from '@shared/storage';
 import { StorageManagerPage } from '@renderer/components/StorageManagerPage';
@@ -87,8 +87,8 @@ beforeEach(() => {
     mock = installMockApi();
     useStorageStore.setState({
         bySection: {
-            anime: { volumes: [], items: [], loading: false, loaded: false, selectedVolumeId: null },
-            manga: { volumes: [], items: [], loading: false, loaded: false, selectedVolumeId: null }
+            anime: { volumes: [], items: [], loading: false, loaded: false, error: false, selectedVolumeId: null },
+            manga: { volumes: [], items: [], loading: false, loaded: false, error: false, selectedVolumeId: null }
         },
         moveProgress: null,
         migrateProgress: { anime: null, manga: null },
@@ -371,8 +371,10 @@ describe('StorageManagerPage', () => {
         });
         expect(refreshSettings).toHaveBeenCalledTimes(1);
 
-        useStorageStore.setState({
-            migrateProgress: { anime: { section: 'anime', volumeId: 'primary', done: 1, total: 4 }, manga: null }
+        act(() => {
+            useStorageStore.setState({
+                migrateProgress: { anime: { section: 'anime', volumeId: 'primary', done: 1, total: 4 }, manga: null }
+            });
         });
         const progressBar = await screen.findByTestId('storage-migrate-progress');
         expect(progressBar).toHaveTextContent('Migrating "Primary Library" (1/4)…');
@@ -460,5 +462,157 @@ describe('StorageManagerPage', () => {
         });
         expect(screen.getByTestId('storage-migrate-primary')).toBeEnabled();
         expect(screen.queryByTestId('storage-migrate-progress')).not.toBeInTheDocument();
+    });
+
+    it('shows a centered LoadingMark instead of the empty state during initial load and hides it once loaded', async () => {
+        let resolveList: (snapshot: StorageSnapshot) => void = () => {
+            return;
+        };
+        mock.api.storage.list.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveList = resolve;
+            })
+        );
+
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+
+        const indicator = screen.getByRole('status');
+        expect(indicator).toHaveClass('loading-mark', 'loading-mark--centered');
+        expect(indicator).toHaveTextContent('Loading disks…');
+        expect(screen.getByTestId('storage-refresh')).toBeDisabled();
+        expect(screen.queryByText('No downloaded anime found on this disk.')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('storage-volume-primary')).not.toBeInTheDocument();
+
+        resolveList(ANIME_SNAPSHOT);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-volume-primary')).toBeInTheDocument();
+        });
+        expect(screen.queryByText('Loading disks…')).not.toBeInTheDocument();
+        expect(screen.getByTestId('storage-refresh')).toBeEnabled();
+        expect(screen.getByText('Frieren')).toBeInTheDocument();
+    });
+
+    it('shows the centered LoadingMark before the first refresh begins and suppresses the manga empty state', () => {
+        const originalRefresh = useStorageStore.getState().refresh;
+        useStorageStore.setState({
+            refresh: async () => {
+                return;
+            }
+        });
+        try {
+            render(<StorageManagerPage scope="manga" onBack={vi.fn()} />);
+            const indicator = screen.getByRole('status');
+            expect(indicator).toHaveClass('loading-mark', 'loading-mark--centered');
+            expect(indicator).toHaveTextContent('Loading disks…');
+            expect(screen.queryByText('No downloaded manga found on this disk.')).not.toBeInTheDocument();
+        } finally {
+            useStorageStore.setState({ refresh: originalRefresh });
+        }
+    });
+
+    it('keeps existing disk cards visible and shows an inline toolbar LoadingMark while refreshing', async () => {
+        const user = userEvent.setup();
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-volume-primary')).toBeInTheDocument();
+        });
+
+        let resolveRefresh: (snapshot: StorageSnapshot) => void = () => {
+            return;
+        };
+        mock.api.storage.list.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveRefresh = resolve;
+            })
+        );
+
+        await user.click(screen.getByTestId('storage-refresh'));
+
+        const indicator = screen.getByRole('status');
+        expect(indicator).toHaveClass('loading-mark');
+        expect(indicator).not.toHaveClass('loading-mark--centered');
+        expect(indicator).toHaveTextContent('Loading disks…');
+        expect(screen.getByTestId('storage-refresh')).toBeDisabled();
+        expect(screen.getByTestId('storage-check-usb-1')).toBeDisabled();
+        expect(screen.getByTestId('storage-volume-primary')).toBeInTheDocument();
+
+        resolveRefresh(ANIME_SNAPSHOT);
+
+        await waitFor(() => {
+            expect(screen.queryByText('Loading disks…')).not.toBeInTheDocument();
+        });
+        expect(screen.getByTestId('storage-refresh')).toBeEnabled();
+        expect(screen.getByTestId('storage-check-usb-1')).toBeEnabled();
+        expect(screen.getByTestId('storage-volume-primary')).toBeInTheDocument();
+    });
+
+    it('keeps the empty panel mounted on subsequent refreshes once loaded with zero volumes', async () => {
+        const user = userEvent.setup();
+        mock.api.storage.list.mockResolvedValueOnce({ section: 'anime', volumes: [], items: [] });
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('No downloaded anime found on this disk.')).toBeInTheDocument();
+        });
+
+        let resolveRefresh: (snapshot: StorageSnapshot) => void = () => {
+            return;
+        };
+        mock.api.storage.list.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveRefresh = resolve;
+            })
+        );
+
+        await user.click(screen.getByTestId('storage-refresh'));
+
+        const indicator = screen.getByRole('status');
+        expect(indicator).toHaveClass('loading-mark');
+        expect(indicator).not.toHaveClass('loading-mark--centered');
+        expect(screen.getByText('No downloaded anime found on this disk.')).toBeInTheDocument();
+
+        resolveRefresh({ section: 'anime', volumes: [], items: [] });
+        await waitFor(() => {
+            expect(screen.queryByText('Loading disks…')).not.toBeInTheDocument();
+        });
+    });
+
+    it('shows an error alert instead of an infinite spinner when initial load fails and recovers on refresh', async () => {
+        const user = userEvent.setup();
+        mock.api.storage.list.mockRejectedValueOnce(new Error('disk error'));
+
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+
+        const alert = await screen.findByTestId('storage-load-error');
+        expect(alert).toHaveRole('alert');
+        expect(alert).toHaveTextContent('The storage operation failed.');
+        expect(screen.queryByText('Loading disks…')).not.toBeInTheDocument();
+        expect(screen.queryByText('No downloaded anime found on this disk.')).not.toBeInTheDocument();
+
+        mock.api.storage.list.mockResolvedValueOnce(ANIME_SNAPSHOT);
+        await user.click(screen.getByTestId('storage-refresh'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-volume-primary')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('storage-load-error')).not.toBeInTheDocument();
+    });
+
+    it('reports a failure notice instead of still offline when checking an offline disk fails', async () => {
+        const user = userEvent.setup();
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-check-usb-1')).toBeInTheDocument();
+        });
+
+        mock.api.storage.list.mockRejectedValueOnce(new Error('IPC error'));
+        await user.click(screen.getByTestId('storage-check-usb-1'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-notice')).toHaveTextContent('The storage operation failed.');
+        });
     });
 });

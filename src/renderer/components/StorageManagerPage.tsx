@@ -16,6 +16,7 @@ import { useTranslator } from '../i18n/useTranslator';
 import { useAppStore } from '../store/appStore';
 import { useStorageStore } from '../store/storageStore';
 import { ConfirmButton } from './ConfirmButton';
+import { LoadingMark } from './LoadingMark';
 import { formatBytes } from './jobStatus';
 
 interface StorageManagerPageProps {
@@ -302,7 +303,9 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
         return state.purgeItem;
     });
 
-    const { volumes, items, loading, selectedVolumeId } = sectionState;
+    const { volumes, items, loading, loaded, error, selectedVolumeId } = sectionState;
+    const showInitialLoading = !loaded && !error;
+    const showInitialError = error && !loaded && !loading;
     const [newLabel, setNewLabel] = useState('');
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [renameDraft, setRenameDraft] = useState('');
@@ -419,7 +422,12 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
         setNotice(null);
         try {
             await refresh(scope);
-            const updated = useStorageStore.getState().bySection[scope].volumes.find((entry) => {
+            const currentSection = useStorageStore.getState().bySection[scope];
+            if (currentSection.error) {
+                setNotice({ kind: 'error', text: t('storage.error.failed') });
+                return;
+            }
+            const updated = currentSection.volumes.find((entry) => {
                 return entry.id === volume.id;
             });
             if (updated?.online === true) {
@@ -584,9 +592,11 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                     {t('storage.back')}
                 </button>
                 <h2 className="storage__heading">{t(titleKey)}</h2>
+                {loading && !showInitialLoading && <LoadingMark label={t('storage.loading')} />}
                 <button
                     type="button"
                     className="btn btn--small"
+                    data-testid="storage-refresh"
                     disabled={loading || isWorking}
                     onClick={() => {
                         setNotice(null);
@@ -681,7 +691,17 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                 </div>
             )}
 
-            <div className="storage__volumes">
+            {error && !loading && (
+                <p className="storage__notice storage__notice--error" role="alert" data-testid="storage-load-error">
+                    {t('storage.error.failed')}
+                </p>
+            )}
+
+            {showInitialLoading ? (
+                <LoadingMark label={t('storage.loading')} centered />
+            ) : showInitialError ? null : (
+                <>
+                    <div className="storage__volumes">
                 {volumes.map((volume) => {
                     const selected = activeVolume?.id === volume.id;
                     const isRenaming = renamingId === volume.id;
@@ -913,6 +933,8 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                     </ul>
                 )}
             </fieldset>
+                </>
+            )}
         </section>
     );
 }

@@ -1891,6 +1891,7 @@ export const en = {
     'storage.remove.confirmPurge': 'REMOVE & CLEAN ENTRIES',
     'storage.items.title': 'Library items',
     'storage.items.volumeTitle': 'Items on {label}',
+    'storage.loading': 'Loading disks…',
     'storage.items.emptyAnime': 'No downloaded anime found on this disk.',
     'storage.items.emptyManga': 'No downloaded manga found on this disk.',
     'storage.item.metaOne': '{count} file · {size} · {volume}',
