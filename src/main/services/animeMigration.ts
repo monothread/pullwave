@@ -10,6 +10,7 @@ import {
     episodeFolderOf,
     filesOfEpisode,
     isInsideDirectory,
+    METADATA_FILE_NAME,
     pathKey,
     removeEmptyDirectories,
     seasonDownloadDirectory,
@@ -104,7 +105,7 @@ function newEpisodeFolder(anime: LibraryAnime, number: string, newDirectory: str
 function withoutRepeats(planned: readonly PlannedFile[], platform: NodeJS.Platform): PlannedFile[] {
     const seen = new Set<string>();
     return planned.filter((file) => {
-        const key = platform === 'win32' ? file.to.toLowerCase() : file.to;
+        const key = pathKey(file.to, platform);
         if (seen.has(key)) {
             return false;
         }
@@ -116,7 +117,11 @@ function withoutRepeats(planned: readonly PlannedFile[], platform: NodeJS.Platfo
 function planEpisodes(library: readonly LibraryAnime[], dependencies: MigrationDependencies, files: MigrationFileSystem): PlannedEpisode[] {
     const { platform, newDirectory, shouldInclude } = dependencies;
     const path = pathFor(platform);
-    const filesOf = dependencies.filesOf ?? filesOfEpisode;
+    const filesOf =
+        dependencies.filesOf ??
+        ((videoPath: string): string[] => {
+            return filesOfEpisode(videoPath, undefined, platform);
+        });
     return library.flatMap((anime) => {
         return anime.episodes.flatMap((episode) => {
             if (episode.status !== 'done' || episode.filePath === null || (shouldInclude !== undefined && !shouldInclude(episode)) || files.size(episode.filePath) === null) {
@@ -293,13 +298,26 @@ export async function migrateAnimeFolder(dependencies: MigrationDependencies): P
                 })
             );
         } catch {
-            undoCopy(copied, created, files);
             return { ok: false, reason: 'failed' };
         }
         undoCopy(copied, created, files);
         return { ok: false, reason: 'failed' };
     }
-    removeOldFiles(plan, foldersToClean(episodes, dependencies), files);
+    const remainingFolders = new Set<string>();
+    db.list().forEach((anime) => {
+        anime.episodes.forEach((episode) => {
+            if (episode.status === 'done' && episode.filePath !== null) {
+                remainingFolders.add(pathKey(path.dirname(episode.filePath), platform));
+            }
+        });
+    });
+    const oldFilesToRemove = plan.filter((file) => {
+        if (path.basename(file.from).toLowerCase() !== METADATA_FILE_NAME.toLowerCase()) {
+            return true;
+        }
+        return !remainingFolders.has(pathKey(path.dirname(file.from), platform));
+    });
+    removeOldFiles(oldFilesToRemove, foldersToClean(episodes, dependencies), files);
     return { ok: true, episodes: episodes.length, files: plan.length };
 }
 

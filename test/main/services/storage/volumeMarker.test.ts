@@ -7,6 +7,7 @@ import {
     markerPathFor,
     parseVolumeMarker,
     readVolumeMarker,
+    removeVolumeMarker,
     writeVolumeMarker
 } from '@main/services/storage/volumeMarker';
 import { cleanTempDirs, makeTempDir } from '../../../helpers/tempDir';
@@ -82,5 +83,41 @@ describe('volumeMarker', () => {
         const raw = readFileSync(markerPathFor(root, 'anime'), 'utf-8');
         expect(JSON.parse(raw)).toEqual({ version: 1, section: 'anime', volumeId: 'vol-9', label: 'Disk 9', createdAt: 123 });
         expect(existsSync(`${markerPathFor(root, 'anime')}.tmp`)).toBe(false);
+    });
+
+    it('removes a regular marker file, ignores symlinks and missing files, and delegates to custom remove', () => {
+        const root = makeTempDir();
+        writeVolumeMarker(root, { version: 1, section: 'anime', volumeId: 'vol-10', label: 'Disk 10', createdAt: 124 });
+        expect(existsSync(markerPathFor(root, 'anime'))).toBe(true);
+        removeVolumeMarker(root, 'anime');
+        expect(existsSync(markerPathFor(root, 'anime'))).toBe(false);
+
+        removeVolumeMarker(root, 'anime');
+        expect(existsSync(markerPathFor(root, 'anime'))).toBe(false);
+
+        const target = join(makeTempDir(), 'real-marker.json');
+        writeFileSync(target, 'keep');
+        const linkPath = markerPathFor(root, 'manga');
+        symlinkSync(target, linkPath);
+        removeVolumeMarker(root, 'manga');
+        expect(existsSync(target)).toBe(true);
+        expect(existsSync(linkPath)).toBe(true);
+
+        const removed: string[] = [];
+        const customRemoved = removeVolumeMarker(root, 'anime', {
+            remove: (path) => {
+                removed.push(path);
+                return true;
+            }
+        });
+        expect(customRemoved).toBe(true);
+        expect(removed).toEqual([markerPathFor(root, 'anime')]);
+
+        writeVolumeMarker(root, { version: 1, section: 'anime', volumeId: 'vol-keep', label: 'Keep', createdAt: 125 });
+        const omittedRemoved = removeVolumeMarker(root, 'anime', {});
+        expect(omittedRemoved).toBe(false);
+        expect(existsSync(markerPathFor(root, 'anime'))).toBe(true);
+
+        expect(markerPathFor('C:\\Anime', 'anime', 'win32')).toBe(`C:\\Anime\\${STORAGE_MARKER_FILES.anime}`);
     });
 });

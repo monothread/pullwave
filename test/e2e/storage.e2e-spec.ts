@@ -186,3 +186,48 @@ test('scans an anime from disk 1, moves it to disk 2 through the UI, and verifie
     expect(existsSync(join(secondDisk, 'Trigun', 'Episode 1', 'Trigun Episode 1.mp4'))).toBe(true);
     expect(existsSync(join(epDir, 'Trigun Episode 1.mp4'))).toBe(false);
 });
+
+test('migrates a secondary disk folder through the UI and preserves its volumeId marker', async () => {
+    const relocatedDisk = join(workDir, 'usb-relocated');
+    mkdirSync(relocatedDisk, { recursive: true });
+    const { page, secondDisk } = await launchIsolated({ PULLWAVE_STORAGE_MIGRATE_DIR: relocatedDisk });
+
+    await page.getByRole('button', { name: 'ANIME', exact: true }).click();
+    await page.locator('main').getByRole('button', { name: 'SETTINGS', exact: true }).click();
+    await page.getByTestId('anime-manage-storage').click();
+
+    await page.getByPlaceholder('Disk label (optional)').fill('Second Disk');
+    await page.getByTestId('storage-add-volume').click();
+    await expect(page.getByTestId('storage-notice')).toContainText('Added disk "Second Disk".');
+
+    const oldMarker = JSON.parse(readFileSync(join(secondDisk, STORAGE_MARKER_FILES.anime), 'utf-8')) as { volumeId: string };
+    const epDir = join(secondDisk, 'Cowboy Bebop', 'Episode 1');
+    mkdirSync(epDir, { recursive: true });
+    writeFileSync(join(epDir, 'Cowboy Bebop Episode 1.mp4'), 'bebop-data');
+    writeFileSync(
+        join(epDir, 'pullwave.json'),
+        JSON.stringify({
+            version: 1,
+            title: 'Cowboy Bebop',
+            query: 'bebop',
+            searchIndex: 1,
+            audio: 'sub',
+            number: '1',
+            positionSeconds: 0,
+            durationSeconds: 0,
+            watched: false
+        })
+    );
+
+    await page.getByTestId(`storage-volume-${oldMarker.volumeId}`).getByRole('button', { name: 'SCAN ANIME' }).click();
+    await expect(page.getByTestId('storage-notice')).toContainText('1 added');
+
+    await page.getByTestId(`storage-migrate-${oldMarker.volumeId}`).click();
+    await expect(page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Second Disk" to "${relocatedDisk}" (2 files).`);
+
+    expect(existsSync(join(relocatedDisk, 'Cowboy Bebop', 'Episode 1', 'Cowboy Bebop Episode 1.mp4'))).toBe(true);
+    expect(existsSync(join(epDir, 'Cowboy Bebop Episode 1.mp4'))).toBe(false);
+    expect(existsSync(join(secondDisk, STORAGE_MARKER_FILES.anime))).toBe(false);
+    const newMarker = JSON.parse(readFileSync(join(relocatedDisk, STORAGE_MARKER_FILES.anime), 'utf-8')) as { volumeId: string };
+    expect(newMarker.volumeId).toBe(oldMarker.volumeId);
+});

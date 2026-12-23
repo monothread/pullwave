@@ -26,13 +26,24 @@ export function subtitlePathFor(videoPath: string, platform: NodeJS.Platform = p
 }
 
 export function stripWindowsExtendedPrefix(target: string): string {
-    if (target.startsWith('\\\\?\\UNC\\') || target.startsWith('\\\\?\\unc\\')) {
+    if (/^\\\\\?\\UNC\\/i.test(target)) {
         return `\\\\${target.slice(8)}`;
     }
     if (target.startsWith('\\\\?\\')) {
         return target.slice(4);
     }
     return target;
+}
+
+export function relativeInsideDirectory(child: string, parent: string, platform: NodeJS.Platform = process.platform): string | null {
+    const path = pathFor(platform);
+    const cleanChild = platform === 'win32' ? stripWindowsExtendedPrefix(child) : child;
+    const cleanParent = platform === 'win32' ? stripWindowsExtendedPrefix(parent) : parent;
+    const relative = path.relative(path.resolve(cleanParent), path.resolve(cleanChild));
+    if (relative.length === 0 || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        return null;
+    }
+    return relative;
 }
 
 export function pathKey(target: string, platform: NodeJS.Platform = process.platform): string {

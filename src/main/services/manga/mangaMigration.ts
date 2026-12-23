@@ -2,7 +2,7 @@ import { copyFileSync, constants, existsSync, mkdirSync, readdirSync, renameSync
 import { posix, win32 } from 'node:path';
 import { hasChapterFile } from '@shared/manga';
 import type { LibraryManga, MangaChapterRecord, MangaMigrationFailure, MangaMigrationProgress } from '@shared/manga';
-import { isInsideDirectory, pathKey, removeEmptyDirectories } from '../animeFiles';
+import { isInsideDirectory, pathKey, relativeInsideDirectory, removeEmptyDirectories } from '../animeFiles';
 import type { MangaDb } from './mangaDb';
 import { checkFreeSpace, readSpaceSnapshot, type SpaceSnapshot } from '../storage/freeSpace';
 import { chapterWorkDirectory } from './mangaFiles';
@@ -80,6 +80,7 @@ export interface MangaMigrationDependencies {
     db: Pick<MangaDb, 'list' | 'relinkChapters'>;
     files?: MangaMigrationFileSystem;
     readSpace?: (path: string) => Promise<SpaceSnapshot | null>;
+    shouldInclude?: (chapter: MangaChapterRecord) => boolean;
     platform: NodeJS.Platform;
     currentDirectory: string;
     newDirectory: string;
@@ -119,9 +120,9 @@ function filesOfChapter(oldPath: string, newPath: string, files: MangaMigrationF
     });
 }
 
-function translationsOfChapter(oldPath: string, newPath: string, files: MangaMigrationFileSystem): PlannedFile[] {
-    const destinations = translationFilePaths(newPath);
-    return translationFilePaths(oldPath).flatMap((from, index) => {
+function translationsOfChapter(oldPath: string, newPath: string, files: MangaMigrationFileSystem, platform: NodeJS.Platform): PlannedFile[] {
+    const destinations = translationFilePaths(newPath, platform);
+    return translationFilePaths(oldPath, platform).flatMap((from, index) => {
         return files.exists(from) ? [{ from, to: destinations[index] as string }] : [];
     });
 }
@@ -133,17 +134,24 @@ function plannedFiles(chapters: readonly PlannedChapter[]): PlannedFile[] {
 }
 
 function planChapters(library: readonly LibraryManga[], dependencies: MangaMigrationDependencies, files: MangaMigrationFileSystem): PlannedChapter[] {
-    const { platform, currentDirectory, newDirectory } = dependencies;
+    const { platform, currentDirectory, newDirectory, shouldInclude } = dependencies;
     const path = pathFor(platform);
     return library.flatMap((manga) => {
         return manga.chapters.flatMap((chapter: MangaChapterRecord) => {
             const oldPath = chapter.filePath;
+            if (shouldInclude !== undefined && !shouldInclude(chapter)) {
+                return [];
+            }
             if (!hasChapterFile(chapter.status) || oldPath === null || !files.exists(oldPath) || !isInsideDirectory(oldPath, currentDirectory, platform)) {
                 return [];
             }
             const oldMangaFolder = path.dirname(oldPath);
-            const newPath = path.join(newDirectory, path.relative(path.resolve(currentDirectory), path.resolve(oldPath)));
-            return [{ chapterId: chapter.id, oldPath, oldSizeBytes: chapter.sizeBytes, newPath, oldMangaFolder, files: filesOfChapter(oldPath, newPath, files, platform), translations: translationsOfChapter(oldPath, newPath, files) }];
+            const relative = relativeInsideDirectory(oldPath, currentDirectory, platform);
+            if (relative === null) {
+                return [];
+            }
+            const newPath = path.join(newDirectory, relative);
+            return [{ chapterId: chapter.id, oldPath, oldSizeBytes: chapter.sizeBytes, newPath, oldMangaFolder, files: filesOfChapter(oldPath, newPath, files, platform), translations: translationsOfChapter(oldPath, newPath, files, platform) }];
         });
     });
 }
@@ -299,16 +307,23 @@ export async function migrateMangaFolder(dependencies: MangaMigrationDependencie
                 })
             );
         } catch {
-            undoCopy(copied, created, files);
             return { ok: false, reason: 'failed' };
         }
         undoCopy(copied, created, files);
         return { ok: false, reason: 'failed' };
     }
+    const remainingMangaFolders = new Set<string>();
+    db.list().forEach((manga) => {
+        manga.chapters.forEach((chapter) => {
+            if (hasChapterFile(chapter.status) && chapter.filePath !== null) {
+                remainingMangaFolders.add(pathKey(path.dirname(chapter.filePath), platform));
+            }
+        });
+    });
     const oldMetadata = [...new Set(chapters.map((chapter) => {
         return path.join(chapter.oldMangaFolder, MANGA_METADATA_FILE);
     }))].filter((metaPath) => {
-        return files.exists(metaPath);
+        return files.exists(metaPath) && !remainingMangaFolders.has(pathKey(path.dirname(metaPath), platform));
     });
     removeOldFiles(
         [
@@ -361,8 +376,12 @@ function movedInto(target: string, dependencies: MangaFolderRenameDependencies):
     if (!isInsideDirectory(target, currentFolder, platform)) {
         return null;
     }
+    const relative = relativeInsideDirectory(target, currentFolder, platform);
+    if (relative === null) {
+        return null;
+    }
     const path = pathFor(platform);
-    return path.join(newFolder, path.relative(path.resolve(currentFolder), path.resolve(target)));
+    return path.join(newFolder, relative);
 }
 
 function folderLinks(dependencies: MangaFolderRenameDependencies): FolderLinks {

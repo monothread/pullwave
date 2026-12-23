@@ -25,6 +25,7 @@ import { useAnimeStore } from '../store/animeStore';
 import { useAppStore } from '../store/appStore';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 import { useMangaStore } from '../store/mangaStore';
+import { useStorageStore } from '../store/storageStore';
 import { NumberField, SelectField, TextField, ToggleField } from './fields';
 import { DiskUsageChart } from './DiskUsageChart';
 import { MangaHealthSettings } from './MangaHealthSettings';
@@ -192,12 +193,6 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     const library = useAnimeStore((state) => {
         return state.library;
     });
-    const migration = useAnimeStore((state) => {
-        return state.migration;
-    });
-    const migrateFolder = useAnimeStore((state) => {
-        return state.migrateFolder;
-    });
     const openAnimeStorage = useAnimeStore((state) => {
         return state.openStorage;
     });
@@ -210,14 +205,17 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     const mangaLibraryCount = useMangaStore((state) => {
         return state.library.length;
     });
+    const openMangaStorage = useMangaStore((state) => {
+        return state.openStorage;
+    });
+    const migration = useAnimeStore((state) => {
+        return state.migration;
+    });
     const mangaMigration = useMangaStore((state) => {
         return state.migration;
     });
-    const migrateMangaFolder = useMangaStore((state) => {
-        return state.migrateFolder;
-    });
-    const openMangaStorage = useMangaStore((state) => {
-        return state.openStorage;
+    const storageMigrateProgress = useStorageStore((state) => {
+        return state.migrateProgress;
     });
     const llmStatus = useAppStore((state) => {
         return state.llmStatus;
@@ -287,24 +285,9 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     }
 
     const animeFolderLocked = library.length > 0;
-    const migrating = migration !== null;
-
     const mangaFolderLocked = mangaLibraryCount > 0;
-    const mangaMigrating = mangaMigration !== null;
-
-    async function handleMigrateMangaFolder(): Promise<void> {
-        const response = await migrateMangaFolder();
-        if (response.ok) {
-            change('mangaDirectory', response.destination);
-        }
-    }
-
-    async function handleMigrateAnimeFolder(): Promise<void> {
-        const response = await migrateFolder();
-        if (response.ok) {
-            change('animeDownloadDir', response.destination);
-        }
-    }
+    const migrating = migration !== null || storageMigrateProgress.anime !== null;
+    const mangaMigrating = mangaMigration !== null || storageMigrateProgress.manga !== null;
 
     return (
         <section className="settings" aria-label={t('settings.aria')}>
@@ -758,21 +741,6 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                             <div className="field-row">
                                 <button
                                     type="button"
-                                    className="btn btn--small btn--primary"
-                                    disabled={mangaMigrating}
-                                    onClick={() => {
-                                        void handleMigrateMangaFolder();
-                                    }}
-                                >
-                                    {mangaMigration === null ? t('settings.mangaMigrate') : t('settings.mangaMigrate.running', { done: mangaMigration.done, total: mangaMigration.total })}
-                                </button>
-                            </div>
-                            <span className="field__hint">{t('settings.mangaMigrate.hint')}</span>
-                        </div>
-                        <div className="field">
-                            <div className="field-row">
-                                <button
-                                    type="button"
                                     className="btn btn--small"
                                     data-testid="manga-manage-storage"
                                     onClick={openMangaStorage}
@@ -880,21 +848,6 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                             </button>
                         </div>
                         {animeFolderLocked && <span className="field__hint">{t('settings.animeDownloadDir.locked')}</span>}
-                        <div className="field">
-                            <div className="field-row">
-                                <button
-                                    type="button"
-                                    className="btn btn--small btn--primary"
-                                    disabled={migrating}
-                                    onClick={() => {
-                                        void handleMigrateAnimeFolder();
-                                    }}
-                                >
-                                    {migrating ? t('settings.animeMigrate.running', { done: migration.done, total: migration.total }) : t('settings.animeMigrate')}
-                                </button>
-                            </div>
-                            <span className="field__hint">{t('settings.animeMigrate.hint')}</span>
-                        </div>
                         <div className="field">
                             <div className="field-row">
                                 <button

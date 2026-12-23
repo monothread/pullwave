@@ -135,6 +135,30 @@ export type StorageImportResult =
     | StorageImportResponse
     | { ok: false; reason: 'not-found' | 'offline' | 'busy' | 'unsupported' };
 
+export interface StorageMigrateProgress {
+    section: StorageSection;
+    volumeId: string;
+    done: number;
+    total: number;
+}
+
+export type StorageMigrateFailure =
+    | 'cancelled'
+    | 'not-found'
+    | 'offline'
+    | 'busy'
+    | 'same'
+    | 'inside'
+    | 'overlap'
+    | 'conflict'
+    | 'not-writable'
+    | 'no-space'
+    | 'failed';
+
+export type StorageMigrateResponse =
+    | { ok: true; section: StorageSection; volume: StorageVolumeInfo; count: number; files: number; destination: string }
+    | { ok: false; reason: StorageMigrateFailure };
+
 export interface StoragePurgeItemResponse {
     ok: boolean;
     reason?: 'not-found' | 'busy';
@@ -146,11 +170,13 @@ export interface StorageApi {
     renameVolume: (section: StorageSection, volumeId: string, label: string) => Promise<StorageRenameResponse>;
     setDefaultVolume: (section: StorageSection, volumeId: string) => Promise<StorageSetDefaultResponse>;
     reconnectVolume: (section: StorageSection, volumeId: string) => Promise<StorageReconnectResponse>;
+    migrateVolume: (section: StorageSection, volumeId: string) => Promise<StorageMigrateResponse>;
     removeVolume: (section: StorageSection, volumeId: string, purgeItems: boolean) => Promise<StorageRemoveResponse>;
     openVolumeFolder: (section: StorageSection, volumeId: string) => Promise<void>;
     importFromVolume: (section: StorageSection, volumeId: string) => Promise<StorageImportResult>;
     moveItem: (section: StorageSection, itemId: number, targetVolumeId: string) => Promise<StorageMoveResponse>;
     purgeItem: (section: StorageSection, itemId: number) => Promise<StoragePurgeItemResponse>;
     onMoveProgress: (listener: (progress: StorageMoveProgress) => void) => () => void;
+    onMigrateProgress: (listener: (progress: StorageMigrateProgress) => void) => () => void;
     onChanged: (listener: (section?: StorageSection) => void) => () => void;
 }

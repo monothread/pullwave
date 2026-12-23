@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STORAGE_MARKER_FILES, type StorageSection } from '@shared/storage';
 import { PRIMARY_VOLUME_ID, StorageManager } from '@main/services/storage/storageManager';
-import { readVolumeMarker, writeVolumeMarker } from '@main/services/storage/volumeMarker';
+import * as atomicWrite from '@main/services/storage/atomicWrite';
+import { markerPathFor, readVolumeMarker, writeVolumeMarker } from '@main/services/storage/volumeMarker';
 import { cleanTempDirs, makeTempDir } from '../../../helpers/tempDir';
 
 afterEach(() => {
@@ -555,5 +556,522 @@ describe('StorageManager', () => {
         await manager.addVolume(extra, 'Extra');
         expect(manager.overlapsNonPrimaryVolume(nestedExtra)).toBe(true);
         expect(manager.overlapsNonPrimaryVolume(newPrimary)).toBe(false);
+    });
+
+    describe('automatic fallback volume selection', () => {
+        function makeFallbackFs(
+            spaces: ReadonlyMap<string, { totalBytes: number; freeBytes: number } | null>,
+            devices: ReadonlyMap<string, number | null>,
+            writable: ReadonlyMap<string, boolean> = new Map()
+        ): NonNullable<ConstructorParameters<typeof StorageManager>[0]['fs']> {
+            return {
+                exists: (path) => {
+                    return existsSync(path);
+                },
+                isDirectory: (path) => {
+                    return existsSync(path);
+                },
+                deviceOf: (path) => {
+                    return devices.get(path) ?? 99;
+                },
+                makeDirectory: (path) => {
+                    mkdirSync(path, { recursive: true });
+                },
+                isWritable: (path) => {
+                    return writable.get(path) ?? true;
+                },
+                readSpace: async (path) => {
+                    return spaces.get(path) ?? null;
+                },
+                folderBytes: async () => {
+                    return 0;
+                },
+                marker: {
+                    read: (path) => {
+                        try {
+                            return readFileSync(path, 'utf-8');
+                        } catch {
+                            return null;
+                        }
+                    },
+                    writeAtomic: (path, content) => {
+                        writeFileSync(path, content, 'utf-8');
+                    }
+                }
+            };
+        }
+
+        it('switches to the online writable volume with the most free space on a different physical disk and promotes it to default', async () => {
+            const events: Array<{ next: string; prev: string }> = [];
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const disk2 = join(base, 'disk2');
+            const disk3 = join(base, 'disk3');
+            const siblingOnDisk1 = join(base, 'sibling-on-disk1');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(disk2, { recursive: true });
+            mkdirSync(disk3, { recursive: true });
+            mkdirSync(siblingOnDisk1, { recursive: true });
+            const spaces = new Map<string, { totalBytes: number; freeBytes: number } | null>([
+                [primaryDir, { totalBytes: 1000, freeBytes: 5 }],
+                [siblingOnDisk1, { totalBytes: 1000, freeBytes: 5 }],
+                [disk2, { totalBytes: 1000, freeBytes: 200 }],
+                [disk3, { totalBytes: 1000, freeBytes: 800 }]
+            ]);
+            const devices = new Map<string, number>([
+                [primaryDir, 10],
+                [siblingOnDisk1, 10],
+                [disk2, 20],
+                [disk3, 30]
+            ]);
+            const list = ['sibling-1', 'disk-2', 'disk-3'];
+            let idx = 0;
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                onDefaultChanged: (next, prev) => {
+                    events.push({ next, prev });
+                },
+                generateId: () => {
+                    return list[idx++] ?? `v-${idx}`;
+                },
+                now: () => {
+                    return 5000;
+                },
+                fs: makeFallbackFs(spaces, devices)
+            });
+            await manager.addVolume(siblingOnDisk1, 'Sibling');
+            await manager.addVolume(disk2, 'Disk 2');
+            await manager.addVolume(disk3, 'Disk 3');
+            events.length = 0;
+
+            const chosen = await manager.switchToFallbackVolume(primaryDir, new Set(), 100);
+            expect(chosen?.volume.id).toBe('disk-3');
+            expect(chosen?.previousDefaultId).toBe(PRIMARY_VOLUME_ID);
+            expect(chosen?.freeBytes).toBe(800);
+            expect(chosen?.switched).toBe(true);
+            expect(manager.getDefaultVolumeId()).toBe('disk-3');
+            expect(events).toEqual([{ next: 'disk-3', prev: PRIMARY_VOLUME_ID }]);
+
+            const second = await manager.switchToFallbackVolume(primaryDir, new Set(), 100);
+            expect(second?.volume.id).toBe('disk-3');
+            expect(second?.switched).toBe(false);
+            expect(events).toHaveLength(1);
+        });
+
+        it('does not fall back to another folder on the same full physical disk or to offline volumes', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const sameDisk = join(base, 'same-disk');
+            const offlineDisk = join(base, 'offline-disk');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(sameDisk, { recursive: true });
+            mkdirSync(offlineDisk, { recursive: true });
+            const ids = ['same', 'offline'];
+            let idx = 0;
+            const spaces = new Map<string, { totalBytes: number; freeBytes: number } | null>([
+                [primaryDir, { totalBytes: 1000, freeBytes: 900 }],
+                [sameDisk, { totalBytes: 1000, freeBytes: 900 }],
+                [offlineDisk, { totalBytes: 1000, freeBytes: 900 }]
+            ]);
+            const devices = new Map<string, number>([
+                [primaryDir, 10],
+                [sameDisk, 10],
+                [offlineDisk, 20]
+            ]);
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return ids[idx++] ?? `v-${idx}`;
+                },
+                fs: makeFallbackFs(spaces, devices)
+            });
+            await manager.addVolume(sameDisk, 'Same Disk');
+            await manager.addVolume(offlineDisk, 'Offline Disk');
+            rmSync(join(offlineDisk, STORAGE_MARKER_FILES.anime));
+
+            expect(await manager.switchToFallbackVolume(primaryDir, new Set(), 100)).toBeNull();
+            expect(manager.getDefaultVolumeId()).toBe(PRIMARY_VOLUME_ID);
+        });
+
+        it('returns null from ensureSpaceOrFallback when target volume is offline so unplugged titles are not split', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const usbDir = join(base, 'usb');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(usbDir, { recursive: true });
+            const spaces = new Map<string, { totalBytes: number; freeBytes: number } | null>([
+                [primaryDir, { totalBytes: 1000, freeBytes: 900 }],
+                [usbDir, { totalBytes: 1000, freeBytes: 900 }]
+            ]);
+            const devices = new Map<string, number>([
+                [primaryDir, 10],
+                [usbDir, 20]
+            ]);
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return 'usb';
+                },
+                fs: makeFallbackFs(spaces, devices)
+            });
+            await manager.addVolume(usbDir, 'USB');
+            rmSync(join(usbDir, STORAGE_MARKER_FILES.anime));
+
+            expect(await manager.ensureSpaceOrFallback(join(usbDir, 'Show', 'ep.mp4'), new Set(), 100)).toBeNull();
+        });
+
+        it('does not exclude primary when an excluded secondary volume is offline and its parent st_dev matches primary', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const offlineUsb = join(base, 'offline-usb');
+            const goodDisk = join(base, 'good-disk');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(offlineUsb, { recursive: true });
+            mkdirSync(goodDisk, { recursive: true });
+            const ids = ['offline-usb', 'good-disk'];
+            let idx = 0;
+            const spaces = new Map<string, { totalBytes: number; freeBytes: number } | null>([
+                [primaryDir, { totalBytes: 1000, freeBytes: 900 }],
+                [offlineUsb, { totalBytes: 1000, freeBytes: 900 }],
+                [goodDisk, { totalBytes: 1000, freeBytes: 5 }]
+            ]);
+            const devices = new Map<string, number>([
+                [primaryDir, 10],
+                [offlineUsb, 10],
+                [goodDisk, 30]
+            ]);
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return ids[idx++] ?? `v-${idx}`;
+                },
+                fs: makeFallbackFs(spaces, devices)
+            });
+            await manager.addVolume(offlineUsb, 'Offline USB');
+            await manager.addVolume(goodDisk, 'Good Disk');
+            rmSync(join(offlineUsb, STORAGE_MARKER_FILES.anime));
+
+            const chosen = await manager.switchToFallbackVolume(goodDisk, new Set(['offline-usb']), 100);
+            expect(chosen?.volume.id).toBe(PRIMARY_VOLUME_ID);
+            expect(manager.getDefaultVolumeId()).toBe(PRIMARY_VOLUME_ID);
+        });
+
+        it('short-circuits immediately without calling readSpace when only one volume is registered', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            mkdirSync(primaryDir, { recursive: true });
+            const readSpace = vi.fn(async () => {
+                return { totalBytes: 1000, freeBytes: 0 };
+            });
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                fs: {
+                    ...makeFallbackFs(new Map(), new Map()),
+                    readSpace
+                }
+            });
+
+            expect(await manager.ensureSpaceOrFallback(join(primaryDir, 'ep.mp4'))).toBeNull();
+            expect(await manager.switchToFallbackVolume(primaryDir)).toBeNull();
+            expect(readSpace).not.toHaveBeenCalled();
+        });
+
+        it('proactively promotes the disk with most free space when ensureSpaceOrFallback sees low space on target', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const disk2 = join(base, 'disk2');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(disk2, { recursive: true });
+            const spaces = new Map<string, { totalBytes: number; freeBytes: number } | null>([
+                [primaryDir, { totalBytes: 1000, freeBytes: 5 }],
+                [disk2, { totalBytes: 1000, freeBytes: 500 }]
+            ]);
+            const devices = new Map<string, number>([
+                [primaryDir, 10],
+                [disk2, 20]
+            ]);
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return 'disk-2';
+                },
+                fs: makeFallbackFs(spaces, devices)
+            });
+            await manager.addVolume(disk2, 'Disk 2');
+
+            const chosen = await manager.ensureSpaceOrFallback(join(primaryDir, 'Show', 'ep.mp4'), new Set(), 100);
+            expect(chosen?.volume.id).toBe('disk-2');
+            expect(chosen?.switched).toBe(true);
+            expect(manager.getDefaultVolumeId()).toBe('disk-2');
+            expect(manager.volumeIdOfPath(join(disk2, 'Show', 'ep.mp4'))).toBe('disk-2');
+        });
+    });
+
+    describe('relocating volumes', () => {
+        it('validates relocate targets against missing, offline, same, inside, overlap, non-writable, and conflicting marker', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const disk2 = join(base, 'disk2');
+            const dest = join(base, 'dest');
+            const inside = join(disk2, 'sub');
+            const missing = join(base, 'missing');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(disk2, { recursive: true });
+            mkdirSync(dest, { recursive: true });
+            mkdirSync(inside, { recursive: true });
+
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return 'disk-2';
+                },
+                now: () => {
+                    return 1700000000000;
+                }
+            });
+            await manager.addVolume(disk2, 'Disk 2');
+
+            expect(manager.checkRelocateTarget('missing', dest)).toEqual({ ok: false, reason: 'not-found' });
+            expect(manager.checkRelocateTarget('disk-2', disk2)).toEqual({ ok: false, reason: 'same' });
+            expect(manager.checkRelocateTarget('disk-2', inside)).toEqual({ ok: false, reason: 'inside' });
+            expect(manager.checkRelocateTarget('disk-2', primaryDir)).toEqual({ ok: false, reason: 'overlap' });
+            expect(manager.checkRelocateTarget('disk-2', missing)).toEqual({ ok: false, reason: 'failed' });
+            expect(manager.checkRelocateTarget('disk-2', '   ')).toEqual({ ok: false, reason: 'failed' });
+            expect(manager.checkRelocateTarget('disk-2', 'relative/path')).toEqual({ ok: false, reason: 'failed' });
+
+            const alias = join(base, 'disk2-alias');
+            symlinkSync(disk2, alias);
+            expect(manager.checkRelocateTarget('disk-2', alias)).toEqual({ ok: false, reason: 'same' });
+
+            const innerAlias = join(base, 'disk2-inner-alias');
+            symlinkSync(inside, innerAlias);
+            expect(manager.checkRelocateTarget('disk-2', innerAlias)).toEqual({ ok: false, reason: 'inside' });
+
+            writeVolumeMarker(dest, {
+                version: 1,
+                section: 'anime',
+                volumeId: 'other-disk',
+                label: 'Other',
+                createdAt: 1
+            });
+            expect(manager.checkRelocateTarget('disk-2', dest)).toEqual({ ok: false, reason: 'conflict' });
+
+            const matchingDest = join(base, 'matching-dest');
+            mkdirSync(matchingDest, { recursive: true });
+            writeVolumeMarker(matchingDest, {
+                version: 1,
+                section: 'anime',
+                volumeId: 'disk-2',
+                label: 'Disk 2',
+                createdAt: 1700000000000
+            });
+            expect(manager.checkRelocateTarget('disk-2', matchingDest).ok).toBe(true);
+
+            const cleanDest = join(base, 'clean-dest');
+            mkdirSync(cleanDest, { recursive: true });
+            const valid = manager.checkRelocateTarget('disk-2', cleanDest);
+            expect(valid.ok).toBe(true);
+            if (valid.ok) {
+                expect(valid.newRoot).toBe(cleanDest);
+            }
+
+            rmSync(markerPathFor(disk2, 'anime'));
+            expect(manager.checkRelocateTarget('disk-2', cleanDest)).toEqual({ ok: false, reason: 'offline' });
+        });
+
+        it('returns not-writable when destination is not writable and guards removeOldMarker and restoreVolumeRoot', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const disk2 = join(base, 'disk2');
+            const dest = join(base, 'dest');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(disk2, { recursive: true });
+            mkdirSync(dest, { recursive: true });
+
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'userData', 'anime-storage-volumes.json'),
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return 'disk-2';
+                },
+                now: () => {
+                    return 1700000000000;
+                },
+                fs: {
+                    exists: existsSync,
+                    isDirectory: () => {
+                        return true;
+                    },
+                    deviceOf: () => {
+                        return 10;
+                    },
+                    makeDirectory: (path) => {
+                        mkdirSync(path, { recursive: true });
+                    },
+                    isWritable: (path) => {
+                        return path !== dest;
+                    },
+                    readSpace: async () => {
+                        return { totalBytes: 1000, freeBytes: 500 };
+                    },
+                    folderBytes: async () => {
+                        return 0;
+                    },
+                    marker: {
+                        read: (path) => {
+                            return existsSync(path) ? readFileSync(path, 'utf-8') : null;
+                        },
+                        writeAtomic: (path, content) => {
+                            writeFileSync(path, content);
+                        },
+                        remove: (path) => {
+                            rmSync(path, { force: true });
+                            return true;
+                        }
+                    }
+                }
+            });
+            await manager.addVolume(disk2, 'Disk 2');
+
+            expect(manager.checkRelocateTarget('disk-2', dest)).toEqual({ ok: false, reason: 'not-writable' });
+
+            expect(manager.removeOldMarker(disk2, 'wrong-id', dest)).toBe(false);
+            expect(existsSync(markerPathFor(disk2, 'anime'))).toBe(true);
+
+            const alias = join(base, 'disk2-alias');
+            symlinkSync(disk2, alias);
+            expect(manager.removeOldMarker(disk2, 'disk-2', alias)).toBe(false);
+            expect(existsSync(markerPathFor(disk2, 'anime'))).toBe(true);
+
+            manager.restoreVolumeRoot('primary', dest);
+            expect(manager.getVolume('primary')?.rootPath).toBe(dest);
+            manager.restoreVolumeRoot('primary', primaryDir);
+            expect(manager.getVolume('primary')?.rootPath).toBe(primaryDir);
+        });
+
+        it('computes locationOfPath cleanly with Windows extended-length paths', () => {
+            const storePath = join(makeTempDir(), 'anime-storage-volumes.json');
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath,
+                initialPrimaryDir: 'D:\\Anime',
+                platform: 'win32',
+                fs: {
+                    exists: () => {
+                        return true;
+                    },
+                    isDirectory: () => {
+                        return true;
+                    },
+                    deviceOf: () => {
+                        return 1;
+                    },
+                    makeDirectory: () => {
+                        return;
+                    },
+                    isWritable: () => {
+                        return true;
+                    },
+                    readSpace: async () => {
+                        return { totalBytes: 1000, freeBytes: 500 };
+                    },
+                    folderBytes: async () => {
+                        return 0;
+                    },
+                    marker: {
+                        read: () => {
+                            return null;
+                        },
+                        writeAtomic: () => {
+                            return;
+                        }
+                    }
+                }
+            });
+
+            expect(manager.locationOfPath('\\\\?\\D:\\Anime\\Show\\Episode 1\\ep.mp4')).toEqual({
+                volumeId: 'primary',
+                relativePath: 'Show\\Episode 1\\ep.mp4'
+            });
+        });
+
+        it('relocates a secondary volume preserving volumeId, removes old marker on demand, and rolls back new marker if commit fails', async () => {
+            const base = makeTempDir();
+            const primaryDir = join(base, 'primary');
+            const disk2 = join(base, 'disk2');
+            const dest = join(base, 'dest');
+            mkdirSync(primaryDir, { recursive: true });
+            mkdirSync(disk2, { recursive: true });
+            mkdirSync(dest, { recursive: true });
+
+            const storePath = join(base, 'userData', 'anime-storage-volumes.json');
+            const manager = new StorageManager({
+                section: 'anime',
+                storePath,
+                initialPrimaryDir: primaryDir,
+                generateId: () => {
+                    return 'disk-2';
+                },
+                now: () => {
+                    return 1700000000000;
+                }
+            });
+            await manager.addVolume(disk2, 'Disk 2');
+
+            const realWriteAtomic = atomicWrite.writeFileAtomicSync;
+            const spy = vi.spyOn(atomicWrite, 'writeFileAtomicSync').mockImplementation((path, content, options) => {
+                if (path === storePath) {
+                    throw new Error('EIO');
+                }
+                realWriteAtomic(path, content, options);
+            });
+            try {
+                expect(() => {
+                    manager.commitRelocatedVolume('disk-2', dest);
+                }).toThrow('EIO');
+            } finally {
+                spy.mockRestore();
+            }
+            expect(existsSync(markerPathFor(dest, 'anime'))).toBe(false);
+            expect(manager.getVolume('disk-2')?.rootPath).toBe(disk2);
+
+            const relocated = manager.commitRelocatedVolume('disk-2', dest);
+            expect(relocated).toEqual({
+                ok: true,
+                previousRoot: disk2,
+                volume: {
+                    id: 'disk-2',
+                    label: 'Disk 2',
+                    rootPath: dest,
+                    createdAt: 1700000000000,
+                    isPrimary: false,
+                    requiresMarker: true
+                }
+            });
+            expect(readVolumeMarker(dest, 'anime')).toEqual({
+                version: 1,
+                section: 'anime',
+                volumeId: 'disk-2',
+                label: 'Disk 2',
+                createdAt: 1700000000000
+            });
+            expect(manager.removeOldMarker(disk2, 'disk-2', dest)).toBe(true);
+            expect(existsSync(markerPathFor(disk2, 'anime'))).toBe(false);
+        });
     });
 });

@@ -3079,9 +3079,10 @@ test.describe('only anime inside the anime folder', () => {
 
         await expect(page.getByLabel('Anime download folder')).toHaveValue(animeDir);
         await expect(page.getByLabel('Anime download folder')).toBeDisabled();
-        await expect(page.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).toBeVisible();
+        await expect(page.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).toBeVisible();
         await expect(page.getByRole('button', { name: 'BROWSE' })).toBeDisabled();
-        await expect(page.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
+        await expect(page.getByTestId('anime-manage-storage')).toBeEnabled();
+        await expect(page.getByRole('button', { name: 'MIGRATE FOLDER' })).toHaveCount(0);
         expect((JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf-8')) as Record<string, unknown>).animeDownloadDir).toBe(animeDir);
     });
 
@@ -3090,7 +3091,8 @@ test.describe('only anime inside the anime folder', () => {
         await openAnimeSettings(page);
         await expect(page.getByLabel('Anime download folder')).toBeEnabled();
         await expect(page.getByRole('button', { name: 'BROWSE' })).toBeEnabled();
-        await expect(page.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
+        await expect(page.getByTestId('anime-manage-storage')).toBeEnabled();
+        await expect(page.getByRole('button', { name: 'MIGRATE FOLDER' })).toHaveCount(0);
     });
 });
 
@@ -3098,7 +3100,7 @@ test.describe('migrating the folder of the anime', () => {
     async function relaunchToMigrateTo(target: string): Promise<void> {
         const { userData } = session;
         await session.app.close();
-        session = await launch(userData, {}, { PULLWAVE_MIGRATE_DIR: target });
+        session = await launch(userData, {}, { PULLWAVE_STORAGE_MIGRATE_DIR: target });
     }
 
     function savedFolder(): unknown {
@@ -3109,14 +3111,16 @@ test.describe('migrating the folder of the anime', () => {
         const { animeDir } = session;
         await downloadFirstEpisode(session.page);
         const target = join(workDir, 'migrated');
+        mkdirSync(target, { recursive: true });
         await relaunchToMigrateTo(target);
         const { page } = session;
 
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
 
-        await expect(page.locator('.toast .toast__message')).toHaveText(`MIGRATION DONE: 1 EPISODES MOVED TO ${target}`);
-        await expect(page.locator('.toast')).toHaveClass(/toast--info/);
+        await expect(page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (3 files).`);
+        await page.getByRole('button', { name: '← BACK' }).click();
         await expect(page.getByLabel('Anime download folder')).toHaveValue(target);
         await expect.poll(savedFolder).toBe(target);
 
@@ -3138,12 +3142,14 @@ test.describe('migrating the folder of the anime', () => {
     test('downloads the next episodes into the new folder', async () => {
         await downloadFirstEpisode(session.page);
         const target = join(workDir, 'migrated');
+        mkdirSync(target, { recursive: true });
         await relaunchToMigrateTo(target);
         const { page } = session;
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
-        await expect(page.locator('.toast .toast__message')).toHaveText(`MIGRATION DONE: 1 EPISODES MOVED TO ${target}`);
-        await expect(page.locator('.toast')).toHaveClass(/toast--info/);
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
+        await expect(page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (3 files).`);
+        await page.getByRole('button', { name: '← BACK' }).click();
 
         await page.getByRole('navigation', { name: 'Anime' }).getByRole('button', { name: 'SEARCH', exact: true }).click();
         await openFirstResult(page);
@@ -3161,9 +3167,11 @@ test.describe('migrating the folder of the anime', () => {
         const { page } = session;
 
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
 
-        await expect(page.locator('.toast--error .toast__message')).toHaveText('That is already the anime folder.');
+        await expect(page.getByTestId('storage-notice')).toHaveText('Choose a different folder from the current disk location.');
+        await page.getByRole('button', { name: '← BACK' }).click();
         await expect(page.getByLabel('Anime download folder')).toHaveValue(animeDir);
         expect(savedFolder()).toBe(animeDir);
         expect(existsSync(join(animeDir, 'Fake Anime', 'Season 1', 'Episode 1', 'Fake Anime Episode 1.mp4'))).toBe(true);
@@ -3176,9 +3184,10 @@ test.describe('migrating the folder of the anime', () => {
         const { page } = session;
 
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
 
-        await expect(page.locator('.toast--error .toast__message')).toHaveText('Choose a folder that is not inside the current anime folder.');
+        await expect(page.getByTestId('storage-notice')).toHaveText('Choose a folder outside the current disk location.');
         expect(savedFolder()).toBe(animeDir);
         expect(existsSync(join(animeDir, 'inner'))).toBe(false);
     });
@@ -3194,9 +3203,10 @@ test.describe('migrating the folder of the anime', () => {
         const { page } = session;
 
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
 
-        await expect(page.locator('.toast--error .toast__message')).toHaveText('The new folder already has files where the anime would be copied. Choose another folder.');
+        await expect(page.getByTestId('storage-notice')).toHaveText('A file with the same name already exists on the destination disk.');
         expect(readFileSync(inTheWay, 'utf-8')).toBe('someone else');
         expect(readFileSync(join(animeDir, 'Fake Anime', 'Season 1', 'Episode 1', 'Fake Anime Episode 1.mp4'), 'utf-8')).toBe('FAKEVIDEO0123456789');
         expect(savedFolder()).toBe(animeDir);
@@ -3204,13 +3214,16 @@ test.describe('migrating the folder of the anime', () => {
 
     test('only changes the folder when the library is empty', async () => {
         const target = join(workDir, 'migrated');
+        mkdirSync(target, { recursive: true });
         await relaunchToMigrateTo(target);
         const { page } = session;
 
         await openAnimeSettings(page);
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
 
-        await expect(page.locator('.toast--info .toast__message')).toHaveText(`MIGRATION DONE: 0 EPISODES MOVED TO ${target}`);
+        await expect(page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (0 files).`);
+        await page.getByRole('button', { name: '← BACK' }).click();
         await expect(page.getByLabel('Anime download folder')).toHaveValue(target);
         await expect.poll(savedFolder).toBe(target);
     });
@@ -7242,14 +7255,16 @@ test.describe('the disk space of the anime', () => {
         writeFileSync(join(target, 'extra.bin'), Buffer.alloc(1024 * 1024));
         const { userData } = session;
         await session.app.close();
-        session = await launch(userData, { mangaDirectory: mangaDir }, { PULLWAVE_MIGRATE_DIR: target });
+        session = await launch(userData, { mangaDirectory: mangaDir }, { PULLWAVE_STORAGE_MIGRATE_DIR: target });
         const { page } = session;
 
         await openAnimeSettings(page);
         const chart = page.getByTestId('disk-usage-anime');
         await expect(chart.getByTestId('disk-folder')).toHaveText(/^\d+(\.\d)? (B|KiB)$/, { timeout: 10000 });
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
-        await expect(page.locator('.toast .toast__message')).toHaveText(`MIGRATION DONE: 1 EPISODES MOVED TO ${target}`);
+        await page.getByTestId('anime-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
+        await expect(page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (3 files).`);
+        await page.getByRole('button', { name: '← BACK' }).click();
 
         await expect(chart.getByTestId('disk-folder')).toHaveText('1.0 MiB', { timeout: 10000 });
         await expect(chart.getByTestId('disk-sibling')).toHaveText('2.0 MiB');

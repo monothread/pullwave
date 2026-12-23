@@ -2,6 +2,8 @@ import { lstat, statfs } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { STORAGE_SAFETY_MARGIN_BYTES } from '@shared/storage';
 
+import { errorCodeOf } from './diskErrors';
+
 export interface SpaceSnapshot {
     totalBytes: number;
     freeBytes: number;
@@ -11,16 +13,20 @@ export type FreeSpaceCheck =
     | { ok: true; freeBytes: number; totalBytes: number }
     | { ok: false; requiredBytes: number; freeBytes: number };
 
-async function existingAncestor(directory: string): Promise<string> {
+async function existingAncestor(directory: string): Promise<string | null> {
     let current = directory;
     for (;;) {
         try {
             await lstat(current);
             return current;
-        } catch {
+        } catch (error) {
+            const code = errorCodeOf(error);
+            if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+                return null;
+            }
             const parent = dirname(current);
             if (parent === current) {
-                return current;
+                return null;
             }
             current = parent;
         }
@@ -29,7 +35,14 @@ async function existingAncestor(directory: string): Promise<string> {
 
 export async function readSpaceSnapshot(directory: string): Promise<SpaceSnapshot | null> {
     try {
-        const stats = await statfs(await existingAncestor(directory));
+        const ancestor = await existingAncestor(directory);
+        if (ancestor === null) {
+            return null;
+        }
+        const stats = await statfs(ancestor);
+        if (stats.blocks === 0 || stats.bsize === 0) {
+            return null;
+        }
         return {
             totalBytes: stats.blocks * stats.bsize,
             freeBytes: stats.bavail * stats.bsize

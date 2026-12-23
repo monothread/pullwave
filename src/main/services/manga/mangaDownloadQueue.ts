@@ -3,6 +3,8 @@ import type { LibraryManga, MangaAutoRetry, MangaChapterRecord, MangaDownloadReq
 import type { ChapterDownloadHandle, ChapterDownloadOptions, ChapterDownloadResult } from './mangaChapterDownloader';
 import type { ChapterAutoRetryRecord, MangaDb } from './mangaDb';
 import { chapterOutputPath, chapterWorkDirectory, DEFAULT_MANGA_FOLDER, formatOfPath, mangaDirectory, numberedPath, pathFor, uniquePath } from './mangaFiles';
+import { isInsideDirectory, pathKey } from '../animeFiles';
+import { isNoSpaceCode, isNoSpaceMessage } from '../storage/diskErrors';
 import { PageTransferRate } from './mangaTransferRate';
 
 const MIN_PERCENT_STEP = 0.5;
@@ -10,6 +12,17 @@ export const RATE_REPORT_INTERVAL_MS = 1000;
 export const MAX_TRIES = 3;
 export const MANGA_SHUTDOWN_TIMEOUT_MS = 5000;
 const FINAL_ERRORS: ReadonlySet<string> = new Set(['EMPTY_CHAPTER', 'DISK']);
+
+function isNoSpaceError(error: MangaError): boolean {
+    if (error.code !== 'DISK') {
+        return false;
+    }
+    const systemCode = error.details?.systemCode;
+    if (systemCode === 'ENOSPC' || systemCode === 'EDQUOT') {
+        return true;
+    }
+    return isNoSpaceMessage(error.message);
+}
 
 export interface MangaDownloadLimits {
     sources: number;
@@ -21,6 +34,11 @@ export const MANGA_DOWNLOAD_LIMITS: MangaDownloadLimits = { sources: 3, perSourc
 export interface MangaQueueSettings {
     mangaDirectory: string;
     mangaFormat: MangaOutputFormat;
+}
+
+export interface MangaStorageFallbackChoice {
+    volumeId: string;
+    rootPath: string;
 }
 
 export interface MangaQueueDependencies {
@@ -41,6 +59,9 @@ export interface MangaQueueDependencies {
     canWriteTo?: (path: string) => boolean;
     isVolumeOffline?: (path: string) => boolean;
     isChapterOffline?: (chapterId: number) => boolean;
+    volumeIdOfPath?: (path: string) => string | null;
+    ensureSpace?: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<MangaStorageFallbackChoice | null>;
+    fallbackVolume?: (failedPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<MangaStorageFallbackChoice | null>;
     resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
     onChapterLocationSaved?: (chapterId: number, filePath: string) => void;
     limits?: MangaDownloadLimits;
@@ -74,6 +95,8 @@ export class MangaDownloadQueue {
     private readonly startsWhileHeld = new Set<number>();
     private readonly retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
     private readonly deferredRetries = new Set<number>();
+    private readonly triedVolumes = new Map<number, Set<string>>();
+    private readonly fallbackBases = new Map<number, string>();
     private closed = false;
     private foldersMoving = false;
 
@@ -185,6 +208,7 @@ export class MangaDownloadQueue {
             return;
         }
         this.tries.delete(chapterId);
+        this.clearFallbackState(chapterId);
         this.queueChapter(manga, chapter);
         this.deps.onLibraryEntryChanged(manga.id);
         this.pump();
@@ -309,6 +333,7 @@ export class MangaDownloadQueue {
         }
         this.discardWork(chapterId);
         this.startsWhileHeld.delete(chapterId);
+        this.clearFallbackState(chapterId);
         this.clearAutoRetry(chapterId);
         delete job.autoRetry;
         this.deps.db.markFailed(chapterId, 'cancelled', null);
@@ -319,6 +344,7 @@ export class MangaDownloadQueue {
     clearFinished(): void {
         this.list().forEach((job) => {
             if (!isActive(job) && job.status !== 'paused' && job.autoRetry === undefined) {
+                this.clearFallbackState(job.chapterId);
                 this.jobs.delete(job.chapterId);
             }
         });
@@ -339,6 +365,7 @@ export class MangaDownloadQueue {
             this.lastReported.delete(chapterId);
             this.forgetRate(chapterId);
             this.tries.delete(chapterId);
+            this.clearFallbackState(chapterId);
         });
         this.pump();
     }
@@ -520,15 +547,36 @@ export class MangaDownloadQueue {
         }
     }
 
-    private targetFor(manga: MangaRecord, chapter: MangaChapterRecord): ChapterTarget {
-        const known = this.outputPaths.get(chapter.id) ?? this.deps.db.outputPathOf(chapter.id);
-        if (known !== null && this.deps.isVolumeOffline?.(known) !== true && this.canReuse(chapter.id, known)) {
-            return { outputPath: known, format: formatOfPath(known) };
+    private clearFallbackState(chapterId: number): void {
+        this.triedVolumes.delete(chapterId);
+        this.fallbackBases.delete(chapterId);
+    }
+
+    private recordTriedVolume(chapterId: number, path: string): Set<string> {
+        const tried = this.triedVolumes.get(chapterId) ?? new Set<string>();
+        const volumeId = this.deps.volumeIdOfPath?.(path) ?? null;
+        if (volumeId !== null) {
+            tried.add(volumeId);
         }
+        this.triedVolumes.set(chapterId, tried);
+        return tried;
+    }
+
+    private targetFor(manga: MangaRecord, chapter: MangaChapterRecord): ChapterTarget {
+        const fallbackBase = this.fallbackBases.get(chapter.id);
         const platform = this.deps.platform ?? process.platform;
         const format = this.deps.getSettings().mangaFormat;
+        const known = this.outputPaths.get(chapter.id) ?? this.deps.db.outputPathOf(chapter.id);
+        const knownMatchesFallback = fallbackBase === undefined || (known !== null && isInsideDirectory(known, fallbackBase, platform));
+        if (known !== null && knownMatchesFallback && this.deps.isVolumeOffline?.(known) !== true && this.canReuse(chapter.id, known)) {
+            return { outputPath: known, format: formatOfPath(known) };
+        }
+        const basePath =
+            fallbackBase !== undefined
+                ? chapterOutputPath(mangaDirectory(fallbackBase, manga.title, platform), chapter, format, platform)
+                : this.wantedPath(manga, chapter);
         const outputPath = uniquePath(
-            this.wantedPath(manga, chapter),
+            basePath,
             (path) => {
                 return this.isPlaceTaken(chapter.id, path) || this.deps.pathExists(path) || this.deps.pathExists(chapterWorkDirectory(path));
             },
@@ -542,8 +590,10 @@ export class MangaDownloadQueue {
     }
 
     private isPlaceTaken(chapterId: number, outputPath: string): boolean {
+        const platform = this.deps.platform ?? process.platform;
+        const wantedKey = pathKey(outputPath, platform);
         const takenHere = [...this.outputPaths.entries()].some(([otherId, path]) => {
-            return otherId !== chapterId && path === outputPath;
+            return otherId !== chapterId && pathKey(path, platform) === wantedKey;
         });
         return takenHere || this.deps.db.isOutputPathClaimed(outputPath, chapterId);
     }
@@ -594,24 +644,113 @@ export class MangaDownloadQueue {
         }
     }
 
-    private launch(job: MangaJob): boolean {
+    private handleDownloadOutcome(
+        job: MangaJob,
+        result: { status: 'done'; value: ChapterDownloadResult } | { status: 'cancelled' } | { status: 'error'; error: MangaError },
+        paused: boolean,
+        skipDiscardWork = false
+    ): void {
         const { db } = this.deps;
-        const chapter = db.getChapter(job.chapterId);
-        const manga = chapter === null ? null : db.getManga(chapter.mangaId);
-        if (chapter === null || manga === null) {
-            this.jobs.delete(job.chapterId);
-            return false;
+        if (this.jobs.get(job.chapterId) !== job) {
+            if (!skipDiscardWork) {
+                this.discardWork(job.chapterId);
+            }
+            this.pump();
+            return;
         }
-        const { outputPath, format } = this.targetFor(manga, chapter);
-        if (this.deps.canWriteTo?.(outputPath) === false) {
-            this.finishWithError(job, { code: 'DISK', message: 'The storage volume is offline. Reconnect it before downloading.' });
-            this.deps.onLibraryEntryChanged(job.mangaId);
-            return false;
+        if (result.status === 'cancelled' && paused) {
+            db.markPaused(job.chapterId);
+            this.update(job, { status: 'paused' });
+        } else if (result.status === 'cancelled') {
+            if (!skipDiscardWork) {
+                this.discardWork(job.chapterId);
+            }
+            if (!this.closed) {
+                this.clearAutoRetry(job.chapterId);
+                this.clearFallbackState(job.chapterId);
+            }
+            delete job.autoRetry;
+            if (!this.closed || db.getAutoRetry(job.chapterId) === null) {
+                db.markFailed(job.chapterId, 'cancelled', null);
+            } else {
+                db.setOutputPath(job.chapterId, null);
+            }
+            this.update(job, { status: 'cancelled' });
+        } else if (result.status === 'error') {
+            this.onFailure(job, result.error);
+        } else {
+            this.finishDownloaded(job, result.value);
         }
+        if (job.status !== 'queued') {
+            this.startsWhileHeld.delete(job.chapterId);
+        }
+        this.deps.onLibraryEntryChanged(job.mangaId);
+        this.pump();
+    }
+
+    private tryReactiveFallback(job: MangaJob, failedOutputPath: string, error: MangaError): void {
+        const fallbackVolume = this.deps.fallbackVolume;
+        if (fallbackVolume === undefined) {
+            this.clearFallbackState(job.chapterId);
+            this.handleDownloadOutcome(job, { status: 'error', error }, false);
+            return;
+        }
+        let cancelled = false;
+        const cancelFn = (): void => {
+            cancelled = true;
+        };
+        const tried = this.recordTriedVolume(job.chapterId, failedOutputPath);
+        const resultPromise = fallbackVolume(failedOutputPath, tried)
+            .catch(() => {
+                return null;
+            })
+            .then((fallback): { status: 'cancelled' } | { status: 'error'; error: MangaError } => {
+                if (this.handles.get(job.chapterId)?.cancel === cancelFn) {
+                    this.handles.delete(job.chapterId);
+                    this.runSources.delete(job.chapterId);
+                }
+                const paused = this.pauseRequested.delete(job.chapterId);
+                if (this.jobs.get(job.chapterId) !== job) {
+                    this.discardWork(job.chapterId);
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                if (cancelled || paused || this.closed) {
+                    this.handleDownloadOutcome(job, { status: 'cancelled' }, paused);
+                    return { status: 'cancelled' };
+                }
+                if (fallback !== null && !tried.has(fallback.volumeId)) {
+                    this.discardWork(job.chapterId);
+                    this.outputPaths.delete(job.chapterId);
+                    this.deps.db.setOutputPath(job.chapterId, null);
+                    this.fallbackBases.set(job.chapterId, fallback.rootPath);
+                    this.tries.delete(job.chapterId);
+                    this.deps.db.markQueued(job.chapterId);
+                    this.update(job, { status: 'queued', error: null });
+                    this.deps.onLibraryEntryChanged(job.mangaId);
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                this.clearFallbackState(job.chapterId);
+                this.handleDownloadOutcome(job, { status: 'error', error }, false);
+                return { status: 'error', error };
+            });
+        this.handles.set(job.chapterId, { result: resultPromise, cancel: cancelFn });
+        this.runSources.set(job.chapterId, job.sourceId);
+    }
+
+    private startActualDownload(job: MangaJob, manga: MangaRecord, chapter: MangaChapterRecord, outputPath: string, format: MangaOutputFormat): boolean {
+        const { db } = this.deps;
         try {
             this.deps.ensureDirectory(pathFor(this.deps.platform ?? process.platform).dirname(outputPath));
         } catch (error) {
-            this.finishWithError(job, { code: 'DISK', message: error instanceof Error ? error.message : String(error) });
+            const mangaError: MangaError = { code: 'DISK', message: error instanceof Error ? error.message : String(error) };
+            if (isNoSpaceCode(error) && this.deps.fallbackVolume !== undefined) {
+                this.tryReactiveFallback(job, outputPath, mangaError);
+                return true;
+            }
+            this.clearFallbackState(job.chapterId);
+            this.finishWithError(job, mangaError);
             this.deps.onLibraryEntryChanged(job.mangaId);
             return false;
         }
@@ -645,37 +784,98 @@ export class MangaDownloadQueue {
             this.handles.delete(chapter.id);
             this.runSources.delete(chapter.id);
             const paused = this.pauseRequested.delete(chapter.id);
-            if (!this.jobs.has(chapter.id)) {
-                this.discardWork(chapter.id);
-                this.pump();
+            if (
+                result.status === 'error' &&
+                !paused &&
+                !this.closed &&
+                this.jobs.get(chapter.id) === job &&
+                this.deps.fallbackVolume !== undefined &&
+                isNoSpaceError(result.error)
+            ) {
+                this.tryReactiveFallback(job, outputPath, result.error);
                 return;
             }
-            if (result.status === 'cancelled' && paused) {
-                db.markPaused(chapter.id);
-                this.update(job, { status: 'paused' });
-            } else if (result.status === 'cancelled') {
-                this.discardWork(chapter.id);
-                if (!this.closed) {
-                    this.clearAutoRetry(chapter.id);
-                }
-                delete job.autoRetry;
-                if (!this.closed || db.getAutoRetry(chapter.id) === null) {
-                    db.markFailed(chapter.id, 'cancelled', null);
-                } else {
-                    db.setOutputPath(chapter.id, null);
-                }
-                this.update(job, { status: 'cancelled' });
-            } else if (result.status === 'error') {
-                this.onFailure(job, result.error);
-            } else {
-                this.finishDownloaded(job, result.value);
-            }
-            if (job.status !== 'queued') {
-                this.startsWhileHeld.delete(chapter.id);
-            }
-            this.deps.onLibraryEntryChanged(job.mangaId);
-            this.pump();
+            this.handleDownloadOutcome(job, result, paused);
         });
+        return true;
+    }
+
+    private launch(job: MangaJob): boolean {
+        const { db } = this.deps;
+        const chapter = db.getChapter(job.chapterId);
+        const manga = chapter === null ? null : db.getManga(chapter.mangaId);
+        if (chapter === null || manga === null) {
+            this.clearFallbackState(job.chapterId);
+            this.jobs.delete(job.chapterId);
+            return false;
+        }
+        const { outputPath, format } = this.targetFor(manga, chapter);
+        if (this.deps.canWriteTo?.(outputPath) === false) {
+            this.clearFallbackState(job.chapterId);
+            this.finishWithError(job, { code: 'DISK', message: 'The storage volume is offline. Reconnect it before downloading.' });
+            this.deps.onLibraryEntryChanged(job.mangaId);
+            return false;
+        }
+        if (this.deps.ensureSpace === undefined) {
+            return this.startActualDownload(job, manga, chapter, outputPath, format);
+        }
+        let cancelled = false;
+        const excluded = new Set(this.triedVolumes.get(chapter.id));
+        const cancelFn = (): void => {
+            cancelled = true;
+        };
+        const resultPromise = this.deps
+            .ensureSpace(outputPath, excluded)
+            .catch(() => {
+                return null;
+            })
+            .then((fallback): { status: 'cancelled' } => {
+                if (this.handles.get(chapter.id)?.cancel === cancelFn) {
+                    this.handles.delete(chapter.id);
+                    this.runSources.delete(chapter.id);
+                }
+                const paused = this.pauseRequested.delete(chapter.id);
+                if (this.jobs.get(chapter.id) !== job) {
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                if (cancelled || paused || this.closed) {
+                    this.handleDownloadOutcome(job, { status: 'cancelled' }, paused, true);
+                    return { status: 'cancelled' };
+                }
+                let nextOutput = outputPath;
+                let nextFormat = format;
+                if (fallback !== null && !excluded.has(fallback.volumeId)) {
+                    this.recordTriedVolume(chapter.id, outputPath);
+                    this.outputPaths.set(chapter.id, outputPath);
+                    this.discardWork(chapter.id);
+                    db.setOutputPath(chapter.id, null);
+                    this.fallbackBases.set(chapter.id, fallback.rootPath);
+                    const nextTarget = this.targetFor(manga, chapter);
+                    nextOutput = nextTarget.outputPath;
+                    nextFormat = nextTarget.format;
+                }
+                if (this.foldersMoving) {
+                    db.markQueued(chapter.id);
+                    this.update(job, { status: 'queued', error: null });
+                    this.deps.onLibraryEntryChanged(job.mangaId);
+                    return { status: 'cancelled' };
+                }
+                if (this.deps.canWriteTo?.(nextOutput) === false) {
+                    this.clearFallbackState(chapter.id);
+                    this.finishWithError(job, { code: 'DISK', message: 'The storage volume is offline. Reconnect it before downloading.' });
+                    this.deps.onLibraryEntryChanged(job.mangaId);
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                if (!this.startActualDownload(job, manga, chapter, nextOutput, nextFormat)) {
+                    this.pump();
+                }
+                return { status: 'cancelled' };
+            });
+        this.handles.set(chapter.id, { result: resultPromise, cancel: cancelFn });
+        this.runSources.set(chapter.id, job.sourceId);
+        this.update(job, { status: 'running', error: null });
         return true;
     }
 
@@ -732,6 +932,7 @@ export class MangaDownloadQueue {
         }
         this.outputPaths.delete(job.chapterId);
         this.tries.delete(job.chapterId);
+        this.clearFallbackState(job.chapterId);
         this.clearAutoRetry(job.chapterId);
         delete job.autoRetry;
         this.deps.onChapterDownloaded?.(job.mangaId);
@@ -741,6 +942,7 @@ export class MangaDownloadQueue {
 
     private finishWithError(job: MangaJob, error: MangaError): void {
         this.discardWork(job.chapterId);
+        this.clearFallbackState(job.chapterId);
         this.deps.db.markFailed(job.chapterId, 'error', error);
         const autoRetry = this.nextAutoRetry(job.chapterId);
         if (autoRetry !== undefined) {
@@ -856,6 +1058,7 @@ export class MangaDownloadQueue {
             return;
         }
         this.tries.delete(chapterId);
+        this.clearFallbackState(chapterId);
         this.queueChapter(manga, chapter);
         this.deps.onLibraryEntryChanged(manga.id);
         this.pump();
@@ -864,7 +1067,7 @@ export class MangaDownloadQueue {
     private discardWork(chapterId: number): void {
         const path = this.outputPaths.get(chapterId);
         this.outputPaths.delete(chapterId);
-        if (path !== undefined) {
+        if (path !== undefined && this.deps.isVolumeOffline?.(path) !== true) {
             this.deps.removePath(chapterWorkDirectory(path));
         }
     }

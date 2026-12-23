@@ -42,7 +42,7 @@ import { FlareSolverrDocker, FlareSolverrDockerError, type FlareSolverrDockerDep
 import { SUWAYOMI_SELECTED_FILE, suwayomiSpec } from './services/tools/suwayomiRelease';
 import { MangaToolUpdates } from './services/manga/mangaToolUpdates';
 import { readSelectedFlareSolverr } from './services/tools/flaresolverrUpdate';
-import type { StorageManager } from './services/storage/storageManager';
+import { createStorageFallbackAdapters, type StorageManager } from './services/storage/storageManager';
 import { SuwayomiServer, type SuwayomiServerDependencies } from './services/tools/suwayomiServer';
 import { ToolInstaller, type ToolInstallerDependencies } from './services/tools/toolInstaller';
 
@@ -407,6 +407,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         canWriteTo: canWriteMangaPath,
         isVolumeOffline: isOfflinePath,
         isChapterOffline: isOfflineChapter,
+        ...createStorageFallbackAdapters(options.storage),
         resolveLocation: (filePath) => {
             return options.storage?.locationOfPath(filePath) ?? null;
         },
@@ -629,6 +630,25 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
             const outcome = await migrateMangaFolder({
                 db,
                 files: options.migrationFiles,
+                shouldInclude: (chapter) => {
+                    if (chapter.filePath === null) {
+                        return false;
+                    }
+                    if (isOfflineChapter(chapter.id) || isOfflinePath(chapter.filePath)) {
+                        return false;
+                    }
+                    if (options.storage === undefined) {
+                        return true;
+                    }
+                    const stored = db.getChapterLocation(chapter.id);
+                    if (stored?.volumeId !== null && stored?.volumeId !== undefined) {
+                        const currentOwner = options.storage.volumeContaining(currentDirectory);
+                        if (currentOwner !== null && stored.volumeId !== currentOwner.id) {
+                            return false;
+                        }
+                    }
+                    return isInsideDirectory(chapter.filePath, currentDirectory, options.platform);
+                },
                 platform: options.platform,
                 currentDirectory,
                 newDirectory: chosen,

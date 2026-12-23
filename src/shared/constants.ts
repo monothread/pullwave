@@ -80,6 +80,7 @@ export const IPC = {
     storageRenameVolume: 'storage:rename-volume',
     storageSetDefault: 'storage:set-default',
     storageReconnectVolume: 'storage:reconnect-volume',
+    storageMigrateVolume: 'storage:migrate-volume',
     storageRemoveVolume: 'storage:remove-volume',
     storageOpenFolder: 'storage:open-folder',
     storageImportVolume: 'storage:import-volume',
@@ -259,6 +260,7 @@ export const IPC = {
     eventProgramUpdate: 'event:program-update',
     eventJobRemoved: 'event:job-removed',
     eventStorageMoveProgress: 'event:storage-move-progress',
+    eventStorageMigrateProgress: 'event:storage-migrate-progress',
     eventStorageChanged: 'event:storage-changed',
     eventHistoryChanged: 'event:history-changed',
     eventAppUpdateState: 'event:app-update-state'

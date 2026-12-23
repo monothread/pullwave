@@ -5,6 +5,7 @@ import {
     type StorageAddFailure,
     type StorageImportResult,
     type StorageItemSummary,
+    type StorageMigrateFailure,
     type StorageMoveFailure,
     type StorageReconnectFailure,
     type StorageRemoveResponse,
@@ -12,6 +13,7 @@ import {
     type StorageVolumeInfo
 } from '@shared/storage';
 import { useTranslator } from '../i18n/useTranslator';
+import { useAppStore } from '../store/appStore';
 import { useStorageStore } from '../store/storageStore';
 import { ConfirmButton } from './ConfirmButton';
 import { formatBytes } from './jobStatus';
@@ -52,6 +54,19 @@ const MOVE_ERRORS: Record<StorageMoveFailure, MessageKey> = {
     busy: 'storage.error.busy',
     'no-space': 'storage.error.noSpace',
     conflict: 'storage.error.conflict',
+    failed: 'storage.error.failed'
+};
+
+const MIGRATE_ERRORS: Record<Exclude<StorageMigrateFailure, 'cancelled'>, MessageKey> = {
+    'not-found': 'storage.error.notFound',
+    offline: 'storage.error.targetOffline',
+    busy: 'storage.error.busy',
+    same: 'storage.error.sameFolder',
+    inside: 'storage.error.insideFolder',
+    overlap: 'storage.error.overlap',
+    conflict: 'storage.error.conflict',
+    'not-writable': 'storage.error.notWritable',
+    'no-space': 'storage.error.noSpace',
     failed: 'storage.error.failed'
 };
 
@@ -241,6 +256,12 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
     const moveProgress = useStorageStore((state) => {
         return state.moveProgress;
     });
+    const migrateProgress = useStorageStore((state) => {
+        return state.migrateProgress[scope];
+    });
+    const refreshSettings = useAppStore((state) => {
+        return state.refreshSettings;
+    });
     const refresh = useStorageStore((state) => {
         return state.refresh;
     });
@@ -261,6 +282,9 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
     });
     const reconnectVolume = useStorageStore((state) => {
         return state.reconnectVolume;
+    });
+    const migrateVolume = useStorageStore((state) => {
+        return state.migrateVolume;
     });
     const removeVolume = useStorageStore((state) => {
         return state.removeVolume;
@@ -324,8 +348,10 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
     }, [volumes]);
 
     const activeProgress = moveProgress !== null && moveProgress.section === scope ? moveProgress : null;
-    const isWorking = busy || activeProgress !== null;
+    const activeMigrate = migrateProgress;
+    const isWorking = busy || activeProgress !== null || activeMigrate !== null;
     const progressPercent = activeProgress !== null && activeProgress.total > 0 ? clampPercent((activeProgress.done / activeProgress.total) * 100) : 0;
+    const migratePercent = activeMigrate !== null && activeMigrate.total > 0 ? clampPercent((activeMigrate.done / activeMigrate.total) * 100) : 0;
 
     async function handleAddVolume(): Promise<void> {
         setBusy(true);
@@ -402,6 +428,33 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
             }
             const reason = t(offlineReasonKey(updated?.offlineReason ?? volume.offlineReason));
             setNotice({ kind: 'error', text: t('storage.notice.stillOffline', { label: volume.label, reason }) });
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function handleMigrateVolume(volume: StorageVolumeInfo): Promise<void> {
+        setBusy(true);
+        setNotice(null);
+        try {
+            const result = await migrateVolume(scope, volume.id);
+            if (!result.ok) {
+                if (result.reason !== 'cancelled') {
+                    setNotice({ kind: 'error', text: t(MIGRATE_ERRORS[result.reason]) });
+                }
+                return;
+            }
+            if (volume.isPrimary) {
+                await refreshSettings();
+            }
+            setNotice({
+                kind: 'ok',
+                text: t('storage.notice.migrated', {
+                    label: result.volume.label,
+                    destination: result.destination,
+                    files: result.files
+                })
+            });
         } finally {
             setBusy(false);
         }
@@ -607,6 +660,27 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                 </div>
             )}
 
+            {activeMigrate !== null && (
+                <div className="panel storage__progress" data-testid="storage-migrate-progress">
+                    <strong>
+                        {t('storage.migrate.running', {
+                            label: volumeLabelById.get(activeMigrate.volumeId) ?? activeMigrate.volumeId,
+                            done: activeMigrate.done,
+                            total: activeMigrate.total
+                        })}
+                    </strong>
+                    <div
+                        className="progress"
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={Math.max(1, activeMigrate.total)}
+                        aria-valuenow={activeMigrate.done}
+                    >
+                        <div className="progress__bar" style={{ width: `${migratePercent}%` }} />
+                    </div>
+                </div>
+            )}
+
             <div className="storage__volumes">
                 {volumes.map((volume) => {
                     const selected = activeVolume?.id === volume.id;
@@ -724,6 +798,17 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                                             }}
                                         >
                                             {t(scanKey)}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn--small"
+                                            disabled={isWorking}
+                                            data-testid={`storage-migrate-${volume.id}`}
+                                            onClick={() => {
+                                                void handleMigrateVolume(volume);
+                                            }}
+                                        >
+                                            {t('storage.action.migrate')}
                                         </button>
                                         <button
                                             type="button"

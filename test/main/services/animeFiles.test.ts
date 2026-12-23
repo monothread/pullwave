@@ -13,6 +13,8 @@ import {
     DEFAULT_ANIME_FOLDER,
     animeFolderOf,
     episodeDownloadDirectory,
+    relativeInsideDirectory,
+    stripWindowsExtendedPrefix,
     foldersWithoutOthers,
     SEASON_FOLDER_PREFIX,
     seasonDownloadDirectory,
@@ -444,5 +446,20 @@ describe('foldersWithoutOthers on Windows', () => {
                 'win32'
             )
         ).toEqual(['D:\\Anime\\Bleach']);
+    });
+});
+
+describe('stripWindowsExtendedPrefix and relativeInsideDirectory', () => {
+    it('strips extended-length and mixed-case UNC prefixes on Windows', () => {
+        expect(stripWindowsExtendedPrefix('\\\\?\\D:\\Anime\\Show')).toBe('D:\\Anime\\Show');
+        expect(stripWindowsExtendedPrefix('\\\\?\\UNC\\srv\\share\\Anime')).toBe('\\\\srv\\share\\Anime');
+        expect(stripWindowsExtendedPrefix('\\\\?\\Unc\\srv\\share\\Anime')).toBe('\\\\srv\\share\\Anime');
+    });
+
+    it('computes relative paths safely across extended-length prefixes on Windows', () => {
+        expect(relativeInsideDirectory('\\\\?\\D:\\Anime\\One Piece\\Ch 1.cbz', 'D:\\Anime', 'win32')).toBe('One Piece\\Ch 1.cbz');
+        expect(relativeInsideDirectory('\\\\?\\Unc\\srv\\share\\Manga\\Ch 1.cbz', '\\\\srv\\share\\Manga', 'win32')).toBe('Ch 1.cbz');
+        expect(relativeInsideDirectory('E:\\Other\\Ch 1.cbz', 'D:\\Anime', 'win32')).toBeNull();
+        expect(relativeInsideDirectory('/media/anime/Show/ep.mp4', '/media/anime', 'linux')).toBe('Show/ep.mp4');
     });
 });

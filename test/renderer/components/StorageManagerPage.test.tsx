@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { StorageSnapshot } from '@shared/storage';
 import { StorageManagerPage } from '@renderer/components/StorageManagerPage';
+import { useAppStore } from '@renderer/store/appStore';
 import { useStorageStore } from '@renderer/store/storageStore';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 
@@ -90,6 +91,7 @@ beforeEach(() => {
             manga: { volumes: [], items: [], loading: false, loaded: false, selectedVolumeId: null }
         },
         moveProgress: null,
+        migrateProgress: { anime: null, manga: null },
         listenersAttached: false
     });
     mock.api.storage.list.mockImplementation(async (section) => {
@@ -332,5 +334,131 @@ describe('StorageManagerPage', () => {
         });
         expect(screen.queryByTestId('storage-check-usb-1')).not.toBeInTheDocument();
         expect(screen.queryByTestId('storage-reconnect-usb-1')).not.toBeInTheDocument();
+    });
+
+    it('shows MIGRATE FOLDER only on online cards, refreshes settings when migrating primary, and displays progress and errors', async () => {
+        const user = userEvent.setup();
+        const refreshSettings = vi.fn(async () => {
+            return;
+        });
+        useAppStore.setState({ refreshSettings });
+        mock.api.storage.migrateVolume.mockResolvedValueOnce({
+            ok: true,
+            section: 'anime',
+            volume: { ...ANIME_SNAPSHOT.volumes[0]!, rootPath: '/new/primary' },
+            count: 1,
+            files: 2,
+            destination: '/new/primary'
+        });
+
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-migrate-primary')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('storage-migrate-usb-1')).not.toBeInTheDocument();
+
+        await user.click(screen.getByTestId('storage-migrate-primary'));
+        await waitFor(() => {
+            expect(mock.api.storage.migrateVolume).toHaveBeenCalledWith('anime', 'primary');
+        });
+        expect(refreshSettings).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('storage-notice')).toHaveTextContent('Migrated disk "Primary Library" to "/new/primary" (2 files).');
+
+        mock.api.storage.migrateVolume.mockResolvedValueOnce({ ok: false, reason: 'inside' });
+        await user.click(screen.getByTestId('storage-migrate-primary'));
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-notice')).toHaveTextContent('Choose a folder outside the current disk location.');
+        });
+        expect(refreshSettings).toHaveBeenCalledTimes(1);
+
+        useStorageStore.setState({
+            migrateProgress: { anime: { section: 'anime', volumeId: 'primary', done: 1, total: 4 }, manga: null }
+        });
+        const progressBar = await screen.findByTestId('storage-migrate-progress');
+        expect(progressBar).toHaveTextContent('Migrating "Primary Library" (1/4)…');
+        const bar = within(progressBar).getByRole('progressbar');
+        expect(bar).toHaveAttribute('aria-valuemin', '0');
+        expect(bar).toHaveAttribute('aria-valuemax', '4');
+        expect(bar).toHaveAttribute('aria-valuenow', '1');
+        expect(screen.getByTestId('storage-migrate-primary')).toBeDisabled();
+    });
+
+    it('keeps no notice on cancelled migration and does not refresh settings when migrating a secondary disk', async () => {
+        const user = userEvent.setup();
+        const refreshSettings = vi.fn(async () => {
+            return;
+        });
+        useAppStore.setState({ refreshSettings });
+        const onlineSnapshot: StorageSnapshot = {
+            section: 'anime',
+            volumes: [
+                ANIME_SNAPSHOT.volumes[0]!,
+                { ...ANIME_SNAPSHOT.volumes[1]!, online: true, offlineReason: null, totalBytes: 1000, freeBytes: 500 }
+            ],
+            items: [ANIME_SNAPSHOT.items[0]!]
+        };
+        mock.api.storage.list.mockResolvedValue(onlineSnapshot);
+        mock.api.storage.migrateVolume
+            .mockResolvedValueOnce({ ok: false, reason: 'cancelled' })
+            .mockResolvedValueOnce({
+                ok: true,
+                section: 'anime',
+                volume: { ...onlineSnapshot.volumes[1]!, rootPath: '/new/usb' },
+                count: 0,
+                files: 0,
+                destination: '/new/usb'
+            });
+
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-migrate-usb-1')).toBeInTheDocument();
+        });
+
+        await user.click(screen.getByTestId('storage-migrate-usb-1'));
+        await waitFor(() => {
+            expect(mock.api.storage.migrateVolume).toHaveBeenCalledTimes(1);
+        });
+        expect(screen.queryByTestId('storage-notice')).not.toBeInTheDocument();
+
+        await user.click(screen.getByTestId('storage-migrate-usb-1'));
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-notice')).toHaveTextContent('Migrated disk "USB Stick" to "/new/usb" (0 files).');
+        });
+        expect(refreshSettings).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['not-found', 'The item or disk was not found.'],
+        ['offline', 'The destination disk is offline.'],
+        ['busy', 'Wait for active downloads or moves to finish first.'],
+        ['same', 'Choose a different folder from the current disk location.'],
+        ['overlap', 'This folder overlaps an existing library volume.'],
+        ['conflict', 'A file with the same name already exists on the destination disk.'],
+        ['not-writable', 'This folder is not writable.'],
+        ['no-space', 'Not enough free space on the destination disk.'],
+        ['failed', 'The storage operation failed.']
+    ] as const)('displays error notice for migrate failure %s', async (reason, expectedText) => {
+        const user = userEvent.setup();
+        mock.api.storage.migrateVolume.mockResolvedValueOnce({ ok: false, reason });
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-migrate-primary')).toBeInTheDocument();
+        });
+        await user.click(screen.getByTestId('storage-migrate-primary'));
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-notice')).toHaveTextContent(expectedText);
+        });
+    });
+
+    it('does not disable anime controls when manga migration is active', async () => {
+        useStorageStore.setState({
+            migrateProgress: { anime: null, manga: { section: 'manga', volumeId: 'primary', done: 1, total: 2 } }
+        });
+        render(<StorageManagerPage scope="anime" onBack={vi.fn()} />);
+        await waitFor(() => {
+            expect(screen.getByTestId('storage-migrate-primary')).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('storage-migrate-primary')).toBeEnabled();
+        expect(screen.queryByTestId('storage-migrate-progress')).not.toBeInTheDocument();
     });
 });

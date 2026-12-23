@@ -143,12 +143,12 @@ for (const theme of THEMES) {
             await expect(page.getByLabel('Anime quality', { exact: true })).toHaveCount(0);
             const browse = await library.getByRole('button', { name: 'BROWSE' }).boundingBox();
             expect(Math.abs(Math.round(browse?.y ?? -1) - folder.y)).toBeLessThanOrEqual(1);
-            const migrate = await library.getByRole('button', { name: 'MIGRATE FOLDER' }).boundingBox();
-            expect(Math.round(migrate?.x ?? -1)).toBe(folder.x);
-            expect(Math.round(migrate?.y ?? -1)).toBeGreaterThan(folder.y + folder.height);
+            const manage = await library.getByTestId('anime-manage-storage').boundingBox();
+            expect(Math.round(manage?.x ?? -1)).toBe(folder.x);
+            expect(Math.round(manage?.y ?? -1)).toBeGreaterThan(folder.y + folder.height);
             const check = await library.getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' }).boundingBox();
             expect(Math.round(check?.x ?? -1)).toBe(folder.x);
-            expect(Math.round(check?.y ?? -1)).toBeGreaterThan(Math.round(migrate?.y ?? -1));
+            expect(Math.round(check?.y ?? -1)).toBeGreaterThan(Math.round(manage?.y ?? -1));
         });
 
         test('the button of a history entry keeps its size however long the title is', async () => {

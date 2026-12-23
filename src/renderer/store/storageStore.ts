@@ -3,6 +3,8 @@ import type {
     StorageAddResponse,
     StorageImportResult,
     StorageItemSummary,
+    StorageMigrateProgress,
+    StorageMigrateResponse,
     StorageMoveProgress,
     StorageMoveResponse,
     StoragePurgeItemResponse,
@@ -33,6 +35,7 @@ const EMPTY_SECTION: StorageSectionState = {
 export interface StorageState {
     bySection: Record<StorageSection, StorageSectionState>;
     moveProgress: StorageMoveProgress | null;
+    migrateProgress: Record<StorageSection, StorageMigrateProgress | null>;
     listenersAttached: boolean;
     refresh: (section: StorageSection) => Promise<void>;
     attachListeners: () => void;
@@ -41,6 +44,7 @@ export interface StorageState {
     renameVolume: (section: StorageSection, volumeId: string, label: string) => Promise<StorageRenameResponse>;
     setDefaultVolume: (section: StorageSection, volumeId: string) => Promise<StorageSetDefaultResponse>;
     reconnectVolume: (section: StorageSection, volumeId: string) => Promise<StorageReconnectResponse>;
+    migrateVolume: (section: StorageSection, volumeId: string) => Promise<StorageMigrateResponse>;
     removeVolume: (section: StorageSection, volumeId: string, purgeItems: boolean) => Promise<StorageRemoveResponse>;
     openVolumeFolder: (section: StorageSection, volumeId: string) => Promise<void>;
     importFromVolume: (section: StorageSection, volumeId: string) => Promise<StorageImportResult>;
@@ -51,6 +55,7 @@ export interface StorageState {
 export const useStorageStore = create<StorageState>((set, get) => {
     const refreshSeq: Record<StorageSection, number> = { anime: 0, manga: 0 };
     const suppressNextEvent: Record<StorageSection, number> = { anime: 0, manga: 0 };
+    const missedEvent: Record<StorageSection, boolean> = { anime: false, manga: false };
 
     const updateSection = (section: StorageSection, patch: Partial<StorageSectionState>): void => {
         set((state) => {
@@ -69,15 +74,23 @@ export const useStorageStore = create<StorageState>((set, get) => {
         onSuccess?: (result: T) => void
     ): Promise<T> => {
         suppressNextEvent[section] += 1;
+        let succeeded = false;
         try {
             const result = await action();
             if (result.ok) {
+                succeeded = true;
                 onSuccess?.(result);
                 await get().refresh(section);
             }
             return result;
         } finally {
             suppressNextEvent[section] = Math.max(0, suppressNextEvent[section] - 1);
+            if (!succeeded && suppressNextEvent[section] === 0 && missedEvent[section]) {
+                missedEvent[section] = false;
+                void get().refresh(section);
+            } else if (succeeded && suppressNextEvent[section] === 0) {
+                missedEvent[section] = false;
+            }
         }
     };
 
@@ -87,6 +100,7 @@ export const useStorageStore = create<StorageState>((set, get) => {
             manga: { ...EMPTY_SECTION }
         },
         moveProgress: null,
+        migrateProgress: { anime: null, manga: null },
         listenersAttached: false,
 
         refresh: async (section) => {
@@ -126,18 +140,33 @@ export const useStorageStore = create<StorageState>((set, get) => {
             window.api.storage.onMoveProgress((progress) => {
                 set({ moveProgress: progress });
             });
+            window.api.storage.onMigrateProgress((progress) => {
+                set((state) => {
+                    return {
+                        migrateProgress: {
+                            ...state.migrateProgress,
+                            [progress.section]: progress
+                        }
+                    };
+                });
+            });
             window.api.storage.onChanged((section) => {
                 if (section === 'anime' || section === 'manga') {
                     if (suppressNextEvent[section] > 0) {
+                        missedEvent[section] = true;
                         return;
                     }
                     void get().refresh(section);
                     return;
                 }
-                if (suppressNextEvent.anime === 0) {
+                if (suppressNextEvent.anime > 0) {
+                    missedEvent.anime = true;
+                } else {
                     void get().refresh('anime');
                 }
-                if (suppressNextEvent.manga === 0) {
+                if (suppressNextEvent.manga > 0) {
+                    missedEvent.manga = true;
+                } else {
                     void get().refresh('manga');
                 }
             });
@@ -177,6 +206,23 @@ export const useStorageStore = create<StorageState>((set, get) => {
             return runMutation(section, () => {
                 return window.api.storage.reconnectVolume(section, volumeId);
             });
+        },
+
+        migrateVolume: async (section, volumeId) => {
+            try {
+                return await runMutation(section, () => {
+                    return window.api.storage.migrateVolume(section, volumeId);
+                });
+            } finally {
+                set((state) => {
+                    return {
+                        migrateProgress: {
+                            ...state.migrateProgress,
+                            [section]: null
+                        }
+                    };
+                });
+            }
         },
 
         removeVolume: async (section, volumeId, purgeItems) => {

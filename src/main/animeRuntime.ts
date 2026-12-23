@@ -31,7 +31,7 @@ import { probeAniCli } from './services/aniUpdateProbe';
 import type { MediaSource } from './services/mediaProtocol';
 import { createStreamHandler, resolveOriginHeader, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
 import { isSameFile, moveFilesVideoLast, removeDownloadLeftovers, removeFiles } from './services/partialFiles';
-import type { StorageManager } from './services/storage/storageManager';
+import { createStorageFallbackAdapters, type StorageManager } from './services/storage/storageManager';
 import { refreshEpisodeMetadata } from './services/episodeMetadata';
 import { importLibrary } from './services/libraryImport';
 import { scanLibraryFolder, type ScanFileSystem } from './services/libraryScan';
@@ -337,6 +337,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         baseDirectory: defaultAnimeBase,
         canWriteTo: canWriteAnimePath,
         isVolumeOffline: isOfflinePath,
+        ...createStorageFallbackAdapters(options.storage),
         resolveLocation: (filePath) => {
             return options.storage?.locationOfPath(filePath) ?? null;
         },

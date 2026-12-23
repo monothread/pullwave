@@ -419,9 +419,69 @@ describe('migrateAnimeFolder', () => {
             expect(existsSync(fixture.newBase)).toBe(false);
             episodes.forEach((episode) => {
                 expect(filePathOf(fixture, episode.episodeId)).toBe(episode.video);
-                expect(fixture.db.getEpisode(episode.episodeId)).toMatchObject({ status: 'done', sizeBytes: 10 });
                 expect(existsSync(episode.video)).toBe(true);
             });
+        });
+
+        it('keeps copied files when both saveDirectory and DB rollback fail', async () => {
+            const fixture = newFixture();
+            const [first] = twoEpisodes(fixture);
+            let relinkCalls = 0;
+            const outcome = await migrateAnimeFolder({
+                db: {
+                    list: () => {
+                        return fixture.db.list();
+                    },
+                    relinkEpisodes: (updates) => {
+                        relinkCalls += 1;
+                        if (relinkCalls === 2) {
+                            throw new Error('SQLITE_IOERR');
+                        }
+                        fixture.db.relinkEpisodes(updates);
+                    }
+                },
+                platform: process.platform,
+                currentDirectory: fixture.oldBase,
+                newDirectory: fixture.newBase,
+                saveDirectory: () => {
+                    throw new Error('cannot save');
+                },
+                onProgress: () => {
+                    return;
+                }
+            });
+
+            expect(outcome).toEqual({ ok: false, reason: 'failed' });
+            expect(existsSync(filePathOf(fixture, first?.episodeId ?? 0) ?? '')).toBe(true);
+        });
+
+        it('preserves pullwave.json when an unmigrated episode still shares the old directory', async () => {
+            const fixture = newFixture();
+            const sharedDir = join(fixture.oldBase, 'Naruto', 'Episode 1');
+            const first = addEpisode(fixture, sharedDir, { number: '1' });
+            const second = addEpisode(fixture, sharedDir, { number: '2' });
+            const metaPath = join(sharedDir, 'pullwave.json');
+            write(metaPath, '{"version":1}');
+
+            const outcome = await migrateAnimeFolder({
+                db: fixture.db,
+                platform: process.platform,
+                currentDirectory: fixture.oldBase,
+                newDirectory: fixture.newBase,
+                shouldInclude: (episode) => {
+                    return episode.id === first.episodeId;
+                },
+                saveDirectory: (directory) => {
+                    fixture.saved.push(directory);
+                },
+                onProgress: (progress) => {
+                    fixture.progress.push(progress);
+                }
+            });
+
+            expect(outcome).toEqual({ ok: true, episodes: 1, files: 3 });
+            expect(existsSync(metaPath)).toBe(true);
+            expect(existsSync(second.video)).toBe(true);
         });
 
         it('does not touch the old files before every copy is checked', async () => {

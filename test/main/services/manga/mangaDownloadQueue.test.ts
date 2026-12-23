@@ -2294,3 +2294,258 @@ describe('MangaDownloadQueue automatic retries for new chapters', () => {
         expect(queue.list()).toEqual([]);
     });
 });
+
+describe('MangaDownloadQueue automatic disk fallback', () => {
+    it('switches proactively before downloading when ensureSpace chooses a fallback volume', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const ensureSpace = vi.fn(async () => {
+            return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+        });
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            ensureSpace,
+            fallbackVolume: vi.fn(async () => {
+                return null;
+            }),
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue(request([chapter(1)]));
+        await flush();
+
+        expect(ensureSpace).toHaveBeenCalledWith('/mnt/disk-1/One Piece/Chapter 1.cbz', new Set());
+        expect(downloads).toHaveLength(1);
+        expect(downloads[0]?.options.outputPath).toBe('/mnt/disk-2/One Piece/Chapter 1.cbz');
+    });
+
+    it('falls back reactively on ENOSPC DISK error, ignores existing manga folder on full disk, and retries on disk 2', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const removedPaths: string[] = [];
+        const manga = db.upsertManga({ remoteId: 7, sourceId: 'src-a', title: 'One Piece', thumbnailUrl: null });
+        const ch1 = db.ensureChapter(manga.id, chapter(1));
+        db.ensureChapter(manga.id, chapter(2));
+        db.markDone(ch1.id, '/mnt/disk-1/One Piece/Chapter 1.cbz', 100, 1);
+        const fallbackVolume = vi.fn(async () => {
+            return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+        });
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            fallbackVolume,
+            ensureDirectory: vi.fn(),
+            pathExists: (path) => {
+                return path === '/mnt/disk-1/One Piece';
+            },
+            removePath: (path) => {
+                removedPaths.push(path);
+            },
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.downloadChapters(manga.id, [2]);
+        expect(downloads[0]?.options.outputPath).toBe('/mnt/disk-1/One Piece/Chapter 2.cbz');
+
+        downloads[0]?.finish({
+            status: 'error',
+            error: { code: 'DISK', message: 'Write failed', details: { operation: 'download', occurredAt: 1000, systemCode: 'EDQUOT' } }
+        });
+        await flush();
+
+        expect(fallbackVolume).toHaveBeenCalledWith('/mnt/disk-1/One Piece/Chapter 2.cbz', new Set(['primary']));
+        expect(removedPaths).toEqual([chapterWorkDirectory('/mnt/disk-1/One Piece/Chapter 2.cbz')]);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.outputPath).toBe('/mnt/disk-2/One Piece/Chapter 2.cbz');
+
+        downloads[1]?.finish({
+            status: 'done',
+            value: { filePath: '/mnt/disk-2/One Piece/Chapter 2.cbz', sizeBytes: 50, pageCount: 2, missingPages: [] }
+        });
+        await flush();
+        expect(db.findChapter(manga.id, 2)?.status).toBe('done');
+        expect(db.findChapter(manga.id, 2)?.filePath).toBe('/mnt/disk-2/One Piece/Chapter 2.cbz');
+    });
+
+    it('does not trigger fallback on non-space DISK errors such as permission denied', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const fallbackVolume = vi.fn(async () => {
+            return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+        });
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            fallbackVolume,
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue(request([chapter(1)]));
+        downloads[0]?.finish({
+            status: 'error',
+            error: { code: 'DISK', message: 'EACCES: permission denied' }
+        });
+        await flush();
+
+        expect(fallbackVolume).not.toHaveBeenCalled();
+        expect(downloads).toHaveLength(1);
+        expect(queue.list()[0]?.status).toBe('error');
+        expect(queue.list()[0]?.error).toEqual({ code: 'DISK', message: 'EACCES: permission denied' });
+    });
+
+    it('discards old partial work on disk 1 when a paused chapter switches proactively in launch', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const removedPaths: string[] = [];
+        const manga = db.upsertManga({ remoteId: 7, sourceId: 'src-a', title: 'One Piece', thumbnailUrl: null });
+        const ch = db.ensureChapter(manga.id, chapter(1));
+        db.markDownloading(ch.id, '/mnt/disk-1/One Piece/Chapter 1.cbz');
+        db.markPaused(ch.id);
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            ensureSpace: async () => {
+                return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+            },
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: (path) => {
+                removedPaths.push(path);
+            },
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.restore();
+        queue.resume(ch.id);
+        await flush();
+
+        expect(removedPaths).toEqual([chapterWorkDirectory('/mnt/disk-1/One Piece/Chapter 1.cbz')]);
+        expect(downloads[0]?.options.outputPath).toBe('/mnt/disk-2/One Piece/Chapter 1.cbz');
+    });
+});

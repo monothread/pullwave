@@ -8,6 +8,7 @@ import { UNSUPPORTED_STATUS, useAnimeStore } from '@renderer/store/animeStore';
 import { INITIAL_APP_UPDATE, useAppStore } from '@renderer/store/appStore';
 import { useMangaStore } from '@renderer/store/mangaStore';
 import { useProgramsStore } from '@renderer/store/programsStore';
+import { useStorageStore } from '@renderer/store/storageStore';
 import { useUiPrefsStore } from '@renderer/store/uiPrefsStore';
 import { makeAnime, makeEpisode, makeStatus } from '../../helpers/animeFixtures';
 import { makeChapterRecord, makeLibraryManga, makeMangaStatus, makeSource } from '../../helpers/mangaFixtures';
@@ -20,6 +21,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     mock = installMockApi();
     useAnimeStore.setState({ status: UNSUPPORTED_STATUS, library: [], migration: null });
+    useStorageStore.setState({ migrateProgress: { anime: null, manga: null } });
     useAppStore.setState({ ...initial, settings: DEFAULT_SETTINGS, notice: null, appUpdate: INITIAL_APP_UPDATE, traySupport: null, browsers: null });
     useProgramsStore.setState({ status: makeProgramsStatus(), updates: {}, versions: null, checking: false, working: {}, results: {} });
 });
@@ -1306,11 +1308,11 @@ describe('SettingsPanel anime section', () => {
             expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, animeDownloadDir: '/picked/anime' });
         });
 
-        it('has the MIGRATE FOLDER button, with what it does as a visible hint', () => {
+        it('has the MANAGE DISKS & STORAGE button, with what it does as a visible hint, and no inline MIGRATE FOLDER button', () => {
             render(<SettingsPanel scope="anime" />);
-            const button = screen.getByRole('button', { name: 'MIGRATE FOLDER' });
-            expect(button).toBeEnabled();
-            expect(screen.getByText('Choose a new folder: the app copies all the anime there, checks the copies and then removes the old files')).toHaveClass('field__hint');
+            expect(screen.getByTestId('anime-manage-storage')).toBeEnabled();
+            expect(screen.queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
+            expect(screen.getByText('Add extra drives or folders for anime, scan existing folders, migrate any disk folder, or move anime between disks.')).toHaveClass('field__hint');
         });
 
         it('has the button that checks the downloaded episodes, with what it does as a visible hint', () => {
@@ -1349,11 +1351,24 @@ describe('SettingsPanel anime section', () => {
             expect(screen.getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' })).toBeDisabled();
         });
 
+        it('disables anime checks only when anime storage migration is active, not manga', () => {
+            useAnimeStore.setState({ checkingAudio: false, migration: null });
+            useStorageStore.setState({ migrateProgress: { anime: { section: 'anime', volumeId: 'primary', done: 1, total: 2 }, manga: null } });
+            const { rerender } = render(<SettingsPanel scope="anime" />);
+            expect(screen.getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' })).toBeDisabled();
+
+            act(() => {
+                useStorageStore.setState({ migrateProgress: { anime: null, manga: { section: 'manga', volumeId: 'primary', done: 1, total: 2 } } });
+            });
+            rerender(<SettingsPanel scope="anime" />);
+            expect(screen.getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' })).toBeEnabled();
+        });
+
         it('leaves the folder free to edit while the library is empty', () => {
             render(<SettingsPanel scope="anime" />);
             expect(screen.getByLabelText('Anime download folder')).toBeEnabled();
             expect(screen.getByRole('button', { name: 'BROWSE' })).toBeEnabled();
-            expect(screen.queryByText('With anime in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).not.toBeInTheDocument();
+            expect(screen.queryByText('With anime in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).not.toBeInTheDocument();
         });
 
         describe('with anime in the library', () => {
@@ -1362,83 +1377,24 @@ describe('SettingsPanel anime section', () => {
                 useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeDownloadDir: '/media/anime' } });
             });
 
-            it('fixes the folder: it cannot be typed nor browsed, and the hint says to use MIGRATE FOLDER', () => {
+            it('fixes the folder: it cannot be typed nor browsed, and the hint says to use MIGRATE FOLDER inside MANAGE DISKS & STORAGE', () => {
                 render(<SettingsPanel scope="anime" />);
                 expect(screen.getByLabelText('Anime download folder')).toBeDisabled();
                 expect(screen.getByLabelText('Anime download folder')).toHaveValue('/media/anime');
                 expect(screen.getByRole('button', { name: 'BROWSE' })).toBeDisabled();
-                expect(screen.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).toBeInTheDocument();
-                expect(screen.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
+                expect(screen.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).toBeInTheDocument();
+                expect(screen.getByTestId('anime-manage-storage')).toBeEnabled();
+                expect(screen.queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
             });
 
             it('keeps the hint out of the row of the folder, so BROWSE lines up with the field and not with the hint', () => {
                 render(<SettingsPanel scope="anime" />);
                 const row = screen.getByRole('button', { name: 'BROWSE' }).closest<HTMLElement>('.field-row')!;
                 expect(within(row).getByLabelText('Anime download folder')).toBeInTheDocument();
-                const hint = screen.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.');
+                const hint = screen.getByText('With anime in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.');
                 expect(hint).toHaveClass('field__hint');
                 expect(row).not.toContainElement(hint);
                 expect(row.nextElementSibling).toBe(hint);
-            });
-
-            it('migrates, then shows and saves the new folder', async () => {
-                mock.api.migrateAnimeFolder.mockResolvedValue({ ok: true, episodes: 1, files: 2, destination: '/new/anime' });
-                render(<SettingsPanel scope="anime" />);
-                fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-                await flushPromises();
-
-                expect(mock.api.migrateAnimeFolder).toHaveBeenCalledTimes(1);
-                expect(screen.getByLabelText('Anime download folder')).toHaveValue('/new/anime');
-                expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, animeDownloadDir: '/new/anime' });
-                expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: 'MIGRATION DONE: 1 EPISODES MOVED TO /new/anime' });
-            });
-
-            it.each([
-                ['cancelled', null],
-                ['busy', 'A download or a migration is running. Wait for it to finish.'],
-                ['same', 'That is already the anime folder.'],
-                ['inside', 'Choose a folder that is not inside the current anime folder.'],
-                ['conflict', 'The new folder already has files where the anime would be copied. Choose another folder.'],
-                ['failed', 'The migration failed. What was copied was removed and nothing changed.']
-            ] as const)('keeps the folder when the migration answers %s', async (reason, message) => {
-                mock.api.migrateAnimeFolder.mockResolvedValue({ ok: false, reason });
-                render(<SettingsPanel scope="anime" />);
-                fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-                await flushPromises();
-                await advance(AUTOSAVE_DELAY_MS);
-
-                expect(screen.getByLabelText('Anime download folder')).toHaveValue('/media/anime');
-                expect(mock.api.saveSettings).not.toHaveBeenCalled();
-                expect(useAppStore.getState().notice).toEqual(message === null ? null : { kind: 'error', message });
-            });
-
-            it('shows how far the migration is and disables the button meanwhile', async () => {
-                let finish: (response: { ok: false; reason: 'cancelled' }) => void = () => {
-                    return;
-                };
-                mock.api.migrateAnimeFolder.mockReturnValue(
-                    new Promise((resolve) => {
-                        finish = resolve;
-                    })
-                );
-                mock.api.getAnimeStatus.mockResolvedValue(makeStatus());
-                mock.api.listAnimeLibrary.mockResolvedValue([makeAnime([makeEpisode({ id: 1, status: 'done' })])]);
-                await useAnimeStore.getState().init();
-                render(<SettingsPanel scope="anime" />);
-                fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-                await flushPromises();
-                expect(screen.getByRole('button', { name: 'MIGRATING 0/0…' })).toBeDisabled();
-
-                act(() => {
-                    mock.emitAnimeMigrationProgress({ done: 3, total: 8 });
-                });
-                expect(screen.getByRole('button', { name: 'MIGRATING 3/8…' })).toBeDisabled();
-
-                await act(async () => {
-                    finish({ ok: false, reason: 'cancelled' });
-                    await vi.advanceTimersByTimeAsync(0);
-                });
-                expect(screen.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
             });
         });
 
@@ -1740,40 +1696,19 @@ describe('SettingsPanel manga section', () => {
         });
     });
 
-    it('migrates the folder of the mangas from the settings, and shows the new folder when it worked', async () => {
-        mock.api.manga.migrateFolder.mockResolvedValue({ ok: true, chapters: 2, files: 2, destination: '/mnt/manga' });
+    it('has the MANAGE DISKS & STORAGE button for manga, and no inline MIGRATE FOLDER button', () => {
         render(<SettingsPanel scope="manga" />);
-        expect(screen.getByText(/Moves the downloaded chapters to another folder/)).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-        await flushPromises();
-        expect(mock.api.manga.migrateFolder).toHaveBeenCalledTimes(1);
-        expect(screen.getByLabelText('Manga folder')).toHaveValue('/mnt/manga');
-        expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, mangaDirectory: '/mnt/manga' });
-    });
-
-    it('leaves the folder as it is when the migration did not happen', async () => {
-        mock.api.manga.migrateFolder.mockResolvedValue({ ok: false, reason: 'conflict' });
-        render(<SettingsPanel scope="manga" />);
-        fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-        await flushPromises();
-        expect(screen.getByLabelText('Manga folder')).toHaveValue('');
-        expect(mock.api.saveSettings).not.toHaveBeenCalled();
-    });
-
-    it('shows how far the migration is and cannot be started twice', () => {
-        useMangaStore.setState({ migration: { done: 3, total: 10 } });
-        render(<SettingsPanel scope="manga" />);
-        const button = screen.getByRole('button', { name: 'MOVING… 3/10' });
-        expect(button).toBeDisabled();
-        useMangaStore.setState({ migration: null });
+        expect(screen.getByTestId('manga-manage-storage')).toBeEnabled();
+        expect(screen.queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
+        expect(screen.getByText('Add extra drives or folders for manga, scan existing folders, migrate any disk folder, or move manga between disks.')).toHaveClass('field__hint');
     });
 
     it('leaves the manga folder free to edit while the library is empty', () => {
         render(<SettingsPanel scope="manga" />);
         expect(screen.getByLabelText('Manga folder')).toBeEnabled();
         expect(screen.getByRole('button', { name: 'BROWSE' })).toBeEnabled();
-        expect(screen.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
-        expect(screen.queryByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).not.toBeInTheDocument();
+        expect(screen.getByTestId('manga-manage-storage')).toBeEnabled();
+        expect(screen.queryByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).not.toBeInTheDocument();
     });
 
     describe('with mangas in the library', () => {
@@ -1786,20 +1721,21 @@ describe('SettingsPanel manga section', () => {
             useMangaStore.setState({ library: [] });
         });
 
-        it('fixes the folder: it cannot be typed nor browsed, and the hint says to use MIGRATE FOLDER', () => {
+        it('fixes the folder: it cannot be typed nor browsed, and the hint says to use MIGRATE FOLDER inside MANAGE DISKS & STORAGE', () => {
             render(<SettingsPanel scope="manga" />);
             expect(screen.getByLabelText('Manga folder')).toBeDisabled();
             expect(screen.getByLabelText('Manga folder')).toHaveValue('/media/manga');
             expect(screen.getByRole('button', { name: 'BROWSE' })).toBeDisabled();
-            expect(screen.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
+            expect(screen.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).toBeInTheDocument();
+            expect(screen.getByTestId('manga-manage-storage')).toBeEnabled();
+            expect(screen.queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
         });
 
         it('keeps the hint out of the row of the folder, so BROWSE lines up with the field and not with the hint', () => {
             render(<SettingsPanel scope="manga" />);
             const row = screen.getByRole('button', { name: 'BROWSE' }).closest<HTMLElement>('.field-row')!;
             expect(within(row).getByLabelText('Manga folder')).toBeInTheDocument();
-            const hint = screen.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.');
+            const hint = screen.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.');
             expect(hint).toHaveClass('field__hint');
             expect(row).not.toContainElement(hint);
             expect(row.nextElementSibling).toBe(hint);
@@ -1810,17 +1746,6 @@ describe('SettingsPanel manga section', () => {
             fireEvent.click(screen.getByRole('button', { name: 'BROWSE' }));
             expect(mock.api.chooseDirectory).not.toHaveBeenCalled();
             expect(mock.api.saveSettings).not.toHaveBeenCalled();
-        });
-
-        it('still migrates, then shows and saves the new folder', async () => {
-            mock.api.manga.migrateFolder.mockResolvedValue({ ok: true, chapters: 1, files: 1, destination: '/mnt/new-manga' });
-            render(<SettingsPanel scope="manga" />);
-            fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
-            await flushPromises();
-            expect(mock.api.manga.migrateFolder).toHaveBeenCalledTimes(1);
-            expect(screen.getByLabelText('Manga folder')).toHaveValue('/mnt/new-manga');
-            expect(screen.getByLabelText('Manga folder')).toBeDisabled();
-            expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, mangaDirectory: '/mnt/new-manga' });
         });
 
         it('frees the folder again when the library is emptied', () => {
@@ -2080,27 +2005,30 @@ describe('SettingsPanel disk space', () => {
             mock.api.getAnimeStatus.mockResolvedValue(makeStatus());
             mock.api.listAnimeLibrary.mockResolvedValue([makeAnime([makeEpisode({ id: 1, status: 'done' })])]);
             await useAnimeStore.getState().init();
-            render(<SettingsPanel scope="anime" />);
+            const { rerender } = render(<SettingsPanel scope="anime" />);
             await flushPromises();
             expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(1);
 
-            fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
+            act(() => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeDownloadDir: '/new/anime' } });
+            });
+            rerender(<SettingsPanel scope="anime" />);
             await flushPromises();
-            expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, animeDownloadDir: '/new/anime' });
-            expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(3);
+            expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(2);
             expect(mock.api.getDiskUsage).toHaveBeenLastCalledWith('anime');
         });
 
-        it('reads the manga disk after the migration, and again when the new folder is saved', async () => {
-            mock.api.manga.migrateFolder.mockResolvedValue({ ok: true, chapters: 1, files: 1, destination: '/mnt/new-manga' });
-            render(<SettingsPanel scope="manga" />);
+        it('reads the manga disk again when the manga folder changes', async () => {
+            const { rerender } = render(<SettingsPanel scope="manga" />);
             await flushPromises();
             expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(1);
 
-            fireEvent.click(screen.getByRole('button', { name: 'MIGRATE FOLDER' }));
+            act(() => {
+                useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, mangaDirectory: '/mnt/new-manga' } });
+            });
+            rerender(<SettingsPanel scope="manga" />);
             await flushPromises();
-            expect(mock.api.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, mangaDirectory: '/mnt/new-manga' });
-            expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(3);
+            expect(mock.api.getDiskUsage).toHaveBeenCalledTimes(2);
             expect(mock.api.getDiskUsage).toHaveBeenLastCalledWith('manga');
         });
     });
@@ -2179,7 +2107,8 @@ describe('SettingsPanel order of the blocks', () => {
             return screen.getByText(title, { selector: 'legend' }).parentElement as HTMLElement;
         };
         expect(within(block('FOLDER & LIBRARY')).getByLabelText('Anime download folder')).toBeInTheDocument();
-        expect(within(block('FOLDER & LIBRARY')).getByRole('button', { name: 'MIGRATE FOLDER' })).toBeInTheDocument();
+        expect(within(block('FOLDER & LIBRARY')).getByTestId('anime-manage-storage')).toBeInTheDocument();
+        expect(within(block('FOLDER & LIBRARY')).queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
         expect(within(block('FOLDER & LIBRARY')).getByRole('button', { name: 'CHECK DOWNLOADED EPISODES' })).toBeInTheDocument();
         expect(within(block('DOWNLOADS')).getByLabelText('Anime subtitles')).toBeInTheDocument();
         expect(within(block('DOWNLOADS')).getByLabelText('Translate the subtitles of the episodes downloaded')).toBeInTheDocument();
@@ -2197,7 +2126,8 @@ describe('SettingsPanel order of the blocks', () => {
             return screen.getByText(title, { selector: 'legend' }).parentElement as HTMLElement;
         };
         expect(within(block('FOLDER & FORMAT')).getByLabelText('Manga folder')).toBeInTheDocument();
-        expect(within(block('FOLDER & FORMAT')).getByRole('button', { name: 'MIGRATE FOLDER' })).toBeInTheDocument();
+        expect(within(block('FOLDER & FORMAT')).getByTestId('manga-manage-storage')).toBeInTheDocument();
+        expect(within(block('FOLDER & FORMAT')).queryByRole('button', { name: 'MIGRATE FOLDER' })).not.toBeInTheDocument();
         expect(within(block('FOLDER & FORMAT')).getByLabelText('Format of each chapter')).toBeInTheDocument();
         expect(within(block('SOURCES')).getByLabelText('Show adult (+18) sources')).toBeInTheDocument();
         expect(within(block('SOURCES')).getByLabelText('Language of the sources')).toBeInTheDocument();

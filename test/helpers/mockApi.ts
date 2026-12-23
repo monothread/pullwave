@@ -16,7 +16,7 @@ import type { LogLine, LogSource } from '@shared/logs';
 import type { LibraryManga, MangaApi, MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MangaChapterTranslation, MangaTranslateStart, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MergeChooseResponse, MergeProbeResponse, MergeRun, MergeStartResponse } from '@shared/merge';
-import type { StorageApi, StorageMoveProgress, StorageSection } from '@shared/storage';
+import type { StorageApi, StorageMigrateProgress, StorageMoveProgress, StorageSection } from '@shared/storage';
 import type { ProgramInfo, ProgramResetResult, ProgramUpdateResult, ProgramVersions, ProgramsStatus } from '@shared/programs';
 import { PROGRAM_IDS, type ProgramId, type ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
@@ -85,7 +85,8 @@ export interface MockApiHandle {
     emitJobRemoved: (id: string) => void;
     emitHistoryChanged: () => void;
     emitStorageMoveProgress: (progress: StorageMoveProgress) => void;
-    emitStorageChanged: () => void;
+    emitStorageMigrateProgress: (progress: StorageMigrateProgress) => void;
+    emitStorageChanged: (section?: StorageSection) => void;
     emitAppUpdateState: (state: AppUpdateState) => void;
     emitAnimeJob: (job: AnimeJob) => void;
     emitAnimeQueueHeld: (held: boolean) => void;
@@ -124,6 +125,7 @@ export function createMockApi(): MockApiHandle {
     const convertListeners: Array<(run: ConvertRun) => void> = [];
     const mergeListeners: Array<(run: MergeRun) => void> = [];
     const storageMoveListeners: Array<(progress: StorageMoveProgress) => void> = [];
+    const storageMigrateListeners: Array<(progress: StorageMigrateProgress) => void> = [];
     const storageChangedListeners: Array<(section?: StorageSection) => void> = [];
     const logListeners: Array<{ source: LogSource; listener: (lines: LogLine[]) => void }> = [];
     const programUpdateListeners: Array<(state: ToolState) => void> = [];
@@ -551,6 +553,9 @@ export function createMockApi(): MockApiHandle {
         reconnectVolume: vi.fn(async () => {
             return { ok: false, reason: 'cancelled' };
         }),
+        migrateVolume: vi.fn(async () => {
+            return { ok: false, reason: 'cancelled' };
+        }),
         removeVolume: vi.fn(async () => {
             return { ok: false, reason: 'not-found' };
         }),
@@ -568,6 +573,9 @@ export function createMockApi(): MockApiHandle {
         }),
         onMoveProgress: vi.fn((listener: (progress: StorageMoveProgress) => void) => {
             return subscribe(storageMoveListeners, listener);
+        }),
+        onMigrateProgress: vi.fn((listener: (progress: StorageMigrateProgress) => void) => {
+            return subscribe(storageMigrateListeners, listener);
         }),
         onChanged: vi.fn((listener: (section?: StorageSection) => void) => {
             return subscribe(storageChangedListeners, listener);
@@ -1086,6 +1094,11 @@ export function createMockApi(): MockApiHandle {
         },
         emitStorageMoveProgress: (progress) => {
             storageMoveListeners.forEach((listener) => {
+                listener(progress);
+            });
+        },
+        emitStorageMigrateProgress: (progress) => {
+            storageMigrateListeners.forEach((listener) => {
                 listener(progress);
             });
         },

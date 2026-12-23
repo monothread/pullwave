@@ -88,6 +88,11 @@ function createHarness() {
     let nextAddMangaDir: string | null = secondManga;
     let nextReconnectAnimeDir: string | null = secondAnime;
     let nextReconnectMangaDir: string | null = secondManga;
+    let nextMigrateAnimeDir: string | null = null;
+    let nextMigrateMangaDir: string | null = null;
+    const savedPrimaryDirs: Array<{ section: 'anime' | 'manga'; directory: string }> = [];
+    let failSavePrimary: Error | null = null;
+    let onBeforeMigrateChoose: (() => void) | null = null;
 
     const anime = {
         db: animeDb,
@@ -154,6 +159,16 @@ function createHarness() {
         chooseReconnectFolder: async (section) => {
             return section === 'anime' ? nextReconnectAnimeDir : nextReconnectMangaDir;
         },
+        chooseMigrateFolder: async (section) => {
+            onBeforeMigrateChoose?.();
+            return section === 'anime' ? nextMigrateAnimeDir : nextMigrateMangaDir;
+        },
+        savePrimaryDirectory: (section, directory) => {
+            if (failSavePrimary !== null) {
+                throw failSavePrimary;
+            }
+            savedPrimaryDirs.push({ section, directory });
+        },
         openFolder: vi.fn(),
         send: (channel, payload) => {
             sent.push({ channel, payload });
@@ -187,7 +202,21 @@ function createHarness() {
             } else {
                 nextReconnectMangaDir = dir;
             }
-        }
+        },
+        setMigrateDir: (section: 'anime' | 'manga', dir: string | null) => {
+            if (section === 'anime') {
+                nextMigrateAnimeDir = dir;
+            } else {
+                nextMigrateMangaDir = dir;
+            }
+        },
+        setFailSavePrimary: (error: Error | null) => {
+            failSavePrimary = error;
+        },
+        setOnBeforeMigrateChoose: (fn: (() => void) | null) => {
+            onBeforeMigrateChoose = fn;
+        },
+        savedPrimaryDirs
     };
 }
 
@@ -495,5 +524,182 @@ describe('registerStorageHandlers', () => {
         expect(harness.sent.filter((event) => {
             return event.channel === IPC.eventAnimeLibrary;
         })).toHaveLength(2);
+    });
+
+    it('migrates a secondary anime volume, preserves its volumeId, removes the old marker, and emits progress', async () => {
+        const harness = createHarness();
+        await harness.ipc.invoke(IPC.storageAddVolume, 'anime', 'Disk Two');
+        const epDir = join(harness.secondAnime, 'Moved Show', 'Episode 1');
+        mkdirSync(epDir, { recursive: true });
+        const video = join(epDir, 'Moved Show Episode 1.mp4');
+        writeFileSync(video, 'video-bytes');
+
+        const anime = harness.animeDb.upsertAnime({ title: 'Moved Show', query: 'moved', searchIndex: 1 });
+        const ep = harness.animeDb.ensureEpisode(anime.id, '1');
+        harness.animeDb.markDone(ep.id, video, 11, harness.animeStorage.locationOfPath(video)!);
+
+        const destination = join(makeTempDir(), 'anime-disk-2-moved');
+        mkdirSync(destination, { recursive: true });
+        harness.setMigrateDir('anime', destination);
+        harness.sent.length = 0;
+
+        const result = await harness.ipc.invoke<{
+            ok: boolean;
+            volume?: { id: string; rootPath: string };
+            count?: number;
+            files?: number;
+            destination?: string;
+        }>(IPC.storageMigrateVolume, 'anime', 'disk-2');
+
+        expect(result.ok).toBe(true);
+        expect(result.volume?.id).toBe('disk-2');
+        expect(result.volume?.rootPath).toBe(destination);
+        expect(result.count).toBe(1);
+        expect(result.files).toBe(1);
+        expect(result.destination).toBe(destination);
+        expect(existsSync(join(destination, 'Moved Show', 'Episode 1', 'Moved Show Episode 1.mp4'))).toBe(true);
+        expect(existsSync(video)).toBe(false);
+        expect(existsSync(join(harness.secondAnime, STORAGE_MARKER_FILES.anime))).toBe(false);
+        const destMarker = JSON.parse(readFileSync(join(destination, STORAGE_MARKER_FILES.anime), 'utf-8')) as { volumeId: string };
+        expect(destMarker.volumeId).toBe('disk-2');
+        expect(harness.animeDb.getEpisodeLocation(ep.id)).toEqual({
+            animeId: anime.id,
+            episodeId: ep.id,
+            filePath: join(destination, 'Moved Show', 'Episode 1', 'Moved Show Episode 1.mp4'),
+            relativePath: join('Moved Show', 'Episode 1', 'Moved Show Episode 1.mp4'),
+            sizeBytes: 11,
+            volumeId: 'disk-2'
+        });
+        expect(harness.savedPrimaryDirs).toEqual([]);
+        expect(harness.sent).toEqual([
+            { channel: IPC.eventStorageMigrateProgress, payload: { section: 'anime', volumeId: 'disk-2', done: 0, total: 1 } },
+            { channel: IPC.eventStorageMigrateProgress, payload: { section: 'anime', volumeId: 'disk-2', done: 1, total: 1 } },
+            { channel: IPC.eventAnimeLibrary, payload: undefined },
+            { channel: IPC.eventStorageChanged, payload: 'anime' }
+        ]);
+        expect(harness.anime.handlers.refreshMetadata).toHaveBeenCalledWith(ep.id);
+        expect(harness.anime.queue.setFoldersMoving).toHaveBeenNthCalledWith(1, true);
+        expect(harness.anime.queue.setFoldersMoving).toHaveBeenLastCalledWith(false);
+    });
+
+    it('migrates a primary volume and persists savePrimaryDirectory, rolling back volume root, DB, and files if savePrimaryDirectory throws', async () => {
+        const harness = createHarness();
+        const epDir = join(harness.primaryAnime, 'Rollback Show', 'Episode 1');
+        mkdirSync(epDir, { recursive: true });
+        const video = join(epDir, 'Rollback Show Episode 1.mp4');
+        writeFileSync(video, 'rollback-bytes');
+        const anime = harness.animeDb.upsertAnime({ title: 'Rollback Show', query: 'rollback', searchIndex: 1 });
+        const ep = harness.animeDb.ensureEpisode(anime.id, '1');
+        harness.animeDb.markDone(ep.id, video, 14, harness.animeStorage.locationOfPath(video)!);
+
+        const destination = join(makeTempDir(), 'primary-moved');
+        mkdirSync(destination, { recursive: true });
+        harness.setMigrateDir('anime', destination);
+        harness.setFailSavePrimary(new Error('disk readonly'));
+
+        const failed = await harness.ipc.invoke<{ ok: boolean; reason?: string }>(IPC.storageMigrateVolume, 'anime', 'primary');
+        expect(failed).toEqual({ ok: false, reason: 'failed' });
+        expect(harness.animeStorage.getVolume('primary')?.rootPath).toBe(harness.primaryAnime);
+        expect(harness.savedPrimaryDirs).toEqual([]);
+        expect(existsSync(video)).toBe(true);
+        expect(existsSync(join(destination, 'Rollback Show'))).toBe(false);
+        expect(harness.animeDb.getEpisodeLocation(ep.id)?.filePath).toBe(video);
+        expect(harness.anime.queue.setFoldersMoving).toHaveBeenNthCalledWith(1, true);
+        expect(harness.anime.queue.setFoldersMoving).toHaveBeenLastCalledWith(false);
+
+        harness.setFailSavePrimary(null);
+        const succeeded = await harness.ipc.invoke<{ ok: boolean; destination?: string }>(IPC.storageMigrateVolume, 'anime', 'primary');
+        expect(succeeded.ok).toBe(true);
+        expect(succeeded.destination).toBe(destination);
+        expect(harness.animeStorage.getVolume('primary')?.rootPath).toBe(destination);
+        expect(harness.savedPrimaryDirs).toEqual([{ section: 'anime', directory: destination }]);
+        expect(existsSync(join(destination, 'Rollback Show', 'Episode 1', 'Rollback Show Episode 1.mp4'))).toBe(true);
+        expect(existsSync(video)).toBe(false);
+    });
+
+    it('rejects storageMigrateVolume when missing, offline, cancelled, busy before or after dialog, or targeting invalid folder', async () => {
+        const harness = createHarness();
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'invalid', 'primary')).toEqual({ ok: false, reason: 'not-found' });
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'does-not-exist')).toEqual({ ok: false, reason: 'not-found' });
+        await harness.ipc.invoke(IPC.storageAddVolume, 'anime', 'Disk Two');
+
+        harness.setMigrateDir('anime', null);
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'cancelled' });
+
+        harness.setMigrateDir('anime', harness.secondAnime);
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'same' });
+
+        const nested = join(harness.secondAnime, 'nested');
+        mkdirSync(nested, { recursive: true });
+        harness.setMigrateDir('anime', nested);
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'inside' });
+
+        harness.setMigrateDir('anime', harness.primaryAnime);
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'overlap' });
+
+        const destination = join(makeTempDir(), 'busy-dest');
+        mkdirSync(destination, { recursive: true });
+        harness.setMigrateDir('anime', destination);
+        let release = (): void => {
+            return;
+        };
+        harness.setOnBeforeMigrateChoose(() => {
+            release = harness.operationLocks.anime.acquire();
+        });
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'busy' });
+        harness.setOnBeforeMigrateChoose(null);
+        release();
+
+        rmSync(join(harness.secondAnime, STORAGE_MARKER_FILES.anime));
+        expect(await harness.ipc.invoke(IPC.storageMigrateVolume, 'anime', 'disk-2')).toEqual({ ok: false, reason: 'offline' });
+    });
+
+    it('skips offline and other-volume manga chapters when migrating a manga volume and refreshes migrated metadata', async () => {
+        const harness = createHarness();
+        await harness.ipc.invoke(IPC.storageAddVolume, 'manga', 'Disk Two');
+        const primaryFolder = join(harness.primaryManga, 'My Manga');
+        const secondaryFolder = join(harness.secondManga, 'Second Manga');
+        const offlineFolder = join(harness.primaryManga, 'Offline Manga');
+        mkdirSync(primaryFolder, { recursive: true });
+        mkdirSync(secondaryFolder, { recursive: true });
+        mkdirSync(offlineFolder, { recursive: true });
+        const primaryFile = join(primaryFolder, 'Chapter 1.cbz');
+        const secondaryFile = join(secondaryFolder, 'Chapter 1.cbz');
+        const offlineFile = join(offlineFolder, 'Chapter 1.cbz');
+        writeFileSync(primaryFile, 'primary');
+        writeFileSync(secondaryFile, 'secondary');
+        writeFileSync(offlineFile, 'offline');
+
+        const m1 = harness.mangaDb.upsertManga({ sourceId: 's', remoteId: 1, title: 'My Manga', thumbnailUrl: null });
+        const ch1 = harness.mangaDb.ensureChapter(m1.id, { remoteId: 1, name: 'Ch 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
+        harness.mangaDb.markDone(ch1.id, primaryFile, 7, 1, harness.mangaStorage.locationOfPath(primaryFile)!);
+
+        const m2 = harness.mangaDb.upsertManga({ sourceId: 's', remoteId: 2, title: 'Second Manga', thumbnailUrl: null });
+        const ch2 = harness.mangaDb.ensureChapter(m2.id, { remoteId: 1, name: 'Ch 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
+        harness.mangaDb.markDone(ch2.id, secondaryFile, 9, 1, harness.mangaStorage.locationOfPath(secondaryFile)!);
+
+        const m3 = harness.mangaDb.upsertManga({ sourceId: 's', remoteId: 3, title: 'Offline Manga', thumbnailUrl: null });
+        const ch3 = harness.mangaDb.ensureChapter(m3.id, { remoteId: 1, name: 'Ch 1', number: 1, dateUploaded: null, scanlator: null, sourceOrder: 1 });
+        harness.mangaDb.markDone(ch3.id, offlineFile, 7, 1, harness.mangaStorage.locationOfPath(offlineFile)!);
+        harness.manga.handlers.isChapterOffline.mockImplementation((chapterId: number) => {
+            return chapterId === ch3.id;
+        });
+
+        const destination = join(makeTempDir(), 'primary-manga-moved');
+        mkdirSync(destination, { recursive: true });
+        harness.setMigrateDir('manga', destination);
+
+        const result = await harness.ipc.invoke<{ ok: boolean; count?: number; files?: number }>(IPC.storageMigrateVolume, 'manga', 'primary');
+        expect(result.ok).toBe(true);
+        expect(result.count).toBe(1);
+        expect(result.files).toBe(1);
+        expect(existsSync(join(destination, 'My Manga', 'Chapter 1.cbz'))).toBe(true);
+        expect(existsSync(secondaryFile)).toBe(true);
+        expect(existsSync(offlineFile)).toBe(true);
+        expect(harness.mangaDb.getChapterLocation(ch2.id)?.volumeId).toBe('disk-2');
+        expect(harness.mangaDb.getChapterLocation(ch3.id)?.filePath).toBe(offlineFile);
+        expect(harness.manga.handlers.refreshMetadata).toHaveBeenCalledTimes(1);
+        expect(harness.manga.handlers.refreshMetadata).toHaveBeenCalledWith(m1.id);
+        expect(harness.manga.handlers.refreshMetadata).not.toHaveBeenCalledWith(m3.id);
     });
 });

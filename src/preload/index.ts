@@ -7,7 +7,7 @@ import type { LogBatch } from '@shared/logs';
 import type { MangaChapterTranslation, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MergeRun } from '@shared/merge';
-import type { StorageMoveProgress, StorageSection } from '@shared/storage';
+import type { StorageMigrateProgress, StorageMoveProgress, StorageSection } from '@shared/storage';
 import type { ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
 
@@ -447,6 +447,9 @@ const storage: CyberApi['storage'] = {
     reconnectVolume: (section, volumeId) => {
         return ipcRenderer.invoke(IPC.storageReconnectVolume, section, volumeId);
     },
+    migrateVolume: (section, volumeId) => {
+        return ipcRenderer.invoke(IPC.storageMigrateVolume, section, volumeId);
+    },
     removeVolume: (section, volumeId, purgeItems) => {
         return ipcRenderer.invoke(IPC.storageRemoveVolume, section, volumeId, purgeItems);
     },
@@ -464,6 +467,9 @@ const storage: CyberApi['storage'] = {
     },
     onMoveProgress: (listener) => {
         return subscribe<StorageMoveProgress>(IPC.eventStorageMoveProgress, listener);
+    },
+    onMigrateProgress: (listener) => {
+        return subscribe<StorageMigrateProgress>(IPC.eventStorageMigrateProgress, listener);
     },
     onChanged: (listener) => {
         return subscribe<StorageSection | undefined>(IPC.eventStorageChanged, (section) => {

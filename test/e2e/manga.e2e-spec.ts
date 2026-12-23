@@ -647,7 +647,7 @@ test.describe('manga section', () => {
         await openOnePieceInLibrary(session.page);
         await session.page.getByRole('button', { name: '← BACK' }).click();
         await goTo(session.page, 'SETTINGS');
-        const hint = session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.');
+        const hint = session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.');
         await expect(hint).toBeVisible();
 
         const field = (await session.page.getByLabel('Manga folder').boundingBox())!;
@@ -1828,29 +1828,32 @@ test.describe('manga section', () => {
         await expect.poll(() => {return existsSync(log) ? readFileSync(log, 'utf-8') : ''}).toBe('default https://dex.example/manga/7\n');
     });
 
-    test('leaves the manga folder free while the library is empty, and fixes it, with only MIGRATE FOLDER, once there is a manga', async () => {
+    test('leaves the manga folder free while the library is empty, and fixes it, directing to MANAGE DISKS & STORAGE, once there is a manga', async () => {
         session = await launch();
         await openManga(session.page);
         await installExtension(session.page);
         await goTo(session.page, 'SETTINGS');
         await expect(session.page.getByLabel('Manga folder')).toBeEnabled();
         await expect(session.page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'BROWSE' })).toBeEnabled();
-        await expect(session.page.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
-        await expect(session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).toHaveCount(0);
+        await expect(session.page.getByTestId('manga-manage-storage')).toBeEnabled();
+        await expect(session.page.getByRole('button', { name: 'MIGRATE FOLDER' })).toHaveCount(0);
+        await expect(session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).toHaveCount(0);
 
         await openOnePieceInLibrary(session.page);
         await goTo(session.page, 'SETTINGS');
         await expect(session.page.getByLabel('Manga folder')).toBeDisabled();
         await expect(session.page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'BROWSE' })).toBeDisabled();
-        await expect(session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER, which moves the files too.')).toBeVisible();
-        await expect(session.page.getByRole('button', { name: 'MIGRATE FOLDER' })).toBeEnabled();
+        await expect(session.page.getByText('With mangas in the library, the folder only changes through MIGRATE FOLDER inside MANAGE DISKS & STORAGE, which moves the files too.')).toBeVisible();
+        await expect(session.page.getByTestId('manga-manage-storage')).toBeEnabled();
+        await expect(session.page.getByRole('button', { name: 'MIGRATE FOLDER' })).toHaveCount(0);
         const saved = JSON.parse(readFileSync(join(session.userData, 'settings.json'), 'utf-8')) as Record<string, unknown>;
         expect(saved['mangaDirectory']).toBe(mangaFolder());
     });
 
     test('moves the downloaded chapters to another folder, checks them and points the library to them', async () => {
         const target = join(workDir, 'moved');
-        session = await launch({}, { PULLWAVE_MANGA_MIGRATE_DIR: target });
+        mkdirSync(target, { recursive: true });
+        session = await launch({}, { PULLWAVE_STORAGE_MIGRATE_DIR: target });
         await openManga(session.page);
         await installExtension(session.page);
         await openOnePieceInLibrary(session.page);
@@ -1861,9 +1864,11 @@ test.describe('manga section', () => {
         const original = readFileSync(oldFile);
 
         await goTo(session.page, 'SETTINGS');
-        await session.page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await session.page.getByTestId('manga-manage-storage').click();
+        await session.page.getByTestId('storage-migrate-primary').click();
+        await expect(session.page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (2 files).`);
+        await session.page.getByRole('button', { name: '← BACK' }).click();
         await expect(session.page.getByLabel('Manga folder')).toHaveValue(target);
-        await expect(session.page.locator('.toast, .notice').filter({ hasText: `2 chapter(s) moved to ${target}.` }).first()).toBeVisible();
 
         const newFile = join(target, 'One Piece', 'Chapter 1.cbz');
         expect(readFileSync(newFile).equals(original)).toBe(true);
@@ -5138,7 +5143,7 @@ test.describe('manga: the orders kept, the cover behind the page and what to go 
         mkdirSync(animeFolder(), { recursive: true });
         writeFileSync(join(target, 'extra.bin'), Buffer.alloc(1024 * 1024));
         writeFileSync(join(animeFolder(), 'ep1.mp4'), Buffer.alloc(2 * 1024 * 1024));
-        session = await launch({ animeDownloadDir: animeFolder() }, { PULLWAVE_MANGA_MIGRATE_DIR: target });
+        session = await launch({ animeDownloadDir: animeFolder() }, { PULLWAVE_STORAGE_MIGRATE_DIR: target });
         await openManga(session.page);
         await installExtension(session.page);
         await openOnePieceInLibrary(session.page);
@@ -5148,7 +5153,10 @@ test.describe('manga: the orders kept, the cover behind the page and what to go 
         await goTo(session.page, 'SETTINGS');
         const chart = session.page.getByTestId('disk-usage-manga');
         await expect(chart.getByTestId('disk-folder')).toHaveText(/^\d+(\.\d)? (B|KiB)$/, { timeout: 10000 });
-        await session.page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await session.page.getByTestId('manga-manage-storage').click();
+        await session.page.getByTestId('storage-migrate-primary').click();
+        await expect(session.page.getByTestId('storage-notice')).toHaveText(`Migrated disk "Primary Library" to "${target}" (2 files).`);
+        await session.page.getByRole('button', { name: '← BACK' }).click();
         await expect(session.page.getByLabel('Manga folder')).toHaveValue(target);
 
         await expect(chart.getByTestId('disk-folder')).toHaveText(/^1\.\d MiB$/, { timeout: 10000 });

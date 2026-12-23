@@ -333,6 +333,9 @@ function bootstrap(): BootstrapResult {
                             return volume.rootPath;
                         });
               },
+              onDefaultChanged: () => {
+                  sendToRenderer(IPC.eventStorageChanged, 'anime');
+              },
               platform: process.platform
           })
         : null;
@@ -348,6 +351,9 @@ function bootstrap(): BootstrapResult {
                           : animeStorage.getVolumes().map((volume) => {
                                 return volume.rootPath;
                             });
+                  },
+                  onDefaultChanged: () => {
+                      sendToRenderer(IPC.eventStorageChanged, 'manga');
                   },
                   platform: process.platform
               })
@@ -691,7 +697,15 @@ function bootstrap(): BootstrapResult {
             explorerThumbnails.cancelPending();
             explorerThumbnails.cancelPreview();
             anime?.stopBackgroundChecks();
-            return Promise.all([queue.shutdown(), converter.shutdown(), merger.shutdown(), anime?.queue.shutdown(), manga?.shutdown()]);
+            return Promise.all([
+                queue.shutdown(),
+                converter.shutdown(),
+                merger.shutdown(),
+                anime?.queue.shutdown(),
+                manga?.shutdown(),
+                operationLocks.anime.waitForIdle(),
+                operationLocks.manga.waitForIdle()
+            ]);
         };
         if (
             queue.hasRunsToEnd() ||
@@ -699,7 +713,9 @@ function bootstrap(): BootstrapResult {
             merger.hasActiveRun() ||
             anime?.queue.hasRunsToEnd() ||
             manga?.queue.hasRunsToEnd() ||
-            manga?.hasProcessesToEnd()
+            manga?.hasProcessesToEnd() ||
+            operationLocks.anime.isBusy() ||
+            operationLocks.manga.isBusy()
         ) {
             event.preventDefault();
             shuttingDown = true;
@@ -940,6 +956,22 @@ function bootstrap(): BootstrapResult {
             const options = { defaultPath: startAt, properties: ['openDirectory'] as Array<'openDirectory'> };
             const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
             return result.canceled ? null : (result.filePaths[0] ?? null);
+        },
+        chooseMigrateFolder: async (_section, startAt) => {
+            if (process.env.PULLWAVE_STORAGE_MIGRATE_DIR) {
+                return process.env.PULLWAVE_STORAGE_MIGRATE_DIR;
+            }
+            const options = { defaultPath: startAt, properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
+            const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+            return result.canceled ? null : (result.filePaths[0] ?? null);
+        },
+        savePrimaryDirectory: (section, directory) => {
+            const current = settingsStore.get();
+            if (section === 'anime') {
+                settingsStore.save({ ...current, animeDownloadDir: directory });
+                return;
+            }
+            settingsStore.save({ ...current, mangaDirectory: directory });
         },
         openFolder: (path) => {
             void shell.openPath(path);

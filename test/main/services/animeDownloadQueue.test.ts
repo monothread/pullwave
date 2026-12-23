@@ -4270,3 +4270,492 @@ describe('AnimeDownloadQueue hourly auto-retry for new episodes', () => {
         expect(secondRun.downloads).toHaveLength(1);
     });
 });
+
+describe('AnimeDownloadQueue automatic disk fallback', () => {
+    it('switches proactively before starting download when ensureSpace selects a fallback volume', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const ensuredDirs: string[] = [];
+        const ensureSpace = vi.fn(async () => {
+            return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+        });
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            ensureSpace,
+            fallbackVolume: vi.fn(async () => {
+                return null;
+            }),
+            ensureDirectory: (dir) => {
+                ensuredDirs.push(dir);
+            },
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 100;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'Frieren', query: 'frieren', index: 1, episodes: ['1'] });
+        await settleResults();
+
+        expect(ensureSpace).toHaveBeenCalledWith('/mnt/disk-1/Frieren/Episode 1', new Set());
+        expect(downloads).toHaveLength(1);
+        expect(downloads[0]?.options.downloadDir).toBe('/mnt/disk-2/Frieren/Episode 1');
+        expect(ensuredDirs).toEqual(['/mnt/disk-2/Frieren/Episode 1']);
+    });
+
+    it('falls back reactively on ENOSPC, cleans up partial directory on full disk, ignores existing anime dir, and completes on disk 2', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const removedDirs: string[] = [];
+        const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 });
+        const ep1 = db.ensureEpisode(anime.id, '1');
+        db.markDone(ep1.id, '/mnt/disk-1/Naruto/Episode 1/Naruto Episode 1.mp4', 100);
+        const fallbackVolume = vi.fn(async () => {
+            return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+        });
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            fallbackVolume,
+            ensureDirectory: vi.fn(),
+            removeDirectory: (dir) => {
+                removedDirs.push(dir);
+            },
+            directoryExists: (dir) => {
+                return dir === '/mnt/disk-1/Naruto';
+            },
+            fileSize: () => {
+                return 200;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'Naruto', query: 'naruto', index: 1, episodes: ['2'] });
+        expect(downloads[0]?.options.downloadDir).toBe('/mnt/disk-1/Naruto/Episode 2');
+
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'write failed: No space left on device' } });
+        await settleResults();
+
+        expect(fallbackVolume).toHaveBeenCalledWith('/mnt/disk-1/Naruto/Episode 2', new Set(['primary']));
+        expect(removedDirs).toEqual(['/mnt/disk-1/Naruto/Episode 2']);
+        expect(downloads).toHaveLength(2);
+        expect(downloads[1]?.options.downloadDir).toBe('/mnt/disk-2/Naruto/Episode 2');
+
+        downloads[1]?.finish({ status: 'done', value: { filePath: '/mnt/disk-2/Naruto/Episode 2/Naruto Episode 2.mp4' } });
+        await settleResults();
+        const ep2 = db.getLibraryAnime(anime.id)?.episodes.find((ep) => {
+            return ep.number === '2';
+        });
+        expect(ep2?.status).toBe('done');
+        expect(ep2?.filePath).toBe('/mnt/disk-2/Naruto/Episode 2/Naruto Episode 2.mp4');
+    });
+
+    it('fails cleanly when no fallback volume is available and does not loop', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const fallbackVolume = vi.fn(async () => {
+            return null;
+        });
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: () => {
+                return 'primary';
+            },
+            fallbackVolume,
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'Full Test', query: 'full', index: 1, episodes: ['1'] });
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'ENOSPC: no space left on device' } });
+        await settleResults();
+
+        expect(fallbackVolume).toHaveBeenCalledWith('/mnt/disk-1/Full Test/Episode 1', new Set(['primary']));
+        expect(downloads).toHaveLength(1);
+        expect(queue.list()[0]?.status).toBe('error');
+        expect(queue.list()[0]?.error).toEqual({ code: 'UNKNOWN', raw: 'ENOSPC: no space left on device' });
+    });
+
+    it('falls back on EDQUOT and Windows disk-full messages without looping through servers', async () => {
+        for (const message of ['sh: write error: Disk quota exceeded', 'There is not enough space on the disk.']) {
+            const db = new AnimeDb(':memory:', () => {
+                return 1000;
+            });
+            const downloads: Download[] = [];
+            const fallbackVolume = vi.fn(async () => {
+                return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+            });
+            const queue = new AnimeDownloadQueue({
+                db,
+                platform: 'linux',
+                defaultDownloadDir: '/mnt/disk-1',
+                getSettings: () => {
+                    return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+                },
+                baseDirectory: () => {
+                    return '/mnt/disk-1';
+                },
+                volumeIdOfPath: (path) => {
+                    return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+                },
+                fallbackVolume,
+                ensureDirectory: vi.fn(),
+                directoryExists: () => {
+                    return false;
+                },
+                fileSize: () => {
+                    return 100;
+                },
+                onJobUpdate: vi.fn(),
+                onLibraryChanged: vi.fn(),
+                onLibraryEntryChanged: vi.fn(),
+                download: (options) => {
+                    let finish: (result: DownloadResult) => void = () => {
+                        return undefined;
+                    };
+                    const result = new Promise<DownloadResult>((resolve) => {
+                        finish = resolve;
+                    });
+                    const cancel = vi.fn();
+                    downloads.push({ options, cancel, finish });
+                    return { result, cancel };
+                }
+            });
+
+            queue.enqueue({ title: 'Quota Show', query: 'quota', index: 1, episodes: ['1'] });
+            downloads[0]?.options.onServer?.('s1');
+            downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: message } });
+            await settleResults();
+
+            expect(fallbackVolume).toHaveBeenCalledTimes(1);
+            expect(downloads[1]?.options.downloadDir).toBe('/mnt/disk-2/Quota Show/Episode 1');
+            expect(downloads[1]?.options.skipServers).toEqual([]);
+        }
+    });
+
+    it('awaits in-flight ensureSpace during shutdown and never deletes directory on preflight cancel', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const removedDirs: string[] = [];
+        let resolved = false;
+        let resolveSpace: (choice: { volumeId: string; rootPath: string } | null) => void = () => {
+            return undefined;
+        };
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            ensureSpace: () => {
+                return new Promise((resolve) => {
+                    resolveSpace = (choice) => {
+                        resolved = true;
+                        resolve(choice);
+                    };
+                });
+            },
+            ensureDirectory: vi.fn(),
+            removeDirectory: (dir) => {
+                removedDirs.push(dir);
+            },
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: vi.fn()
+        });
+
+        queue.enqueue({ title: 'Shutdown Test', query: 'shutdown', index: 1, episodes: ['1'] });
+        const shuttingDown = queue.shutdown(5000);
+        await settleResults();
+        expect(resolved).toBe(false);
+
+        resolveSpace({ volumeId: 'disk-2', rootPath: '/mnt/disk-2' });
+        await shuttingDown;
+        expect(resolved).toBe(true);
+        expect(removedDirs).toEqual([]);
+    });
+
+    it('removes old video on disk 1 and clears pendingReplacements when replacement falls back to disk 2', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const removedFiles: string[] = [];
+        const anime = db.upsertAnime({ title: 'Silent', query: 'silent', searchIndex: 1 });
+        const ep = db.ensureEpisode(anime.id, '1');
+        const oldPath = '/mnt/disk-1/Silent/Episode 1/Silent Episode 1.mp4';
+        db.markDone(ep.id, oldPath, 100);
+        db.markAudioChecked(ep.id, oldPath, false);
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            fallbackVolume: async () => {
+                return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+            },
+            ensureDirectory: vi.fn(),
+            removeDirectory: vi.fn(),
+            removeFile: (file) => {
+                removedFiles.push(file);
+            },
+            directoryExists: (dir) => {
+                return dir === '/mnt/disk-1/Silent';
+            },
+            fileSize: () => {
+                return 250;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.redownload(ep.id);
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'No space left on device' } });
+        await settleResults();
+        const newPath = '/mnt/disk-2/Silent/Episode 1/Silent Episode 1.mp4';
+        expect(downloads[1]?.options.downloadDir).toBe('/mnt/disk-2/Silent/Episode 1');
+
+        downloads[1]?.finish({ status: 'done', value: { filePath: newPath } });
+        await settleResults();
+        expect(removedFiles).toEqual([oldPath]);
+        expect(db.getEpisode(ep.id)?.filePath).toBe(newPath);
+    });
+
+    it('clears the fallback volume directory when cancelling a paused episode that fell back to disk 2', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const removedDirs: string[] = [];
+        const anime = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 });
+        const ep1 = db.ensureEpisode(anime.id, '1');
+        db.markDone(ep1.id, '/mnt/disk-1/Naruto/Episode 1/Naruto Episode 1.mp4', 100);
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: (path) => {
+                return path.startsWith('/mnt/disk-2') ? 'disk-2' : 'primary';
+            },
+            fallbackVolume: async () => {
+                return { volumeId: 'disk-2', rootPath: '/mnt/disk-2' };
+            },
+            ensureDirectory: vi.fn(),
+            removeDirectory: (dir) => {
+                removedDirs.push(dir);
+            },
+            directoryExists: (dir) => {
+                return dir === '/mnt/disk-1/Naruto';
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        const enqueued = queue.enqueue({ title: 'Naruto', query: 'naruto', index: 1, episodes: ['2'] });
+        const ep2Id = enqueued!.episodes.find((ep) => {
+            return ep.number === '2';
+        })!.id;
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'No space left on device' } });
+        await settleResults();
+        removedDirs.length = 0;
+
+        queue.pause(ep2Id);
+        downloads[1]?.finish({ status: 'cancelled' });
+        await settleResults();
+
+        queue.cancel(ep2Id);
+        expect(removedDirs).toEqual(['/mnt/disk-2/Naruto/Episode 2']);
+    });
+
+    it('does not start download if cancelled during ensureSpace preflight', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        let resolveSpace: (choice: { volumeId: string; rootPath: string } | null) => void = () => {
+            return undefined;
+        };
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            ensureSpace: () => {
+                return new Promise((resolve) => {
+                    resolveSpace = resolve;
+                });
+            },
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        const anime = queue.enqueue({ title: 'Cancel Preflight', query: 'cancel', index: 1, episodes: ['1'] });
+        const episodeId = anime!.episodes[0]!.id;
+        queue.cancel(episodeId);
+        resolveSpace({ volumeId: 'disk-2', rootPath: '/mnt/disk-2' });
+        await settleResults();
+
+        expect(downloads).toHaveLength(0);
+        expect(queue.list()[0]?.status).toBe('cancelled');
+    });
+});

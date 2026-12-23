@@ -799,18 +799,20 @@ test.describe('the translation of a manga chapter', () => {
         seedLibrary(1);
         const destination = join(workDir, 'moved');
         mkdirSync(destination);
-        const page = await launch({ PULLWAVE_MANGA_MIGRATE_DIR: destination });
+        const page = await launch({ PULLWAVE_STORAGE_MIGRATE_DIR: destination });
         await openChapter(page);
         await translate(page);
         await untilTranslated(page);
         await backToChapters(page);
         await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'SETTINGS', exact: true }).click();
-        await page.getByRole('button', { name: 'MIGRATE FOLDER' }).click();
+        await page.getByTestId('manga-manage-storage').click();
+        await page.getByTestId('storage-migrate-primary').click();
         const moved = join(destination, 'One Piece', 'Chapter 1');
         await expect.poll(() => {
             return existsSync(translationFile(moved)) && !existsSync(chapterFolder());
         }, { timeout: 15000 }).toBe(true);
         expect(existsSync(translationFile())).toBe(false);
+        await page.getByRole('button', { name: '← BACK' }).click();
         await page.getByRole('navigation', { name: 'Manga' }).getByRole('button', { name: 'LIBRARY', exact: true }).click();
         await page.getByRole('button', { name: 'READ: Romance Dawn', exact: true }).click();
         await expect(page.getByAltText('Page 1')).toHaveAttribute('src', /translation/);

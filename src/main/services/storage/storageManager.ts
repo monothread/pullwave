@@ -3,6 +3,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSyn
 import { dirname, posix, win32 } from 'node:path';
 import {
     STORAGE_MARKER_VERSION,
+    STORAGE_SAFETY_MARGIN_BYTES,
     type StorageAddResponse,
     type StorageReconnectResponse,
     type StorageRenameResponse,
@@ -14,7 +15,7 @@ import {
     type VolumeMarker,
     type VolumeOfflineReason
 } from '@shared/storage';
-import { isInsideDirectory, pathKey } from '../animeFiles';
+import { isInsideDirectory, pathKey, relativeInsideDirectory, stripWindowsExtendedPrefix } from '../animeFiles';
 import { createConcurrencyLimit } from '../concurrencyLimit';
 import { folderSize, WALK_CONCURRENCY } from '../diskUsage';
 import { writeFileAtomicSync } from './atomicWrite';
@@ -24,6 +25,7 @@ import {
     defaultVolumeMarkerFs,
     isValidVolumeId,
     readVolumeMarker,
+    removeVolumeMarker,
     writeVolumeMarker,
     type VolumeMarkerFs
 } from './volumeMarker';
@@ -36,6 +38,16 @@ export interface VolumeStatus {
     offlineReason: VolumeOfflineReason | null;
     deviceId: number | null;
 }
+
+export type StorageRelocateCheckFailure = 'not-found' | 'offline' | 'same' | 'inside' | 'overlap' | 'not-writable' | 'conflict' | 'failed';
+export type StorageRelocateCheckResult =
+    | { ok: true; volume: StoredVolume; newRoot: string }
+    | { ok: false; reason: StorageRelocateCheckFailure };
+
+export type StorageRelocateCommitFailure = 'not-found' | 'offline' | 'not-writable' | 'overlap' | 'conflict' | 'failed';
+export type StorageRelocateCommitResult =
+    | { ok: true; volume: StoredVolume; previousRoot: string }
+    | { ok: false; reason: StorageRelocateCommitFailure };
 
 export interface StorageLocation {
     volumeId: string;
@@ -111,11 +123,49 @@ const defaultManagerFs: StorageManagerFs = {
     marker: defaultVolumeMarkerFs
 };
 
+export interface StorageFallbackChoice {
+    volumeId: string;
+    rootPath: string;
+}
+
+export interface StorageFallbackAdapters {
+    volumeIdOfPath: (path: string) => string | null;
+    ensureSpace: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageFallbackChoice | null>;
+    fallbackVolume: (failedPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageFallbackChoice | null>;
+}
+
+export function createStorageFallbackAdapters(storage: StorageManager | undefined): Partial<StorageFallbackAdapters> {
+    if (storage === undefined) {
+        return {};
+    }
+    return {
+        volumeIdOfPath: (path) => {
+            return storage.volumeIdOfPath(path);
+        },
+        ensureSpace: async (targetPath, excludedVolumeIds) => {
+            const chosen = await storage.ensureSpaceOrFallback(targetPath, excludedVolumeIds);
+            return chosen === null ? null : { volumeId: chosen.volume.id, rootPath: chosen.volume.rootPath };
+        },
+        fallbackVolume: async (failedPath, excludedVolumeIds) => {
+            const chosen = await storage.switchToFallbackVolume(failedPath, excludedVolumeIds);
+            return chosen === null ? null : { volumeId: chosen.volume.id, rootPath: chosen.volume.rootPath };
+        }
+    };
+}
+
+export interface StorageFallbackResult {
+    volume: StoredVolume;
+    previousDefaultId: string;
+    freeBytes: number;
+    switched: boolean;
+}
+
 export interface StorageManagerOptions {
     section: StorageSection;
     storePath: string;
     initialPrimaryDir: string;
     otherRoots?: () => readonly string[];
+    onDefaultChanged?: (volumeId: string, previousDefaultId: string) => void;
     platform?: NodeJS.Platform;
     fs?: StorageManagerFs;
     generateId?: () => string;
@@ -211,6 +261,7 @@ export class StorageManager {
     private readonly generateId: () => string;
     private readonly now: () => number;
     private data: StorageVolumesFile;
+    private fallbackChain: Promise<unknown> = Promise.resolve();
 
     constructor(private readonly options: StorageManagerOptions) {
         this.section = options.section;
@@ -426,7 +477,9 @@ export class StorageManager {
             return null;
         }
         matches.sort((first, second) => {
-            return second.root.length - first.root.length;
+            const firstRoot = this.platform === 'win32' ? stripWindowsExtendedPrefix(first.root) : first.root;
+            const secondRoot = this.platform === 'win32' ? stripWindowsExtendedPrefix(second.root) : second.root;
+            return secondRoot.length - firstRoot.length;
         });
         return matches[0]!.volume;
     }
@@ -462,9 +515,8 @@ export class StorageManager {
         if (volume === null) {
             return null;
         }
-        const path = pathFor(this.platform);
-        const relativePath = path.relative(this.resolveRealOrAbsolute(volume.rootPath), this.resolveRealOrAbsolute(filePath));
-        if (relativePath.length === 0 || relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+        const relativePath = relativeInsideDirectory(this.resolveRealOrAbsolute(filePath), this.resolveRealOrAbsolute(volume.rootPath), this.platform);
+        if (relativePath === null) {
             return null;
         }
         return { volumeId: volume.id, relativePath };
@@ -548,12 +600,17 @@ export class StorageManager {
         return statuses;
     }
 
+    private resolveNormalized(targetPath: string): string {
+        const cleaned = this.platform === 'win32' ? stripWindowsExtendedPrefix(targetPath) : targetPath;
+        return pathFor(this.platform).resolve(cleaned);
+    }
+
     private resolveRealOrAbsolute(targetPath: string): string {
-        const path = pathFor(this.platform);
         try {
-            return realpathSync(targetPath);
+            const real = realpathSync(targetPath);
+            return this.platform === 'win32' ? stripWindowsExtendedPrefix(real) : real;
         } catch {
-            return path.resolve(targetPath);
+            return this.resolveNormalized(targetPath);
         }
     }
 
@@ -586,6 +643,138 @@ export class StorageManager {
             }
         }
         return null;
+    }
+
+    private validateRelocateTarget(
+        volumeId: string,
+        chosenPath: string
+    ):
+        | { ok: true; volume: StoredVolume; newRoot: string; existingDestMarker: VolumeMarker | null }
+        | { ok: false; reason: StorageRelocateCheckFailure } {
+        const volume = this.getVolume(volumeId);
+        if (volume === null) {
+            return { ok: false, reason: 'not-found' };
+        }
+        if (!this.statusOf(volume).online) {
+            return { ok: false, reason: 'offline' };
+        }
+        const trimmed = chosenPath.trim();
+        if (trimmed.length === 0 || !isStrictAbsolutePath(trimmed, this.platform)) {
+            return { ok: false, reason: 'failed' };
+        }
+        const newRoot = this.resolveNormalized(trimmed);
+        const resolvedNew = this.resolveRealOrAbsolute(newRoot);
+        const resolvedCurrent = this.resolveRealOrAbsolute(volume.rootPath);
+        if (samePath(resolvedNew, resolvedCurrent, this.platform)) {
+            return { ok: false, reason: 'same' };
+        }
+        if (isInsideDirectory(resolvedNew, resolvedCurrent, this.platform)) {
+            return { ok: false, reason: 'inside' };
+        }
+        if (this.overlapsExisting(newRoot, volumeId) !== null) {
+            return { ok: false, reason: 'overlap' };
+        }
+        if (!this.fs.isDirectory(newRoot)) {
+            return { ok: false, reason: 'failed' };
+        }
+        if (!this.fs.isWritable(newRoot)) {
+            return { ok: false, reason: 'not-writable' };
+        }
+        let existingDestMarker: VolumeMarker | null = null;
+        if (volume.requiresMarker) {
+            existingDestMarker = readVolumeMarker(newRoot, this.section, this.fs.marker, this.platform);
+            if (existingDestMarker !== null && existingDestMarker.volumeId !== volume.id) {
+                return { ok: false, reason: 'conflict' };
+            }
+        }
+        return { ok: true, volume, newRoot, existingDestMarker };
+    }
+
+    checkRelocateTarget(volumeId: string, chosenPath: string): StorageRelocateCheckResult {
+        const checked = this.validateRelocateTarget(volumeId, chosenPath);
+        if (!checked.ok) {
+            return checked;
+        }
+        return { ok: true, volume: checked.volume, newRoot: checked.newRoot };
+    }
+
+    commitRelocatedVolume(volumeId: string, newRootPath: string): StorageRelocateCommitResult {
+        const checked = this.validateRelocateTarget(volumeId, newRootPath);
+        if (!checked.ok) {
+            return { ok: false, reason: checked.reason === 'same' || checked.reason === 'inside' ? 'failed' : checked.reason };
+        }
+        const { volume, newRoot, existingDestMarker } = checked;
+        const previousRoot = volume.rootPath;
+        const index = this.data.volumes.findIndex((entry) => {
+            return entry.id === volumeId;
+        });
+        if (index === -1) {
+            return { ok: false, reason: 'not-found' };
+        }
+        let wroteNewMarker = false;
+        if (volume.requiresMarker && existingDestMarker === null) {
+            const currentMarker = readVolumeMarker(previousRoot, this.section, this.fs.marker, this.platform) ?? {
+                version: STORAGE_MARKER_VERSION,
+                section: this.section,
+                volumeId: volume.id,
+                label: volume.label,
+                createdAt: volume.createdAt
+            };
+            try {
+                writeVolumeMarker(newRoot, currentMarker, this.fs.marker, this.platform);
+                wroteNewMarker = true;
+            } catch (error) {
+                return { ok: false, reason: isPermissionOrReadOnlyError(error) ? 'not-writable' : 'failed' };
+            }
+        }
+        const updated: StoredVolume = {
+            ...volume,
+            rootPath: newRoot
+        };
+        const next = cloneData(this.data);
+        next.volumes[index] = updated;
+        try {
+            this.commit(next);
+        } catch (error) {
+            if (wroteNewMarker) {
+                removeVolumeMarker(newRoot, this.section, this.fs.marker, this.platform);
+            }
+            throw error;
+        }
+        return { ok: true, volume: updated, previousRoot };
+    }
+
+    restoreVolumeRoot(volumeId: string, previousRoot: string): void {
+        const index = this.data.volumes.findIndex((entry) => {
+            return entry.id === volumeId;
+        });
+        if (index === -1) {
+            return;
+        }
+        const current = this.data.volumes[index];
+        if (current === undefined) {
+            return;
+        }
+        const next = cloneData(this.data);
+        next.volumes[index] = { ...current, rootPath: previousRoot };
+        this.commit(next);
+    }
+
+    removeOldMarker(previousRoot: string, volumeId?: string, currentRoot?: string): boolean {
+        if (currentRoot !== undefined) {
+            const resolvedPrev = this.resolveRealOrAbsolute(previousRoot);
+            const resolvedCurr = this.resolveRealOrAbsolute(currentRoot);
+            if (samePath(resolvedPrev, resolvedCurr, this.platform)) {
+                return false;
+            }
+        }
+        if (volumeId !== undefined) {
+            const existing = readVolumeMarker(previousRoot, this.section, this.fs.marker, this.platform);
+            if (existing === null || existing.volumeId !== volumeId) {
+                return false;
+            }
+        }
+        return removeVolumeMarker(previousRoot, this.section, this.fs.marker, this.platform);
     }
 
     overlapsNonPrimaryVolume(targetPath: string): boolean {
@@ -842,6 +1031,162 @@ export class StorageManager {
             return { ok: false, reason: 'failed' };
         }
         return { ok: true, volume: await this.describeVolume(updated) };
+    }
+
+    volumeIdOfPath(targetPath: string): string | null {
+        return this.volumeContaining(targetPath)?.id ?? null;
+    }
+
+    private runFallbackSerialized<T>(task: () => Promise<T>): Promise<T> {
+        const next = this.fallbackChain.then(task, task);
+        this.fallbackChain = next.then(
+            () => {
+                return undefined;
+            },
+            () => {
+                return undefined;
+            }
+        );
+        return next;
+    }
+
+    private async selectAndPromoteFallback(
+        failedVolumeId: string | null,
+        excludedVolumeIds: ReadonlySet<string>,
+        minFreeBytes: number
+    ): Promise<StorageFallbackResult | null> {
+        const excludedIds = new Set(excludedVolumeIds);
+        if (failedVolumeId !== null) {
+            excludedIds.add(failedVolumeId);
+        }
+        const excludedDeviceIds = new Set<number>();
+        excludedIds.forEach((id) => {
+            const volume = this.getVolume(id);
+            if (volume === null) {
+                return;
+            }
+            const status = this.statusOf(volume);
+            if (status.online && status.deviceId !== null && status.deviceId !== 0) {
+                excludedDeviceIds.add(status.deviceId);
+            }
+        });
+        const isEligibleDevice = (deviceId: number | null): boolean => {
+            return deviceId === null || deviceId === 0 || !excludedDeviceIds.has(deviceId);
+        };
+        const currentDefault = this.getDefaultVolume();
+        if (!excludedIds.has(currentDefault.id)) {
+            const defaultStatus = this.statusOf(currentDefault);
+            if (defaultStatus.online && this.fs.isWritable(currentDefault.rootPath) && isEligibleDevice(defaultStatus.deviceId)) {
+                const defaultSpace = await this.fs.readSpace(currentDefault.rootPath);
+                if (defaultSpace !== null && defaultSpace.freeBytes >= minFreeBytes) {
+                    return {
+                        volume: currentDefault,
+                        previousDefaultId: currentDefault.id,
+                        freeBytes: defaultSpace.freeBytes,
+                        switched: false
+                    };
+                }
+            }
+        }
+        const candidates = this.data.volumes.flatMap((volume) => {
+            if (excludedIds.has(volume.id) || volume.id === currentDefault.id) {
+                return [];
+            }
+            const status = this.statusOf(volume);
+            if (!status.online || !isEligibleDevice(status.deviceId) || !this.fs.isWritable(volume.rootPath)) {
+                return [];
+            }
+            return [volume];
+        });
+        if (candidates.length === 0) {
+            return null;
+        }
+        const measured = await Promise.all(
+            candidates.map(async (volume) => {
+                const space = await this.fs.readSpace(volume.rootPath);
+                return { volume, freeBytes: space?.freeBytes ?? null };
+            })
+        );
+        const eligible = measured.filter((entry): entry is { volume: StoredVolume; freeBytes: number } => {
+            return entry.freeBytes !== null && entry.freeBytes >= minFreeBytes;
+        });
+        if (eligible.length === 0) {
+            return null;
+        }
+        eligible.sort((first, second) => {
+            if (second.freeBytes !== first.freeBytes) {
+                return second.freeBytes - first.freeBytes;
+            }
+            return first.volume.createdAt - second.volume.createdAt;
+        });
+        for (const candidate of eligible) {
+            const previousDefaultId = this.getDefaultVolumeId();
+            const promoted = this.setDefaultVolume(candidate.volume.id);
+            if (!promoted.ok) {
+                continue;
+            }
+            const switched = candidate.volume.id !== previousDefaultId;
+            if (switched) {
+                try {
+                    this.options.onDefaultChanged?.(candidate.volume.id, previousDefaultId);
+                } catch {
+                    void 0;
+                }
+            }
+            return {
+                volume: candidate.volume,
+                previousDefaultId,
+                freeBytes: candidate.freeBytes,
+                switched
+            };
+        }
+        return null;
+    }
+
+    ensureSpaceOrFallback(
+        targetPath: string,
+        excludedVolumeIds: ReadonlySet<string> = new Set(),
+        minFreeBytes: number = STORAGE_SAFETY_MARGIN_BYTES
+    ): Promise<StorageFallbackResult | null> {
+        if (this.data.volumes.length <= 1) {
+            return Promise.resolve(null);
+        }
+        return this.runFallbackSerialized(async () => {
+            if (this.data.volumes.length <= 1) {
+                return null;
+            }
+            const targetVolume = this.volumeContaining(targetPath);
+            if (targetVolume === null || !this.statusOf(targetVolume).online) {
+                return null;
+            }
+            if (!excludedVolumeIds.has(targetVolume.id)) {
+                const space = await this.fs.readSpace(targetVolume.rootPath);
+                if (space === null || space.freeBytes >= minFreeBytes) {
+                    return null;
+                }
+            }
+            return this.selectAndPromoteFallback(targetVolume.id, excludedVolumeIds, minFreeBytes);
+        });
+    }
+
+    switchToFallbackVolume(
+        failedPathOrVolumeId: string,
+        excludedVolumeIds: ReadonlySet<string> = new Set(),
+        minFreeBytes: number = STORAGE_SAFETY_MARGIN_BYTES
+    ): Promise<StorageFallbackResult | null> {
+        if (this.data.volumes.length <= 1) {
+            return Promise.resolve(null);
+        }
+        return this.runFallbackSerialized(async () => {
+            if (this.data.volumes.length <= 1) {
+                return null;
+            }
+            const failedVolume = this.getVolume(failedPathOrVolumeId) ?? this.volumeContaining(failedPathOrVolumeId);
+            if (failedVolume !== null && !this.statusOf(failedVolume).online) {
+                return null;
+            }
+            return this.selectAndPromoteFallback(failedVolume?.id ?? null, excludedVolumeIds, minFreeBytes);
+        });
     }
 
     setDefaultVolume(volumeId: string): StorageSetDefaultResponse {

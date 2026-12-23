@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
-import { dirname, join, posix, win32 } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { IPC } from '@shared/constants';
 import { hasChapterFile } from '@shared/manga';
 import type {
@@ -7,6 +7,8 @@ import type {
     StorageImportResult,
     StorageItemStatus,
     StorageItemSummary,
+    StorageMigrateProgress,
+    StorageMigrateResponse,
     StorageMoveProgress,
     StorageMoveResponse,
     StoragePurgeItemResponse,
@@ -19,10 +21,12 @@ import type {
 } from '@shared/storage';
 import type { AnimeRuntime } from '../animeRuntime';
 import type { MangaRuntime } from '../mangaRuntime';
-import { animeFolderOf, isInsideDirectory, stripWindowsExtendedPrefix } from '../services/animeFiles';
+import { animeFolderOf, isInsideDirectory, relativeInsideDirectory } from '../services/animeFiles';
 import { importLibrary } from '../services/libraryImport';
 import { scanLibraryFolder } from '../services/libraryScan';
+import { migrateAnimeFolder } from '../services/animeMigration';
 import { importMangaLibrary } from '../services/manga/mangaLibraryImport';
+import { migrateMangaFolder } from '../services/manga/mangaMigration';
 import { scanMangaLibraryFolder } from '../services/manga/mangaLibraryScan';
 import { moveAnimeItemToVolume, moveMangaItemToVolume } from '../services/storage/itemMover';
 import { createStorageOperationLock, type StorageOperationLock } from '../services/storage/operationLock';
@@ -39,6 +43,8 @@ export interface StorageHandlerDependencies {
     operationLocks?: Record<StorageSection, StorageOperationLock>;
     chooseVolumeFolder: (section: StorageSection) => Promise<string | null>;
     chooseReconnectFolder: (section: StorageSection, startAt: string) => Promise<string | null>;
+    chooseMigrateFolder?: (section: StorageSection, startAt: string) => Promise<string | null>;
+    savePrimaryDirectory?: (section: StorageSection, directory: string) => void;
     openFolder: (path: string) => void;
     send: (channel: string, payload?: unknown) => void;
 }
@@ -171,11 +177,13 @@ function buildMangaItems(
     storage: StorageManager,
     volumeLabels: ReadonlyMap<string, string>,
     countsByVolume: Map<string, number>,
-    cachedStatuses: ReadonlyMap<string, VolumeStatus>
+    cachedStatuses: ReadonlyMap<string, VolumeStatus>,
+    platform: NodeJS.Platform
 ): StorageItemSummary[] {
     if (manga === null) {
         return [];
     }
+    const pathApi = platform === 'win32' ? win32 : posix;
     const locationByChapter = new Map(
         manga.db.chapterLocations().map((row) => {
             return [row.chapterId, row];
@@ -210,7 +218,7 @@ function buildMangaItems(
             }
             sizeBytes += chapter.sizeBytes ?? 0;
             if (folderPath === null && resolved.path !== null) {
-                folderPath = dirname(resolved.path);
+                folderPath = pathApi.dirname(resolved.path);
             }
         });
         const volumeIds = [...volumes];
@@ -288,7 +296,6 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
             return 0;
         }
         const mangaRows = manga.db.chaptersOfVolume(volumeId);
-        const pathApi = platform === 'win32' ? win32 : posix;
         const relinked = manga.db.relinkVolumeChapters(
             volumeId,
             (relativePath) => {
@@ -296,10 +303,8 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
             },
             (outputPath) => {
                 if (previousRoot !== null && isInsideDirectory(outputPath, previousRoot, platform)) {
-                    const cleanPrev = platform === 'win32' ? stripWindowsExtendedPrefix(previousRoot) : previousRoot;
-                    const cleanOutput = platform === 'win32' ? stripWindowsExtendedPrefix(outputPath) : outputPath;
-                    const relative = pathApi.relative(pathApi.resolve(cleanPrev), pathApi.resolve(cleanOutput));
-                    if (relative.length > 0 && relative !== '..' && !relative.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(relative)) {
+                    const relative = relativeInsideDirectory(outputPath, previousRoot, platform);
+                    if (relative !== null) {
                         return storage.pathForLocation(volumeId, relative);
                     }
                 }
@@ -467,7 +472,7 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
         const items =
             section === 'anime'
                 ? buildAnimeItems(anime, storage, volumeLabels, countsByVolume, cachedStatuses, platform)
-                : buildMangaItems(manga, storage, volumeLabels, countsByVolume, cachedStatuses);
+                : buildMangaItems(manga, storage, volumeLabels, countsByVolume, cachedStatuses, platform);
         const volumes = await storage.listVolumes(countsByVolume, cachedStatuses);
         const previousOnline = lastOnlineBySection[section];
         const nextOnline = new Map<string, boolean>();
@@ -574,6 +579,186 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
         const relinkedCount = relinkVolumeInDb(section, storage, id, previousRoot);
         notifyLibrary(section);
         return { ...result, relinkedCount };
+    });
+
+    ipcMain.handle(IPC.storageMigrateVolume, async (_event, rawSection, volumeId): Promise<StorageMigrateResponse> => {
+        const section = asSection(rawSection);
+        const storage = storageFor(section);
+        if (section === null || storage === null) {
+            return { ok: false, reason: 'not-found' };
+        }
+        const id = asString(volumeId);
+        const existing = storage.getVolume(id);
+        if (existing === null) {
+            return { ok: false, reason: 'not-found' };
+        }
+        if (!storage.isVolumeOnline(id)) {
+            return { ok: false, reason: 'offline' };
+        }
+        if (lockFor(section).isBusy() || isVolumeBusy(section, storage, id)) {
+            return { ok: false, reason: 'busy' };
+        }
+        const previousRoot = existing.rootPath;
+        const chooseMigrate = deps.chooseMigrateFolder ?? deps.chooseReconnectFolder;
+        const chosen = await chooseMigrate(section, previousRoot);
+        if (chosen === null) {
+            return { ok: false, reason: 'cancelled' };
+        }
+        if (lockFor(section).isBusy() || isVolumeBusy(section, storage, id)) {
+            return { ok: false, reason: 'busy' };
+        }
+        const check = storage.checkRelocateTarget(id, chosen);
+        if (!check.ok) {
+            return check;
+        }
+        const targetRoot = check.newRoot;
+        const onProgress = (progress: { done: number; total: number }): void => {
+            const payload: StorageMigrateProgress = { section, volumeId: id, done: progress.done, total: progress.total };
+            send(IPC.eventStorageMigrateProgress, payload);
+        };
+        const saveRelocation = (directory: string): void => {
+            const relocated = storage.commitRelocatedVolume(id, directory);
+            if (!relocated.ok) {
+                throw new Error(`Could not relocate volume: ${relocated.reason}`);
+            }
+            if (existing.isPrimary && deps.savePrimaryDirectory !== undefined) {
+                try {
+                    deps.savePrimaryDirectory(section, directory);
+                } catch (error) {
+                    storage.restoreVolumeRoot(id, previousRoot);
+                    throw error;
+                }
+            }
+        };
+        const shouldIncludeEntry = (
+            filePath: string | null,
+            storedVolumeId: string | null | undefined,
+            isOffline: boolean
+        ): boolean => {
+            if (filePath === null || isOffline || storage.isPathOnOfflineVolume(filePath)) {
+                return false;
+            }
+            if (storedVolumeId !== null && storedVolumeId !== undefined && storedVolumeId !== id) {
+                return false;
+            }
+            return isInsideDirectory(filePath, previousRoot, platform);
+        };
+        const locationForTarget = (filePath: string | null): { volumeId: string; relativePath: string } | null => {
+            if (filePath === null || !isInsideDirectory(filePath, targetRoot, platform)) {
+                return null;
+            }
+            return storage.locationOfPath(filePath);
+        };
+        const finishVolumeSummary = async (count: number, files: number): Promise<StorageMigrateResponse> => {
+            if (existing.requiresMarker) {
+                storage.removeOldMarker(previousRoot, id, targetRoot);
+            }
+            notifyLibrary(section);
+            const counts = new Map<string, number>();
+            const statuses = storage.snapshotStatuses();
+            const labels = new Map(
+                storage.getVolumes().map((volume) => {
+                    return [volume.id, volume.label];
+                })
+            );
+            if (section === 'anime') {
+                buildAnimeItems(anime, storage, labels, counts, statuses, platform);
+            } else {
+                buildMangaItems(manga, storage, labels, counts, statuses, platform);
+            }
+            const volumes = await storage.listVolumes(counts, statuses);
+            const updatedVolume = volumes.find((entry) => {
+                return entry.id === id;
+            });
+            if (updatedVolume === undefined) {
+                return { ok: false, reason: 'not-found' };
+            }
+            return { ok: true, section, volume: updatedVolume, count, files, destination: targetRoot };
+        };
+        if (section === 'anime') {
+            anime?.queue.setFoldersMoving(true);
+        } else {
+            manga?.queue.setFoldersMoving(true);
+        }
+        try {
+            return await lockFor(section).runExclusive(async (): Promise<StorageMigrateResponse> => {
+                if (section === 'anime') {
+                    if (anime === null) {
+                        return { ok: false, reason: 'not-found' };
+                    }
+                    const outcome = await migrateAnimeFolder({
+                        db: anime.db,
+                        platform,
+                        currentDirectory: previousRoot,
+                        newDirectory: targetRoot,
+                        shouldInclude: (episode) => {
+                            const stored = anime.db.getEpisodeLocation(episode.id);
+                            return shouldIncludeEntry(episode.filePath, stored?.volumeId, anime.handlers.isEpisodeOffline?.(episode.id) === true);
+                        },
+                        saveDirectory: saveRelocation,
+                        onProgress
+                    });
+                    if (!outcome.ok) {
+                        return outcome;
+                    }
+                    try {
+                        const updates = anime.db.episodeLocations().flatMap((row) => {
+                            const location = locationForTarget(row.filePath);
+                            return location === null ? [] : [{ episodeId: row.episodeId, volumeId: location.volumeId, relativePath: location.relativePath }];
+                        });
+                        anime.db.setEpisodeLocations(updates);
+                        updates.forEach((update) => {
+                            anime.handlers.refreshMetadata(update.episodeId);
+                        });
+                        return await finishVolumeSummary(outcome.episodes, outcome.files);
+                    } catch {
+                        return { ok: false, reason: 'failed' };
+                    }
+                }
+                if (manga === null) {
+                    return { ok: false, reason: 'not-found' };
+                }
+                const outcome = await migrateMangaFolder({
+                    db: manga.db,
+                    platform,
+                    currentDirectory: previousRoot,
+                    newDirectory: targetRoot,
+                    shouldInclude: (chapter) => {
+                        const stored = manga.db.getChapterLocation(chapter.id);
+                        return shouldIncludeEntry(chapter.filePath, stored?.volumeId, manga.handlers.isChapterOffline?.(chapter.id) === true);
+                    },
+                    saveDirectory: saveRelocation,
+                    onProgress
+                });
+                if (!outcome.ok) {
+                    return outcome;
+                }
+                try {
+                    const migratedMangaIds = new Set<number>();
+                    const updates = manga.db.chapterLocations().flatMap((row) => {
+                        const location = locationForTarget(row.filePath);
+                        if (location === null) {
+                            return [];
+                        }
+                        migratedMangaIds.add(row.mangaId);
+                        return [{ chapterId: row.chapterId, volumeId: location.volumeId, relativePath: location.relativePath }];
+                    });
+                    manga.db.setChapterLocations(updates);
+                    migratedMangaIds.forEach((mangaId) => {
+                        manga.handlers.refreshMetadata?.(mangaId);
+                    });
+                    return await finishVolumeSummary(outcome.chapters, outcome.files);
+                } catch {
+                    return { ok: false, reason: 'failed' };
+                }
+            });
+        } finally {
+            if (section === 'anime') {
+                anime?.queue.setFoldersMoving(false);
+            } else {
+                manga?.queue.setFoldersMoving(false);
+            }
+        }
     });
 
     ipcMain.handle(IPC.storageRemoveVolume, (_event, rawSection, volumeId, purgeItems): StorageRemoveResponse => {

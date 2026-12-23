@@ -376,6 +376,94 @@ describe('migrateMangaFolder', () => {
             expect(filePathOf(fixture, chapterId)).toBe(join(fixture.newBase, 'One Piece', 'Chapter 1.cbz'));
             expect(existsSync(join(fixture.oldBase, 'One Piece', 'Chapter 1.cbz'))).toBe(true);
         });
+
+        it('skips chapters excluded by shouldInclude without moving their files or changing their paths', async () => {
+            const fixture = newFixture();
+            const included = addChapter(fixture, fixture.oldBase, { remoteId: 1, content: 'keep' });
+            const excluded = addChapter(fixture, fixture.oldBase, { remoteId: 2, content: 'skip' });
+
+            const result = await migrateMangaFolder({
+                db: fixture.db,
+                platform: process.platform,
+                currentDirectory: fixture.oldBase,
+                newDirectory: fixture.newBase,
+                shouldInclude: (chapter) => {
+                    return chapter.id === included.chapterId;
+                },
+                saveDirectory: (directory) => {
+                    fixture.saved.push(directory);
+                },
+                onProgress: (progress) => {
+                    fixture.progress.push(progress);
+                }
+            });
+
+            expect(result).toEqual({ ok: true, chapters: 1, files: 1 });
+            expect(filePathOf(fixture, included.chapterId)).toBe(join(fixture.newBase, 'One Piece', 'Chapter 1.cbz'));
+            expect(filePathOf(fixture, excluded.chapterId)).toBe(excluded.path);
+            expect(existsSync(excluded.path)).toBe(true);
+            expect(existsSync(join(fixture.newBase, 'One Piece', 'Chapter 2.cbz'))).toBe(false);
+        });
+
+        it('preserves pullwave.json when an excluded chapter still resides in the same manga folder', async () => {
+            const fixture = newFixture();
+            const included = addChapter(fixture, fixture.oldBase, { remoteId: 1, content: 'keep' });
+            const excluded = addChapter(fixture, fixture.oldBase, { remoteId: 2, content: 'skip' });
+            const metaPath = join(fixture.oldBase, 'One Piece', 'pullwave.json');
+            write(metaPath, '{"version":1}');
+
+            const result = await migrateMangaFolder({
+                db: fixture.db,
+                platform: process.platform,
+                currentDirectory: fixture.oldBase,
+                newDirectory: fixture.newBase,
+                shouldInclude: (chapter) => {
+                    return chapter.id === included.chapterId;
+                },
+                saveDirectory: (directory) => {
+                    fixture.saved.push(directory);
+                },
+                onProgress: (progress) => {
+                    fixture.progress.push(progress);
+                }
+            });
+
+            expect(result).toEqual({ ok: true, chapters: 1, files: 1 });
+            expect(existsSync(metaPath)).toBe(true);
+            expect(existsSync(excluded.path)).toBe(true);
+        });
+
+        it('keeps copied files when both saveDirectory and DB rollback fail', async () => {
+            const fixture = newFixture();
+            const first = addChapter(fixture, fixture.oldBase);
+            let relinkCalls = 0;
+            const outcome = await migrateMangaFolder({
+                db: {
+                    list: () => {
+                        return fixture.db.list();
+                    },
+                    relinkChapters: (updates) => {
+                        relinkCalls += 1;
+                        if (relinkCalls === 2) {
+                            throw new Error('SQLITE_IOERR');
+                        }
+                        fixture.db.relinkChapters(updates);
+                    }
+                },
+                platform: process.platform,
+                currentDirectory: fixture.oldBase,
+                newDirectory: fixture.newBase,
+                saveDirectory: () => {
+                    throw new Error('cannot save');
+                },
+                onProgress: () => {
+                    return;
+                }
+            });
+
+            expect(outcome).toEqual({ ok: false, reason: 'failed' });
+            expect(existsSync(filePathOf(fixture, first.chapterId) ?? '')).toBe(true);
+        });
     });
 });
 
