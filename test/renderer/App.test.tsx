@@ -126,7 +126,7 @@ describe('App', () => {
         const { unmount } = render(<App />);
         await openDownloader();
         unmount();
-        expect(mock.unsubscribers).toHaveLength(6);
+        expect(mock.unsubscribers).toHaveLength(7);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -150,7 +150,7 @@ describe('App', () => {
         unmount();
         release();
         await waitFor(() => {
-            expect(mock.unsubscribers).toHaveLength(6);
+            expect(mock.unsubscribers).toHaveLength(7);
         });
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -568,7 +568,7 @@ describe('App anime section', () => {
         const { unmount } = render(<App />);
         await screen.findByRole('button', { name: 'ANIME' });
         unmount();
-        expect(mock.unsubscribers).toHaveLength(17);
+        expect(mock.unsubscribers).toHaveLength(18);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -657,7 +657,7 @@ describe('App manga section', () => {
         await screen.findByRole('button', { name: 'MANGA' });
         const before = mock.unsubscribers.length;
         unmount();
-        expect(before).toBe(18);
+        expect(before).toBe(19);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });

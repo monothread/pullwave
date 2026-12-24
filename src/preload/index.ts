@@ -7,7 +7,7 @@ import type { LogBatch } from '@shared/logs';
 import type { MangaChapterTranslation, MangaTranslationJob } from '@shared/mangaTranslation';
 import type { MangaCheckState, MangaCloudflareActivity, MangaJob, MangaMigrationProgress, MangaNewChapters, MangaServerStatus } from '@shared/manga';
 import type { MergeRun } from '@shared/merge';
-import type { StorageMigrateProgress, StorageMoveProgress, StorageSection } from '@shared/storage';
+import type { StorageFullEvent, StorageMigrateProgress, StorageMoveProgress, StorageSection } from '@shared/storage';
 import type { ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
 
@@ -470,6 +470,9 @@ const storage: CyberApi['storage'] = {
     },
     onMigrateProgress: (listener) => {
         return subscribe<StorageMigrateProgress>(IPC.eventStorageMigrateProgress, listener);
+    },
+    onFull: (listener) => {
+        return subscribe<StorageFullEvent>(IPC.eventStorageFull, listener);
     },
     onChanged: (listener) => {
         return subscribe<StorageSection | undefined>(IPC.eventStorageChanged, (section) => {

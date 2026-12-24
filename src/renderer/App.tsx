@@ -5,6 +5,7 @@ import { LoadingMark } from './components/LoadingMark';
 import { MangaPanel } from './components/MangaPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SECTION_TABS, SideNav } from './components/SideNav';
+import { StorageFullDialog } from './components/StorageFullDialog';
 import { Toast } from './components/Toast';
 import { FxLayer } from './fx/FxLayer';
 import { useSectionAccent } from './fx/useSectionAccent';
@@ -25,6 +26,7 @@ import { useAppLanguage, useLanguageCatalog, useTranslator } from './i18n/useTra
 import { useAnimeStore } from './store/animeStore';
 import { useMangaStore } from './store/mangaStore';
 import { useProgramsStore } from './store/programsStore';
+import { useStorageStore } from './store/storageStore';
 import { useAppStore } from './store/appStore';
 import { applyTheme, DARK_SCHEME_QUERY, rememberTheme, systemPrefersDark } from './theme/resolveTheme';
 import { resolveThemeChoice } from '@shared/themeChoice';
@@ -147,11 +149,13 @@ export function App() {
         let dispose: (() => void) | null = null;
         let cancelled = false;
         void Promise.all([init(), initAnime(), initManga(), initPrograms()]).then(([unsubscribeApp, unsubscribeAnime, unsubscribeManga, unsubscribePrograms]) => {
+            const unsubscribeStorageFull = useStorageStore.getState().attachFullListener();
             const unsubscribe = (): void => {
                 unsubscribeApp();
                 unsubscribeAnime();
                 unsubscribeManga();
                 unsubscribePrograms();
+                unsubscribeStorageFull();
             };
             if (cancelled) {
                 unsubscribe();
@@ -185,6 +189,7 @@ export function App() {
                 {ready && tab === 'settings' && <SettingsPanel scope="global" />}
             </main>
             <Toast />
+            <StorageFullDialog />
             <FxLayer />
         </div>
     );

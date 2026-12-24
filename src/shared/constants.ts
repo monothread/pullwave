@@ -262,6 +262,7 @@ export const IPC = {
     eventStorageMoveProgress: 'event:storage-move-progress',
     eventStorageMigrateProgress: 'event:storage-migrate-progress',
     eventStorageChanged: 'event:storage-changed',
+    eventStorageFull: 'event:storage-full',
     eventHistoryChanged: 'event:history-changed',
     eventAppUpdateState: 'event:app-update-state'
 } as const;

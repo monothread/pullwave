@@ -15,3 +15,7 @@ export function isNoSpaceCode(error: unknown): boolean {
 export function isNoSpaceMessage(message: string): boolean {
     return NO_SPACE_ERROR.test(message);
 }
+
+export function insufficientSpaceMessage(volumeLabel: string): string {
+    return `Insufficient disk space on "${volumeLabel}". Add a new disk in Manage Disks & Storage.`;
+}

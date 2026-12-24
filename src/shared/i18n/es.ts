@@ -1943,5 +1943,10 @@ export const es: Messages = {
     'storage.error.noSpace': 'No hay suficiente espacio libre en el disco de destino.',
     'storage.error.conflict': 'Ya existe un archivo con el mismo nombre en el destino.',
     'storage.error.removeFailed': 'No se pudo eliminar el disco.',
-    'storage.error.failed': 'La operación de almacenamiento falló.'
+    'storage.error.failed': 'La operación de almacenamiento falló.',
+    'storage.full.title': 'Espacio insuficiente en el disco',
+    'storage.full.messageAnime': 'El disco "{label}" no tiene suficiente espacio libre para descargas de anime ({free} libre, mínimo {min}). Añade un nuevo disco para continuar.',
+    'storage.full.messageManga': 'El disco "{label}" no tiene suficiente espacio libre para descargas de manga ({free} libre, mínimo {min}). Añade un nuevo disco para continuar.',
+    'storage.full.messageUnknown': 'El disco "{label}" se quedó sin espacio. Añade un nuevo disco para continuar.',
+    'storage.full.close': 'CERRAR'
 };

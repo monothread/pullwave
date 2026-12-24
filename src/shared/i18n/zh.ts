@@ -1937,5 +1937,10 @@ export const zh: Messages = {
     'storage.error.noSpace': '目标磁盘可用空间不足。',
     'storage.error.conflict': '目标磁盘已存在同名文件。',
     'storage.error.removeFailed': '无法移除该磁盘。',
-    'storage.error.failed': '存储操作失败。'
+    'storage.error.failed': '存储操作失败。',
+    'storage.full.title': '磁盘空间不足',
+    'storage.full.messageAnime': '磁盘“{label}”没有足够的可用空间用于下载动画（剩余 {free}，最低 {min}）。请添加新磁盘以继续。',
+    'storage.full.messageManga': '磁盘“{label}”没有足够的可用空间用于下载漫画（剩余 {free}，最低 {min}）。请添加新磁盘以继续。',
+    'storage.full.messageUnknown': '磁盘“{label}”空间已满。请添加新磁盘以继续。',
+    'storage.full.close': '关闭'
 };

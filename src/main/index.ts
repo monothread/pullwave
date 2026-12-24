@@ -336,6 +336,9 @@ function bootstrap(): BootstrapResult {
               onDefaultChanged: () => {
                   sendToRenderer(IPC.eventStorageChanged, 'anime');
               },
+              onFull: (event) => {
+                  sendToRenderer(IPC.eventStorageFull, event);
+              },
               platform: process.platform
           })
         : null;
@@ -354,6 +357,9 @@ function bootstrap(): BootstrapResult {
                   },
                   onDefaultChanged: () => {
                       sendToRenderer(IPC.eventStorageChanged, 'manga');
+                  },
+                  onFull: (event) => {
+                      sendToRenderer(IPC.eventStorageFull, event);
                   },
                   platform: process.platform
               })

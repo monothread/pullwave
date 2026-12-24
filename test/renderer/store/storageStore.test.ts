@@ -14,6 +14,7 @@ beforeEach(() => {
         },
         moveProgress: null,
         migrateProgress: { anime: null, manga: null },
+        storageFull: null,
         listenersAttached: false
     });
     mock.api.storage.list.mockImplementation(async (section) => {
@@ -150,5 +151,68 @@ describe('useStorageStore', () => {
 
         await useStorageStore.getState().refresh('manga');
         expect(useStorageStore.getState().bySection.manga).toMatchObject({ loading: false, loaded: false, error: true });
+    });
+
+    it('opens storageFull once, ignores duplicates while open, and clears on dismiss', () => {
+        useStorageStore.getState().attachListeners();
+        mock.emitStorageFull({
+            section: 'anime',
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 10,
+            requiredBytes: 100
+        });
+        mock.emitStorageFull({
+            section: 'manga',
+            volumeId: 'primary',
+            volumeLabel: 'Other',
+            freeBytes: 5,
+            requiredBytes: 50
+        });
+
+        expect(useStorageStore.getState().storageFull).toEqual({
+            section: 'anime',
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 10,
+            requiredBytes: 100
+        });
+
+        useStorageStore.getState().dismissStorageFull();
+        expect(useStorageStore.getState().storageFull).toBeNull();
+
+        mock.emitStorageFull({
+            section: 'manga',
+            volumeId: 'primary',
+            volumeLabel: 'Manga Disk',
+            freeBytes: 5,
+            requiredBytes: 50
+        });
+        expect(useStorageStore.getState().storageFull).toEqual({
+            section: 'manga',
+            volumeId: 'primary',
+            volumeLabel: 'Manga Disk',
+            freeBytes: 5,
+            requiredBytes: 50
+        });
+    });
+
+    it('subscribes only to storageFull via attachFullListener and unsubscribes cleanly', () => {
+        const unsubscribe = useStorageStore.getState().attachFullListener();
+        mock.emitStorageChanged('anime');
+        expect(mock.api.storage.list).not.toHaveBeenCalled();
+
+        mock.emitStorageFull({
+            section: 'anime',
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 10,
+            requiredBytes: 100
+        });
+        expect(useStorageStore.getState().storageFull?.section).toBe('anime');
+
+        useStorageStore.getState().dismissStorageFull();
+        unsubscribe();
+        expect(unsubscribe).toHaveBeenCalledTimes(1);
     });
 });

@@ -1940,7 +1940,12 @@ export const en = {
     'storage.error.noSpace': 'Not enough free space on the destination disk.',
     'storage.error.conflict': 'A file with the same name already exists on the destination disk.',
     'storage.error.removeFailed': 'The disk could not be removed.',
-    'storage.error.failed': 'The storage operation failed.'
+    'storage.error.failed': 'The storage operation failed.',
+    'storage.full.title': 'Not enough disk space',
+    'storage.full.messageAnime': 'The disk "{label}" does not have enough free space for anime downloads ({free} free, minimum {min}). Add a new disk to continue.',
+    'storage.full.messageManga': 'The disk "{label}" does not have enough free space for manga downloads ({free} free, minimum {min}). Add a new disk to continue.',
+    'storage.full.messageUnknown': 'The disk "{label}" ran out of space. Add a new disk to continue.',
+    'storage.full.close': 'CLOSE'
 } as const;
 
 export type MessageKey = keyof typeof en;

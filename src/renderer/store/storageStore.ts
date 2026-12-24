@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
     StorageAddResponse,
+    StorageFullEvent,
     StorageImportResult,
     StorageItemSummary,
     StorageMigrateProgress,
@@ -38,9 +39,12 @@ export interface StorageState {
     bySection: Record<StorageSection, StorageSectionState>;
     moveProgress: StorageMoveProgress | null;
     migrateProgress: Record<StorageSection, StorageMigrateProgress | null>;
+    storageFull: StorageFullEvent | null;
     listenersAttached: boolean;
     refresh: (section: StorageSection) => Promise<void>;
     attachListeners: () => void;
+    attachFullListener: () => () => void;
+    dismissStorageFull: () => void;
     selectVolume: (section: StorageSection, volumeId: string | null) => void;
     addVolume: (section: StorageSection, label?: string) => Promise<StorageAddResponse>;
     renameVolume: (section: StorageSection, volumeId: string, label: string) => Promise<StorageRenameResponse>;
@@ -103,6 +107,7 @@ export const useStorageStore = create<StorageState>((set, get) => {
         },
         moveProgress: null,
         migrateProgress: { anime: null, manga: null },
+        storageFull: null,
         listenersAttached: false,
 
         refresh: async (section) => {
@@ -157,6 +162,12 @@ export const useStorageStore = create<StorageState>((set, get) => {
                     };
                 });
             });
+            window.api.storage.onFull((event) => {
+                if (get().storageFull !== null) {
+                    return;
+                }
+                set({ storageFull: event });
+            });
             window.api.storage.onChanged((section) => {
                 if (section === 'anime' || section === 'manga') {
                     if (suppressNextEvent[section] > 0) {
@@ -177,6 +188,19 @@ export const useStorageStore = create<StorageState>((set, get) => {
                     void get().refresh('manga');
                 }
             });
+        },
+
+        attachFullListener: () => {
+            return window.api.storage.onFull((event) => {
+                if (get().storageFull !== null) {
+                    return;
+                }
+                set({ storageFull: event });
+            });
+        },
+
+        dismissStorageFull: () => {
+            set({ storageFull: null });
         },
 
         selectVolume: (section, volumeId) => {

@@ -1938,5 +1938,10 @@ export const ja: Messages = {
     'storage.error.noSpace': '移動先ディスクの空き容量が不足しています。',
     'storage.error.conflict': '移動先ディスクに同名のファイルが既に存在します。',
     'storage.error.removeFailed': 'ディスクを削除できませんでした。',
-    'storage.error.failed': 'ストレージ操作に失敗しました。'
+    'storage.error.failed': 'ストレージ操作に失敗しました。',
+    'storage.full.title': 'ディスクの空き容量が不足しています',
+    'storage.full.messageAnime': 'ディスク「{label}」にアニメをダウンロードするための空き容量が不足しています（空き {free}、最低 {min}）。続けるには新しいディスクを追加してください。',
+    'storage.full.messageManga': 'ディスク「{label}」にマンガをダウンロードするための空き容量が不足しています（空き {free}、最低 {min}）。続けるには新しいディスクを追加してください。',
+    'storage.full.messageUnknown': 'ディスク「{label}」の空き容量がなくなりました。続けるには新しいディスクを追加してください。',
+    'storage.full.close': '閉じる'
 };

@@ -4,7 +4,8 @@ import type { ChapterDownloadHandle, ChapterDownloadOptions, ChapterDownloadResu
 import type { ChapterAutoRetryRecord, MangaDb } from './mangaDb';
 import { chapterOutputPath, chapterWorkDirectory, DEFAULT_MANGA_FOLDER, formatOfPath, mangaDirectory, numberedPath, pathFor, uniquePath } from './mangaFiles';
 import { isInsideDirectory, pathKey } from '../animeFiles';
-import { isNoSpaceCode, isNoSpaceMessage } from '../storage/diskErrors';
+import { insufficientSpaceMessage, isNoSpaceCode, isNoSpaceMessage } from '../storage/diskErrors';
+import type { StorageFullDetails, StorageSpaceCheckResult } from '../storage/storageManager';
 import { PageTransferRate } from './mangaTransferRate';
 
 const MIN_PERCENT_STEP = 0.5;
@@ -61,7 +62,9 @@ export interface MangaQueueDependencies {
     isChapterOffline?: (chapterId: number) => boolean;
     volumeIdOfPath?: (path: string) => string | null;
     ensureSpace?: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<MangaStorageFallbackChoice | null>;
+    checkSpace?: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageSpaceCheckResult>;
     fallbackVolume?: (failedPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<MangaStorageFallbackChoice | null>;
+    notifyStorageFull?: (failedPath: string, details?: StorageFullDetails) => void;
     resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
     onChapterLocationSaved?: (chapterId: number, filePath: string) => void;
     limits?: MangaDownloadLimits;
@@ -691,6 +694,7 @@ export class MangaDownloadQueue {
     private tryReactiveFallback(job: MangaJob, failedOutputPath: string, error: MangaError): void {
         const fallbackVolume = this.deps.fallbackVolume;
         if (fallbackVolume === undefined) {
+            this.deps.notifyStorageFull?.(failedOutputPath);
             this.clearFallbackState(job.chapterId);
             this.handleDownloadOutcome(job, { status: 'error', error }, false);
             return;
@@ -731,6 +735,7 @@ export class MangaDownloadQueue {
                     this.pump();
                     return { status: 'cancelled' };
                 }
+                this.deps.notifyStorageFull?.(failedOutputPath);
                 this.clearFallbackState(job.chapterId);
                 this.handleDownloadOutcome(job, { status: 'error', error }, false);
                 return { status: 'error', error };
@@ -748,6 +753,9 @@ export class MangaDownloadQueue {
             if (isNoSpaceCode(error) && this.deps.fallbackVolume !== undefined) {
                 this.tryReactiveFallback(job, outputPath, mangaError);
                 return true;
+            }
+            if (isNoSpaceCode(error)) {
+                this.deps.notifyStorageFull?.(outputPath);
             }
             this.clearFallbackState(job.chapterId);
             this.finishWithError(job, mangaError);
@@ -789,7 +797,6 @@ export class MangaDownloadQueue {
                 !paused &&
                 !this.closed &&
                 this.jobs.get(chapter.id) === job &&
-                this.deps.fallbackVolume !== undefined &&
                 isNoSpaceError(result.error)
             ) {
                 this.tryReactiveFallback(job, outputPath, result.error);
@@ -816,7 +823,8 @@ export class MangaDownloadQueue {
             this.deps.onLibraryEntryChanged(job.mangaId);
             return false;
         }
-        if (this.deps.ensureSpace === undefined) {
+        const { checkSpace, ensureSpace } = this.deps;
+        if (checkSpace === undefined && ensureSpace === undefined) {
             return this.startActualDownload(job, manga, chapter, outputPath, format);
         }
         let cancelled = false;
@@ -824,12 +832,21 @@ export class MangaDownloadQueue {
         const cancelFn = (): void => {
             cancelled = true;
         };
-        const resultPromise = this.deps
-            .ensureSpace(outputPath, excluded)
-            .catch(() => {
-                return null;
+        let spacePromise: Promise<StorageSpaceCheckResult>;
+        if (checkSpace !== undefined) {
+            spacePromise = checkSpace(outputPath, excluded);
+        } else if (ensureSpace !== undefined) {
+            spacePromise = ensureSpace(outputPath, excluded).then((fallback): StorageSpaceCheckResult => {
+                return { ok: true, fallback };
+            });
+        } else {
+            return this.startActualDownload(job, manga, chapter, outputPath, format);
+        }
+        const resultPromise = spacePromise
+            .catch((): StorageSpaceCheckResult => {
+                return { ok: true, fallback: null };
             })
-            .then((fallback): { status: 'cancelled' } => {
+            .then((spaceResult): { status: 'cancelled' } => {
                 if (this.handles.get(chapter.id)?.cancel === cancelFn) {
                     this.handles.delete(chapter.id);
                     this.runSources.delete(chapter.id);
@@ -843,6 +860,24 @@ export class MangaDownloadQueue {
                     this.handleDownloadOutcome(job, { status: 'cancelled' }, paused, true);
                     return { status: 'cancelled' };
                 }
+                if (!spaceResult.ok) {
+                    this.deps.notifyStorageFull?.(outputPath, {
+                        volumeId: spaceResult.volumeId,
+                        volumeLabel: spaceResult.volumeLabel,
+                        freeBytes: spaceResult.freeBytes,
+                        requiredBytes: spaceResult.requiredBytes
+                    });
+                    this.clearFallbackState(chapter.id);
+                    this.tries.delete(chapter.id);
+                    this.finishWithError(job, {
+                        code: 'DISK',
+                        message: insufficientSpaceMessage(spaceResult.volumeLabel)
+                    });
+                    this.deps.onLibraryEntryChanged(job.mangaId);
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                const fallback = spaceResult.fallback;
                 let nextOutput = outputPath;
                 let nextFormat = format;
                 if (fallback !== null && !excluded.has(fallback.volumeId)) {
@@ -909,7 +944,7 @@ export class MangaDownloadQueue {
 
     private onFailure(job: MangaJob, error: MangaError): void {
         const tries = (this.tries.get(job.chapterId) ?? 0) + 1;
-        if (FINAL_ERRORS.has(error.code) || tries >= MAX_TRIES) {
+        if (FINAL_ERRORS.has(error.code) || isNoSpaceError(error) || tries >= MAX_TRIES) {
             this.tries.delete(job.chapterId);
             this.finishWithError(job, error);
             return;
@@ -944,11 +979,15 @@ export class MangaDownloadQueue {
         this.discardWork(job.chapterId);
         this.clearFallbackState(job.chapterId);
         this.deps.db.markFailed(job.chapterId, 'error', error);
-        const autoRetry = this.nextAutoRetry(job.chapterId);
-        if (autoRetry !== undefined) {
-            this.armAutoRetry(job.chapterId, autoRetry.nextAt);
-            this.update(job, { status: 'error', error, autoRetry });
-            return;
+        if (isNoSpaceError(error)) {
+            this.clearAutoRetry(job.chapterId);
+        } else {
+            const autoRetry = this.nextAutoRetry(job.chapterId);
+            if (autoRetry !== undefined) {
+                this.armAutoRetry(job.chapterId, autoRetry.nextAt);
+                this.update(job, { status: 'error', error, autoRetry });
+                return;
+            }
         }
         delete job.autoRetry;
         this.update(job, { status: 'error', error });

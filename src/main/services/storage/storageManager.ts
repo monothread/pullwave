@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync } from 'node:fs';
 import { dirname, posix, win32 } from 'node:path';
 import {
+    STORAGE_DOWNLOAD_MIN_FREE_BYTES,
     STORAGE_MARKER_VERSION,
     STORAGE_SAFETY_MARGIN_BYTES,
     type StorageAddResponse,
+    type StorageFullEvent,
     type StorageReconnectResponse,
     type StorageRenameResponse,
     type StorageSection,
@@ -128,10 +130,23 @@ export interface StorageFallbackChoice {
     rootPath: string;
 }
 
+export interface StorageFullDetails {
+    volumeId?: string;
+    volumeLabel?: string;
+    freeBytes?: number | null;
+    requiredBytes?: number | null;
+}
+
+export type StorageSpaceCheckResult =
+    | { ok: true; fallback: StorageFallbackChoice | null }
+    | { ok: false; volumeId: string; volumeLabel: string; freeBytes: number | null; requiredBytes: number };
+
 export interface StorageFallbackAdapters {
     volumeIdOfPath: (path: string) => string | null;
     ensureSpace: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageFallbackChoice | null>;
+    checkSpace: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageSpaceCheckResult>;
     fallbackVolume: (failedPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageFallbackChoice | null>;
+    notifyStorageFull: (failedPath: string, details?: StorageFullDetails) => void;
 }
 
 export function createStorageFallbackAdapters(storage: StorageManager | undefined): Partial<StorageFallbackAdapters> {
@@ -142,13 +157,17 @@ export function createStorageFallbackAdapters(storage: StorageManager | undefine
         volumeIdOfPath: (path) => {
             return storage.volumeIdOfPath(path);
         },
-        ensureSpace: async (targetPath, excludedVolumeIds) => {
-            const chosen = await storage.ensureSpaceOrFallback(targetPath, excludedVolumeIds);
-            return chosen === null ? null : { volumeId: chosen.volume.id, rootPath: chosen.volume.rootPath };
+        checkSpace: (targetPath, excludedVolumeIds) => {
+            return storage.checkDownloadSpace(targetPath, excludedVolumeIds);
         },
         fallbackVolume: async (failedPath, excludedVolumeIds) => {
             const chosen = await storage.switchToFallbackVolume(failedPath, excludedVolumeIds);
             return chosen === null ? null : { volumeId: chosen.volume.id, rootPath: chosen.volume.rootPath };
+        },
+        notifyStorageFull: (failedPath, details) => {
+            void storage.notifyFullForPath(failedPath, details).catch(() => {
+                return undefined;
+            });
         }
     };
 }
@@ -166,6 +185,7 @@ export interface StorageManagerOptions {
     initialPrimaryDir: string;
     otherRoots?: () => readonly string[];
     onDefaultChanged?: (volumeId: string, previousDefaultId: string) => void;
+    onFull?: (event: StorageFullEvent) => void;
     platform?: NodeJS.Platform;
     fs?: StorageManagerFs;
     generateId?: () => string;
@@ -1143,6 +1163,67 @@ export class StorageManager {
         return null;
     }
 
+    checkDownloadSpace(
+        targetPath: string,
+        excludedVolumeIds: ReadonlySet<string> = new Set(),
+        minFreeBytes: number = STORAGE_DOWNLOAD_MIN_FREE_BYTES[this.section]
+    ): Promise<StorageSpaceCheckResult> {
+        return this.runFallbackSerialized(async () => {
+            const targetVolume = this.volumeContaining(targetPath);
+            if (targetVolume === null || !this.statusOf(targetVolume).online) {
+                return { ok: true, fallback: null };
+            }
+            const isExcluded = excludedVolumeIds.has(targetVolume.id);
+            const space = isExcluded ? null : await this.fs.readSpace(targetVolume.rootPath);
+            if (!isExcluded && (space === null || space.freeBytes >= minFreeBytes)) {
+                return { ok: true, fallback: null };
+            }
+            if (this.data.volumes.length > 1) {
+                const chosen = await this.selectAndPromoteFallback(targetVolume.id, excludedVolumeIds, minFreeBytes);
+                if (chosen !== null) {
+                    return {
+                        ok: true,
+                        fallback: { volumeId: chosen.volume.id, rootPath: chosen.volume.rootPath }
+                    };
+                }
+            }
+            const measuredFree = space !== null ? space.freeBytes : ((await this.fs.readSpace(targetVolume.rootPath))?.freeBytes ?? null);
+            return {
+                ok: false,
+                volumeId: targetVolume.id,
+                volumeLabel: targetVolume.label,
+                freeBytes: measuredFree,
+                requiredBytes: minFreeBytes
+            };
+        });
+    }
+
+    async notifyFullForPath(targetPath: string, details: StorageFullDetails = {}): Promise<void> {
+        if (this.options.onFull === undefined) {
+            return;
+        }
+        const matchedVolume = details.volumeId !== undefined ? this.getVolume(details.volumeId) : this.volumeContaining(targetPath);
+        const volumeId = details.volumeId ?? matchedVolume?.id ?? null;
+        const volumeLabel = details.volumeLabel ?? matchedVolume?.label ?? this.getDefaultVolume().label;
+        let resolvedFree: number | null = details.freeBytes ?? null;
+        if (details.freeBytes === undefined && matchedVolume !== null && this.statusOf(matchedVolume).online) {
+            const space = await this.fs.readSpace(matchedVolume.rootPath);
+            resolvedFree = space?.freeBytes ?? null;
+        }
+        const event: StorageFullEvent = {
+            section: this.section,
+            volumeId,
+            volumeLabel,
+            freeBytes: resolvedFree,
+            requiredBytes: details.requiredBytes === undefined ? STORAGE_DOWNLOAD_MIN_FREE_BYTES[this.section] : details.requiredBytes
+        };
+        try {
+            this.options.onFull(event);
+        } catch {
+            void 0;
+        }
+    }
+
     ensureSpaceOrFallback(
         targetPath: string,
         excludedVolumeIds: ReadonlySet<string> = new Set(),
@@ -1172,7 +1253,7 @@ export class StorageManager {
     switchToFallbackVolume(
         failedPathOrVolumeId: string,
         excludedVolumeIds: ReadonlySet<string> = new Set(),
-        minFreeBytes: number = STORAGE_SAFETY_MARGIN_BYTES
+        minFreeBytes: number = STORAGE_DOWNLOAD_MIN_FREE_BYTES[this.section]
     ): Promise<StorageFallbackResult | null> {
         if (this.data.volumes.length <= 1) {
             return Promise.resolve(null);

@@ -1,5 +1,6 @@
 import type { RepairResult } from './imageHeaderRepair';
-import { isNoSpaceCode, isNoSpaceMessage, NO_SPACE_ERROR } from './storage/diskErrors';
+import { insufficientSpaceMessage, isNoSpaceCode, isNoSpaceMessage, NO_SPACE_ERROR } from './storage/diskErrors';
+import type { StorageFullDetails, StorageSpaceCheckResult } from './storage/storageManager';
 import { posix, win32 } from 'node:path';
 import type {
     AniDownloadProgress,
@@ -68,7 +69,9 @@ export interface AnimeQueueDependencies {
     isVolumeOffline?: (path: string) => boolean;
     volumeIdOfPath?: (path: string) => string | null;
     ensureSpace?: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<AnimeStorageFallbackChoice | null>;
+    checkSpace?: (targetPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<StorageSpaceCheckResult>;
     fallbackVolume?: (failedPath: string, excludedVolumeIds: ReadonlySet<string>) => Promise<AnimeStorageFallbackChoice | null>;
+    notifyStorageFull?: (failedPath: string, details?: StorageFullDetails) => void;
     resolveLocation?: (filePath: string) => { volumeId: string; relativePath: string } | null;
     onEpisodeLocationSaved?: (episodeId: number, filePath: string) => void;
     maxConcurrent?: number;
@@ -750,6 +753,7 @@ export class AnimeDownloadQueue {
     private tryReactiveFallback(job: AnimeJob, failedDir: string, error: AniError): void {
         const fallbackVolume = this.deps.fallbackVolume;
         if (fallbackVolume === undefined) {
+            this.deps.notifyStorageFull?.(failedDir);
             this.forgetFailures(job.episodeId);
             this.clearFallbackState(job.episodeId);
             this.finishWithError(job, error);
@@ -818,6 +822,7 @@ export class AnimeDownloadQueue {
                     this.pump();
                     return { status: 'cancelled' };
                 }
+                this.deps.notifyStorageFull?.(failedDir);
                 this.clearFallbackState(job.episodeId);
                 this.forgetFailures(job.episodeId);
                 this.finishWithError(job, error);
@@ -838,6 +843,9 @@ export class AnimeDownloadQueue {
             if (isNoSpaceCode(error) && this.deps.fallbackVolume !== undefined) {
                 this.tryReactiveFallback(job, downloadDir, unknownError(error));
                 return true;
+            }
+            if (isNoSpaceCode(error)) {
+                this.deps.notifyStorageFull?.(downloadDir);
             }
             this.clearFallbackState(job.episodeId);
             this.finishWithError(job, unknownError(error));
@@ -888,7 +896,6 @@ export class AnimeDownloadQueue {
                 !paused &&
                 !this.closed &&
                 this.jobs.get(job.episodeId) === job &&
-                this.deps.fallbackVolume !== undefined &&
                 isNoSpaceError(result.error)
             ) {
                 this.tryReactiveFallback(job, downloadDir, result.error);
@@ -921,7 +928,8 @@ export class AnimeDownloadQueue {
             this.deps.onLibraryEntryChanged(job.animeId);
             return false;
         }
-        if (this.deps.ensureSpace === undefined) {
+        const { checkSpace, ensureSpace } = this.deps;
+        if (checkSpace === undefined && ensureSpace === undefined) {
             return this.startActualDownload(job, anime, downloadDir, platform);
         }
         let cancelled = false;
@@ -929,12 +937,21 @@ export class AnimeDownloadQueue {
         const cancelFn = (): void => {
             cancelled = true;
         };
-        const resultPromise = this.deps
-            .ensureSpace(downloadDir, excluded)
-            .catch(() => {
-                return null;
+        let spacePromise: Promise<StorageSpaceCheckResult>;
+        if (checkSpace !== undefined) {
+            spacePromise = checkSpace(downloadDir, excluded);
+        } else if (ensureSpace !== undefined) {
+            spacePromise = ensureSpace(downloadDir, excluded).then((fallback): StorageSpaceCheckResult => {
+                return { ok: true, fallback };
+            });
+        } else {
+            return this.startActualDownload(job, anime, downloadDir, platform);
+        }
+        const resultPromise = spacePromise
+            .catch((): StorageSpaceCheckResult => {
+                return { ok: true, fallback: null };
             })
-            .then((fallback): AniRunResult<{ filePath: string | null }> => {
+            .then((spaceResult): AniRunResult<{ filePath: string | null }> => {
                 if (this.handles.get(job.episodeId)?.cancel === cancelFn) {
                     this.handles.delete(job.episodeId);
                 }
@@ -947,6 +964,25 @@ export class AnimeDownloadQueue {
                     this.handleDownloadOutcome(job, anime, downloadDir, platform, { status: 'cancelled' }, false, paused, true);
                     return { status: 'cancelled' };
                 }
+                if (!spaceResult.ok) {
+                    this.deps.notifyStorageFull?.(downloadDir, {
+                        volumeId: spaceResult.volumeId,
+                        volumeLabel: spaceResult.volumeLabel,
+                        freeBytes: spaceResult.freeBytes,
+                        requiredBytes: spaceResult.requiredBytes
+                    });
+                    this.clearFallbackState(job.episodeId);
+                    this.forgetFailures(job.episodeId);
+                    this.finishWithError(job, {
+                        code: 'UNKNOWN',
+                        raw: insufficientSpaceMessage(spaceResult.volumeLabel)
+                    });
+                    this.startsWhileHeld.delete(job.episodeId);
+                    this.deps.onLibraryEntryChanged(job.animeId);
+                    this.pump();
+                    return { status: 'cancelled' };
+                }
+                const fallback = spaceResult.fallback;
                 let nextDir = downloadDir;
                 if (fallback !== null && !excluded.has(fallback.volumeId)) {
                     this.recordTriedVolume(job.episodeId, downloadDir);
@@ -1125,7 +1161,7 @@ export class AnimeDownloadQueue {
             return;
         }
         const tries = (this.tries.get(job.episodeId) ?? 0) + 1;
-        if (FINAL_ERRORS.has(error.code) || tries >= ANIME_MAX_TRIES) {
+        if (FINAL_ERRORS.has(error.code) || isNoSpaceError(error) || tries >= ANIME_MAX_TRIES) {
             this.forgetFailures(job.episodeId);
             this.finishWithError(job, error);
             if (isSiteClosed(error.code) && this.hasQueuedJob(job.episodeId)) {
@@ -1385,7 +1421,7 @@ export class AnimeDownloadQueue {
         const replacement = this.pendingReplacements.get(job.episodeId);
         if (replacement === undefined) {
             this.deps.db.markFailed(job.episodeId, 'error', error);
-            if (isUnavailableSource(error.code)) {
+            if (isUnavailableSource(error.code) || isNoSpaceError(error)) {
                 this.clearAutoRetry(job.episodeId);
             } else {
                 const autoRetry = this.nextAutoRetry(job.episodeId);

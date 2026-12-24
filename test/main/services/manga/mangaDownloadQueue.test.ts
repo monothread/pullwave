@@ -2548,4 +2548,203 @@ describe('MangaDownloadQueue automatic disk fallback', () => {
         expect(removedPaths).toEqual([chapterWorkDirectory('/mnt/disk-1/One Piece/Chapter 1.cbz')]);
         expect(downloads[0]?.options.outputPath).toBe('/mnt/disk-2/One Piece/Chapter 1.cbz');
     });
+
+    it('blocks chapter before starting and notifies storage full when checkSpace fails with no fallback', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const ensureDirectory = vi.fn();
+        const notifyStorageFull = vi.fn();
+        const manga = db.upsertManga({ remoteId: 9, sourceId: 'src-a', title: 'Full Manga', thumbnailUrl: null });
+        const ch = db.ensureChapter(manga.id, chapter(1));
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            checkSpace: async () => {
+                return {
+                    ok: false,
+                    volumeId: 'primary',
+                    volumeLabel: 'Primary Library',
+                    freeBytes: 5 * 1024 * 1024,
+                    requiredBytes: 50 * 1024 * 1024
+                };
+            },
+            notifyStorageFull,
+            ensureDirectory,
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue(
+            request([chapter(1)], {
+                manga: { remoteId: 9, sourceId: 'src-a', title: 'Full Manga', thumbnailUrl: null }
+            })
+        );
+        await flush();
+
+        expect(ensureDirectory).not.toHaveBeenCalled();
+        expect(downloads).toHaveLength(0);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Full Manga/Chapter 1.cbz', {
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 5 * 1024 * 1024,
+            requiredBytes: 50 * 1024 * 1024
+        });
+        expect(db.getChapter(ch.id)?.status).toBe('error');
+        expect(db.getAutoRetry(ch.id)).toBeNull();
+        expect(queue.list()[0]?.error).toEqual({
+            code: 'DISK',
+            message: 'Insufficient disk space on "Primary Library". Add a new disk in Manage Disks & Storage.'
+        });
+    });
+
+    it('notifies storage full on mid-download ENOSPC even when fallbackVolume is undefined', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const notifyStorageFull = vi.fn();
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            notifyStorageFull,
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue(
+            request([chapter(1)], {
+                manga: { remoteId: 11, sourceId: 'src-a', title: 'No Fallback Manga', thumbnailUrl: null }
+            })
+        );
+        downloads[0]?.finish({
+            status: 'error',
+            error: { code: 'DISK', message: 'ENOSPC: no space left on device' }
+        });
+        await flush();
+
+        expect(downloads).toHaveLength(1);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/No Fallback Manga/Chapter 1.cbz');
+        expect(db.getAutoRetry(queue.list()[0]!.chapterId)).toBeNull();
+    });
+
+    it('notifies storage full without retrying when reactive fallback finds no other disk', async () => {
+        const db = new MangaDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const notifyStorageFull = vi.fn();
+        const queue = new MangaDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: () => {
+                return 'primary';
+            },
+            fallbackVolume: async () => {
+                return null;
+            },
+            notifyStorageFull,
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            download: (options) => {
+                let finish: (result: Result) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<Result>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue(
+            request([chapter(1)], {
+                manga: { remoteId: 10, sourceId: 'src-a', title: 'Midway Full', thumbnailUrl: null }
+            })
+        );
+        downloads[0]?.finish({
+            status: 'error',
+            error: { code: 'DISK', message: 'ENOSPC: no space left on device' }
+        });
+        await flush();
+
+        expect(downloads).toHaveLength(1);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Midway Full/Chapter 1.cbz');
+        expect(queue.list()[0]?.status).toBe('error');
+    });
 });

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { STORAGE_MARKER_FILES, type StorageSection } from '@shared/storage';
+import { STORAGE_MARKER_FILES, type StorageFullEvent, type StorageSection } from '@shared/storage';
 import { PRIMARY_VOLUME_ID, StorageManager } from '@main/services/storage/storageManager';
 import * as atomicWrite from '@main/services/storage/atomicWrite';
 import { markerPathFor, readVolumeMarker, writeVolumeMarker } from '@main/services/storage/volumeMarker';
@@ -816,6 +816,150 @@ describe('StorageManager', () => {
             expect(chosen?.switched).toBe(true);
             expect(manager.getDefaultVolumeId()).toBe('disk-2');
             expect(manager.volumeIdOfPath(join(disk2, 'Show', 'ep.mp4'))).toBe('disk-2');
+        });
+
+        it('checks download space in O(1) using per-section margins without calling folderBytes and handles fallbacks and null statfs', async () => {
+            const base = makeTempDir();
+            const animeDir = join(base, 'anime');
+            const animeDisk2 = join(base, 'anime-2');
+            const mangaDir = join(base, 'manga');
+            mkdirSync(animeDir, { recursive: true });
+            mkdirSync(animeDisk2, { recursive: true });
+            mkdirSync(mangaDir, { recursive: true });
+            const folderBytes = vi.fn(async () => {
+                return 0;
+            });
+            const animeFullEvents: StorageFullEvent[] = [];
+            let animeFree: number | null = 99 * 1024 * 1024;
+            let animeDisk2Free: number | null = 150 * 1024 * 1024;
+            let mangaFree: number | null = 49 * 1024 * 1024;
+            let throwOnFull = false;
+
+            const makeFs = (getFree: (path: string) => number | null, getDev: (path: string) => number) => {
+                return {
+                    exists: existsSync,
+                    isDirectory: () => {
+                        return true;
+                    },
+                    deviceOf: getDev,
+                    makeDirectory: () => {
+                        return;
+                    },
+                    isWritable: () => {
+                        return true;
+                    },
+                    readSpace: async (path: string) => {
+                        const free = getFree(path);
+                        return free === null ? null : { totalBytes: 1024 * 1024 * 1024, freeBytes: free };
+                    },
+                    folderBytes,
+                    marker: {
+                        read: (path: string) => {
+                            return existsSync(path) ? readFileSync(path, 'utf-8') : null;
+                        },
+                        writeAtomic: (path: string, content: string) => {
+                            writeFileSync(path, content);
+                        }
+                    }
+                };
+            };
+
+            const animeManager = new StorageManager({
+                section: 'anime',
+                storePath: join(base, 'anime-storage-volumes.json'),
+                initialPrimaryDir: animeDir,
+                generateId: () => {
+                    return 'disk-2';
+                },
+                onFull: (event) => {
+                    animeFullEvents.push(event);
+                    if (throwOnFull) {
+                        throw new Error('listener boom');
+                    }
+                },
+                fs: makeFs(
+                    (path) => {
+                        return path === animeDisk2 ? animeDisk2Free : animeFree;
+                    },
+                    (path) => {
+                        return path === animeDisk2 ? 20 : 10;
+                    }
+                )
+            });
+            const mangaManager = new StorageManager({
+                section: 'manga',
+                storePath: join(base, 'manga-storage-volumes.json'),
+                initialPrimaryDir: mangaDir,
+                fs: makeFs(
+                    () => {
+                        return mangaFree;
+                    },
+                    () => {
+                        return 10;
+                    }
+                )
+            });
+
+            expect(await animeManager.checkDownloadSpace(join(animeDir, 'Show', 'ep.mp4'))).toEqual({
+                ok: false,
+                volumeId: 'primary',
+                volumeLabel: 'Primary Library',
+                freeBytes: 99 * 1024 * 1024,
+                requiredBytes: 100 * 1024 * 1024
+            });
+            expect(await mangaManager.checkDownloadSpace(join(mangaDir, 'Title', 'Ch 1.cbz'))).toEqual({
+                ok: false,
+                volumeId: 'primary',
+                volumeLabel: 'Primary Library',
+                freeBytes: 49 * 1024 * 1024,
+                requiredBytes: 50 * 1024 * 1024
+            });
+
+            animeFree = 100 * 1024 * 1024;
+            mangaFree = 50 * 1024 * 1024;
+            expect(await animeManager.checkDownloadSpace(join(animeDir, 'Show', 'ep.mp4'))).toEqual({ ok: true, fallback: null });
+            expect(await mangaManager.checkDownloadSpace(join(mangaDir, 'Title', 'Ch 1.cbz'))).toEqual({ ok: true, fallback: null });
+
+            animeFree = null;
+            expect(await animeManager.checkDownloadSpace(join(animeDir, 'Show', 'ep.mp4'))).toEqual({ ok: true, fallback: null });
+            expect(await animeManager.checkDownloadSpace(join(animeDir, 'Show', 'ep.mp4'), new Set(['primary']))).toEqual({
+                ok: false,
+                volumeId: 'primary',
+                volumeLabel: 'Primary Library',
+                freeBytes: null,
+                requiredBytes: 100 * 1024 * 1024
+            });
+
+            expect(folderBytes).not.toHaveBeenCalled();
+
+            await animeManager.addVolume(animeDisk2, 'Disk 2');
+            folderBytes.mockClear();
+            animeFree = 10 * 1024 * 1024;
+            expect(await animeManager.checkDownloadSpace(join(animeDir, 'Show', 'ep.mp4'))).toEqual({
+                ok: true,
+                fallback: { volumeId: 'disk-2', rootPath: animeDisk2 }
+            });
+            animeDisk2Free = 5 * 1024 * 1024;
+            expect(await animeManager.checkDownloadSpace(join(animeDisk2, 'Show', 'ep.mp4'))).toEqual({
+                ok: false,
+                volumeId: 'disk-2',
+                volumeLabel: 'Disk 2',
+                freeBytes: 5 * 1024 * 1024,
+                requiredBytes: 100 * 1024 * 1024
+            });
+            expect(folderBytes).not.toHaveBeenCalled();
+
+            throwOnFull = true;
+            await animeManager.notifyFullForPath(join(animeDir, 'Show', 'ep.mp4'));
+            expect(animeFullEvents).toEqual([
+                {
+                    section: 'anime',
+                    volumeId: 'primary',
+                    volumeLabel: 'Primary Library',
+                    freeBytes: 10 * 1024 * 1024,
+                    requiredBytes: 100 * 1024 * 1024
+                }
+            ]);
         });
     });
 

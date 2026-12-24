@@ -4,6 +4,10 @@ export const STORAGE_MARKER_FILES = {
 } as const;
 export const STORAGE_MARKER_VERSION = 1;
 export const STORAGE_SAFETY_MARGIN_BYTES = 10 * 1024 * 1024;
+export const STORAGE_DOWNLOAD_MIN_FREE_BYTES: Record<StorageSection, number> = {
+    anime: 100 * 1024 * 1024,
+    manga: 50 * 1024 * 1024
+};
 export const MAX_VOLUME_LABEL_LENGTH = 60;
 
 export const STORAGE_SECTIONS = ['anime', 'manga'] as const;
@@ -159,6 +163,14 @@ export type StorageMigrateResponse =
     | { ok: true; section: StorageSection; volume: StorageVolumeInfo; count: number; files: number; destination: string }
     | { ok: false; reason: StorageMigrateFailure };
 
+export interface StorageFullEvent {
+    section: StorageSection;
+    volumeId: string | null;
+    volumeLabel: string;
+    freeBytes: number | null;
+    requiredBytes: number | null;
+}
+
 export interface StoragePurgeItemResponse {
     ok: boolean;
     reason?: 'not-found' | 'busy';
@@ -179,4 +191,5 @@ export interface StorageApi {
     onMoveProgress: (listener: (progress: StorageMoveProgress) => void) => () => void;
     onMigrateProgress: (listener: (progress: StorageMigrateProgress) => void) => () => void;
     onChanged: (listener: (section?: StorageSection) => void) => () => void;
+    onFull: (listener: (event: StorageFullEvent) => void) => () => void;
 }

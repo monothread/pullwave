@@ -3612,13 +3612,23 @@ describe('AnimeDownloadQueue changes the server by itself', () => {
         expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { code: 'NO_SERVERS' } });
     });
 
-    it.each(['ERROR: unable to write data: [Errno 28] No space left on device', "ERROR: unable to open for writing: [Errno 13] Permission denied: 'x'"])('does not blame the server for a problem of this computer: %s', async (raw) => {
+    it('does not blame the server for a local permission problem and retries up to max tries', async () => {
+        const raw = "ERROR: unable to open for writing: [Errno 13] Permission denied: 'x'";
         const { fail, skipped, downloads, db } = started();
         for (let run = 0; run < ANIME_MAX_TRIES; run += 1) {
             expect(skipped()).toEqual([]);
             await fail('1080p A', 0, { status: 'error', error: { code: 'NETWORK', raw } });
         }
         expect(downloads).toHaveLength(ANIME_MAX_TRIES);
+        expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { raw } });
+    });
+
+    it('stops immediately without switching server or retrying when disk is full', async () => {
+        const raw = 'ERROR: unable to write data: [Errno 28] No space left on device';
+        const { fail, skipped, downloads, db } = started();
+        expect(skipped()).toEqual([]);
+        await fail('1080p A', 0, { status: 'error', error: { code: 'NETWORK', raw } });
+        expect(downloads).toHaveLength(1);
         expect(db.getEpisode(1)).toMatchObject({ status: 'error', error: { raw } });
     });
 
@@ -4757,5 +4767,227 @@ describe('AnimeDownloadQueue automatic disk fallback', () => {
 
         expect(downloads).toHaveLength(0);
         expect(queue.list()[0]?.status).toBe('cancelled');
+    });
+
+    it('blocks download before starting and notifies storage full when checkSpace fails with no fallback', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const ensureDirectory = vi.fn();
+        const notifyStorageFull = vi.fn();
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            checkSpace: async () => {
+                return {
+                    ok: false,
+                    volumeId: 'primary',
+                    volumeLabel: 'Primary Library',
+                    freeBytes: 10 * 1024 * 1024,
+                    requiredBytes: 100 * 1024 * 1024
+                };
+            },
+            notifyStorageFull,
+            ensureDirectory,
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'Full Disk Show', query: 'full', index: 1, episodes: ['1'] });
+        await settleResults();
+
+        expect(ensureDirectory).not.toHaveBeenCalled();
+        expect(downloads).toHaveLength(0);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Full Disk Show/Episode 1', {
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 10 * 1024 * 1024,
+            requiredBytes: 100 * 1024 * 1024
+        });
+        expect(queue.list()[0]?.status).toBe('error');
+        expect(queue.list()[0]?.error?.raw).toContain('Insufficient disk space on "Primary Library"');
+        expect(db.getAutoRetry(queue.list()[0]!.episodeId)).toBeNull();
+    });
+
+    it('does not notify storage full when cancelled during checkSpace returning ok false', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const notifyStorageFull = vi.fn();
+        let resolveSpace: (value: { ok: false; volumeId: string; volumeLabel: string; freeBytes: number; requiredBytes: number }) => void = () => {
+            return undefined;
+        };
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            checkSpace: () => {
+                return new Promise((resolve) => {
+                    resolveSpace = resolve;
+                });
+            },
+            notifyStorageFull,
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: vi.fn()
+        });
+
+        const anime = queue.enqueue({ title: 'Cancel Full', query: 'cf', index: 1, episodes: ['1'] });
+        queue.cancel(anime!.episodes[0]!.id);
+        resolveSpace({
+            ok: false,
+            volumeId: 'primary',
+            volumeLabel: 'Primary Library',
+            freeBytes: 1,
+            requiredBytes: 100 * 1024 * 1024
+        });
+        await settleResults();
+
+        expect(notifyStorageFull).not.toHaveBeenCalled();
+        expect(queue.list()[0]?.status).toBe('cancelled');
+    });
+
+    it('notifies storage full on mid-download ENOSPC even when fallbackVolume is undefined', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const notifyStorageFull = vi.fn();
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            notifyStorageFull,
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'No Fallback Mid', query: 'nfm', index: 1, episodes: ['1'] });
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'ENOSPC: no space left on device' } });
+        await settleResults();
+
+        expect(downloads).toHaveLength(1);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/No Fallback Mid/Episode 1');
+        expect(db.getAutoRetry(queue.list()[0]!.episodeId)).toBeNull();
+    });
+
+    it('notifies storage full without retrying when reactive fallback finds no other disk', async () => {
+        const db = new AnimeDb(':memory:', () => {
+            return 1000;
+        });
+        const downloads: Download[] = [];
+        const notifyStorageFull = vi.fn();
+        const queue = new AnimeDownloadQueue({
+            db,
+            platform: 'linux',
+            defaultDownloadDir: '/mnt/disk-1',
+            getSettings: () => {
+                return { ...DEFAULT_SETTINGS, animeDownloadDir: '/mnt/disk-1' };
+            },
+            baseDirectory: () => {
+                return '/mnt/disk-1';
+            },
+            volumeIdOfPath: () => {
+                return 'primary';
+            },
+            fallbackVolume: async () => {
+                return null;
+            },
+            notifyStorageFull,
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return 0;
+            },
+            onJobUpdate: vi.fn(),
+            onLibraryChanged: vi.fn(),
+            onLibraryEntryChanged: vi.fn(),
+            download: (options) => {
+                let finish: (result: DownloadResult) => void = () => {
+                    return undefined;
+                };
+                const result = new Promise<DownloadResult>((resolve) => {
+                    finish = resolve;
+                });
+                const cancel = vi.fn();
+                downloads.push({ options, cancel, finish });
+                return { result, cancel };
+            }
+        });
+
+        queue.enqueue({ title: 'Midway Full', query: 'mid', index: 1, episodes: ['1'] });
+        downloads[0]?.finish({ status: 'error', error: { code: 'UNKNOWN', raw: 'ENOSPC: no space left on device' } });
+        await settleResults();
+
+        expect(downloads).toHaveLength(1);
+        expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Midway Full/Episode 1');
+        expect(queue.list()[0]?.status).toBe('error');
     });
 });
