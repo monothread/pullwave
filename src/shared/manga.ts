@@ -520,6 +520,7 @@ export interface MangaApi {
     translations: () => Promise<MangaChapterTranslation[]>;
     onTranslationJob: (listener: (job: MangaTranslationJob) => void) => () => void;
     onTranslation: (listener: (translation: MangaChapterTranslation) => void) => () => void;
+    onTranslationsChanged: (listener: () => void) => () => void;
     onMigrationProgress: (listener: (progress: MangaMigrationProgress) => void) => () => void;
     onNewChapters: (listener: (news: MangaNewChapters) => void) => () => void;
     onCheckState: (listener: (state: MangaCheckState) => void) => () => void;
@@ -527,6 +528,7 @@ export interface MangaApi {
     onServerStatus: (listener: (status: MangaServerStatus) => void) => () => void;
     onCloudflareActivity: (listener: (active: MangaCloudflareActivity[]) => void) => () => void;
     onJobUpdate: (listener: (job: MangaJob) => void) => () => void;
+    onJobsUpdate: (listener: (jobs: MangaJob[]) => void) => () => void;
     onQueueHeld: (listener: (held: boolean) => void) => () => void;
     onLibraryChanged: (listener: () => void) => () => void;
     onLibraryEntryChanged: (listener: (mangaId: number) => void) => () => void;

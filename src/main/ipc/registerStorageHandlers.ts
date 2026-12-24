@@ -36,8 +36,8 @@ import type { IpcMainLike } from './registerHandlers';
 export interface StorageHandlerDependencies {
     ipcMain: IpcMainLike;
     storages: Record<StorageSection, StorageManager | null>;
-    anime: Pick<AnimeRuntime, 'db' | 'queue' | 'handlers'> | null;
-    manga: Pick<MangaRuntime, 'db' | 'queue' | 'handlers'> | null;
+    anime: (Pick<AnimeRuntime, 'db' | 'queue' | 'handlers'> & Partial<Pick<AnimeRuntime, 'invalidateFileStates'>>) | null;
+    manga: (Pick<MangaRuntime, 'db' | 'queue' | 'handlers'> & Partial<Pick<MangaRuntime, 'invalidateFileStates'>>) | null;
     platform: NodeJS.Platform;
     operationLock?: StorageOperationLock;
     operationLocks?: Record<StorageSection, StorageOperationLock>;
@@ -265,7 +265,14 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
     };
 
     const notifyLibrary = (section: StorageSection): void => {
-        send(section === 'anime' ? IPC.eventAnimeLibrary : IPC.eventMangaLibrary);
+        if (section === 'anime') {
+            anime?.invalidateFileStates?.();
+            send(IPC.eventAnimeLibrary);
+        } else {
+            manga?.invalidateFileStates?.();
+            send(IPC.eventMangaLibrary);
+            send(IPC.eventMangaTranslationsChanged);
+        }
         notifyChanged(section);
     };
 
@@ -486,7 +493,14 @@ export function registerStorageHandlers(deps: StorageHandlerDependencies): void 
         });
         lastOnlineBySection[section] = nextOnline;
         if (statusChanged) {
-            send(section === 'anime' ? IPC.eventAnimeLibrary : IPC.eventMangaLibrary);
+            if (section === 'anime') {
+                anime?.invalidateFileStates?.();
+                send(IPC.eventAnimeLibrary);
+            } else {
+                manga?.invalidateFileStates?.();
+                send(IPC.eventMangaLibrary);
+                send(IPC.eventMangaTranslationsChanged);
+            }
         }
         return { section, volumes, items };
     });

@@ -73,6 +73,9 @@ export interface AnimeHandlerDependencies {
     isFileOffline?: (path: string) => boolean;
     isEpisodeOffline?: (episodeId: number) => boolean;
     resolveEpisodeState?: (episode: AnimeEpisodeRecord) => { fileMissing: boolean; volumeOffline: boolean };
+    resolveLibraryEpisodeStates?: (library: readonly LibraryAnime[]) => Map<number, { fileMissing: boolean; volumeOffline: boolean }>;
+    resolveAnimeEpisodeStates?: (anime: LibraryAnime) => Map<number, { fileMissing: boolean; volumeOffline: boolean }>;
+    invalidateFileStates?: (episodeIds?: readonly number[]) => void;
     refreshMetadata: (episodeId: number) => void;
     importLibrary: () => Promise<AnimeImportResponse>;
     checkAudio: () => Promise<AnimeAudioCheckResponse>;
@@ -413,7 +416,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         registerUnsupported(ipcMain);
         return;
     }
-    const { service, queue, db, fileExists, resolveEpisodeState } = deps;
+    const { service, queue, db, fileExists, resolveEpisodeState, resolveLibraryEpisodeStates, resolveAnimeEpisodeStates, invalidateFileStates } = deps;
     const operationLock = deps.operationLock ?? createStorageOperationLock();
 
     ipcMain.handle(IPC.animeStatus, (): AnimeStatus => {
@@ -523,16 +526,16 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         }
         queue.downloadMissing(validIds(ids));
     });
-    function present(anime: LibraryAnime): LibraryAnime {
+    function present(anime: LibraryAnime, episodeStates?: ReadonlyMap<number, { fileMissing: boolean; volumeOffline: boolean }>): LibraryAnime {
         return {
             ...anime,
             episodes: anime.episodes.map((episode) => {
-                if (resolveEpisodeState !== undefined) {
-                    const state = resolveEpisodeState(episode);
+                const resolved = episodeStates !== undefined ? episodeStates.get(episode.id) : resolveEpisodeState?.(episode);
+                if (resolved !== undefined) {
                     return {
                         ...episode,
-                        fileMissing: state.fileMissing,
-                        ...(state.volumeOffline ? { volumeOffline: true } : {})
+                        fileMissing: resolved.fileMissing,
+                        ...(resolved.volumeOffline ? { volumeOffline: true } : {})
                     };
                 }
                 return { ...episode, fileMissing: episode.status === 'done' && (episode.filePath === null || !fileExists(episode.filePath)) };
@@ -541,13 +544,17 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
     }
     ipcMain.handle(IPC.animeLibrary, () => {
         deps.sourceProvider?.();
-        return db.list().map(present);
+        const library = db.list();
+        const episodeStates = resolveLibraryEpisodeStates?.(library);
+        return library.map((anime) => {
+            return present(anime, episodeStates);
+        });
     });
     ipcMain.handle(IPC.animeLibraryEntry, (_event, animeId: unknown): LibraryAnime | null => {
         deps.sourceProvider?.();
         const id = asId(animeId);
         const anime = id === null ? null : db.getLibraryAnime(id);
-        return anime === null ? null : present(anime);
+        return anime === null ? null : present(anime, resolveAnimeEpisodeStates?.(anime));
     });
     ipcMain.handle(IPC.animeCheckAudio, async (): Promise<AnimeAudioCheckResponse> => {
         const result = await deps.checkAudio();
@@ -563,6 +570,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         return operationLock.runExclusive(async () => {
             const result = await deps.repairEpisodes(validIds(ids));
             if (result.ok) {
+                invalidateFileStates?.();
                 deps.onLibraryChanged();
             }
             return result;
@@ -575,6 +583,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         return operationLock.runExclusive(async () => {
             const result = await deps.importLibrary();
             if (result.ok) {
+                invalidateFileStates?.();
                 deps.onLibraryChanged();
             }
             return result;
@@ -587,6 +596,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         return operationLock.runExclusive(async () => {
             const result = await deps.migrateFolder();
             if (result.ok) {
+                invalidateFileStates?.();
                 deps.onLibraryChanged();
             }
             return result;
@@ -704,6 +714,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         const number = db.getEpisode(id)?.number ?? '';
         const episodeWasOffline = deps.isEpisodeOffline?.(id) === true;
         const filePath = db.removeEpisode(id);
+        invalidateFileStates?.([id]);
         if (filePath !== null && !episodeWasOffline && deps.isFileOffline?.(filePath) !== true) {
             deps.removeFiles(filesOfEpisode(filePath, undefined, deps.platform));
             const folder = episodeFolderOf(filePath, number, deps.platform);
@@ -736,6 +747,7 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
             return !isOffline;
         });
         const files = db.removeAnime(id, deps.platform);
+        invalidateFileStates?.(episodeIds);
         const onlineFiles = files.filter((file) => {
             return !offlineEpisodeFiles.has(pathKey(file, deps.platform)) && deps.isFileOffline?.(file) !== true;
         });

@@ -52,6 +52,7 @@ export interface MangaQueueDependencies {
     removePath: (path: string) => void;
     countCompletePages: (workDirectory: string) => number;
     onJobUpdate: (job: MangaJob) => void;
+    onJobsUpdate?: (jobs: MangaJob[]) => void;
     onLibraryChanged: () => void;
     onLibraryEntryChanged: (mangaId: number) => void;
     onChapterDownloaded?: (mangaId: number) => void;
@@ -126,46 +127,71 @@ export class MangaDownloadQueue {
     }
 
     enqueue(request: MangaDownloadRequest): LibraryManga | null {
-        const known = this.deps.db.findManga(request.manga.sourceId, request.manga.remoteId) !== null;
-        const manga = this.deps.db.upsertManga(request.manga);
-        if (request.details !== null) {
-            this.deps.db.saveDetails(manga.id, request.details);
-        }
-        [...request.chapters]
-            .sort((first, second) => {
-                return first.sourceOrder - second.sourceOrder;
-            })
-            .forEach((chapter) => {
-                this.queueChapter(manga, this.deps.db.ensureChapter(manga.id, chapter, known));
-            });
+        const { manga, chaptersToQueue } = this.deps.db.transaction(() => {
+            const known = this.deps.db.findManga(request.manga.sourceId, request.manga.remoteId) !== null;
+            const savedManga = this.deps.db.upsertManga(request.manga);
+            if (request.details !== null) {
+                this.deps.db.saveDetails(savedManga.id, request.details);
+            }
+            const toQueue: MangaChapterRecord[] = [];
+            [...request.chapters]
+                .sort((first, second) => {
+                    return first.sourceOrder - second.sourceOrder;
+                })
+                .forEach((chapter) => {
+                    const record = this.deps.db.ensureChapter(savedManga.id, chapter, known);
+                    if (!hasChapterFile(record.status) && !this.isActiveJob(record.id)) {
+                        this.deps.db.clearAutoRetrySchedule(record.id);
+                        this.deps.db.markQueued(record.id);
+                        toQueue.push(record);
+                    }
+                });
+            return { manga: savedManga, chaptersToQueue: toQueue };
+        });
+        const queued = chaptersToQueue.map((record) => {
+            return this.registerQueuedJob(manga, record);
+        });
+        this.emitJobs(queued);
         this.deps.onLibraryChanged();
         this.pump();
         return this.deps.db.getLibraryManga(manga.id);
     }
 
     addToLibrary(request: MangaDownloadRequest): LibraryManga | null {
-        const known = this.deps.db.findManga(request.manga.sourceId, request.manga.remoteId) !== null;
-        const manga = this.deps.db.upsertManga(request.manga);
-        if (request.details !== null) {
-            this.deps.db.saveDetails(manga.id, request.details);
-        }
-        this.deps.db.registerChapters(manga.id, request.chapters, known);
+        const manga = this.deps.db.transaction(() => {
+            const known = this.deps.db.findManga(request.manga.sourceId, request.manga.remoteId) !== null;
+            const savedManga = this.deps.db.upsertManga(request.manga);
+            if (request.details !== null) {
+                this.deps.db.saveDetails(savedManga.id, request.details);
+            }
+            this.deps.db.registerChapters(savedManga.id, request.chapters, known);
+            return savedManga;
+        });
         this.deps.onLibraryChanged();
         return this.deps.db.getLibraryManga(manga.id);
     }
 
     downloadMissing(mangaIds: readonly number[]): void {
-        mangaIds.forEach((mangaId) => {
-            const manga = this.deps.db.getManga(mangaId);
-            if (manga === null) {
-                return;
-            }
-            [...this.deps.db.chaptersOf(mangaId)].reverse().forEach((chapter) => {
-                if (!hasChapterFile(chapter.status)) {
-                    this.queueChapter(manga, chapter);
+        const pairs: Array<{ manga: MangaRecord; chapter: MangaChapterRecord }> = [];
+        this.deps.db.transaction(() => {
+            mangaIds.forEach((mangaId) => {
+                const manga = this.deps.db.getManga(mangaId);
+                if (manga === null) {
+                    return;
                 }
+                [...this.deps.db.chaptersOf(mangaId)].reverse().forEach((chapter) => {
+                    if (!hasChapterFile(chapter.status) && !this.isActiveJob(chapter.id)) {
+                        this.deps.db.clearAutoRetrySchedule(chapter.id);
+                        this.deps.db.markQueued(chapter.id);
+                        pairs.push({ manga, chapter });
+                    }
+                });
             });
         });
+        const queued = pairs.map(({ manga, chapter }) => {
+            return this.registerQueuedJob(manga, chapter);
+        });
+        this.emitJobs(queued);
         this.deps.onLibraryChanged();
         this.pump();
     }
@@ -175,22 +201,30 @@ export class MangaDownloadQueue {
         if (manga === null) {
             return;
         }
-        chapterRemoteIds
-            .flatMap((remoteId) => {
-                const chapter = this.deps.db.findChapter(mangaId, remoteId);
-                return chapter === null ? [] : [chapter];
-            })
-            .sort((first, second) => {
-                return first.sourceOrder - second.sourceOrder;
-            })
-            .forEach((chapter) => {
-                if (hasChapterFile(chapter.status) || this.isActiveJob(chapter.id)) {
-                    return;
-                }
-                this.tries.delete(chapter.id);
-                this.deps.db.enableAutoRetry(chapter.id);
-                this.queueChapter(manga, chapter, false);
-            });
+        const chaptersToQueue: MangaChapterRecord[] = [];
+        this.deps.db.transaction(() => {
+            chapterRemoteIds
+                .flatMap((remoteId) => {
+                    const chapter = this.deps.db.findChapter(mangaId, remoteId);
+                    return chapter === null ? [] : [chapter];
+                })
+                .sort((first, second) => {
+                    return first.sourceOrder - second.sourceOrder;
+                })
+                .forEach((chapter) => {
+                    if (hasChapterFile(chapter.status) || this.isActiveJob(chapter.id)) {
+                        return;
+                    }
+                    this.deps.db.enableAutoRetry(chapter.id);
+                    this.deps.db.markQueued(chapter.id);
+                    chaptersToQueue.push(chapter);
+                });
+        });
+        const queued = chaptersToQueue.map((chapter) => {
+            this.tries.delete(chapter.id);
+            return this.registerQueuedJob(manga, chapter);
+        });
+        this.emitJobs(queued);
         this.deps.onLibraryChanged();
         this.pump();
     }
@@ -295,13 +329,33 @@ export class MangaDownloadQueue {
     }
 
     pauseMangas(mangaIds: readonly number[]): void {
-        this.jobsOfMangas(mangaIds).forEach((job) => {
+        const targets = this.jobsOfMangas(mangaIds);
+        const runningIds: number[] = [];
+        const waitingJobs: MangaJob[] = [];
+        targets.forEach((job) => {
             if (job.status === 'running') {
-                this.pause(job.chapterId);
+                runningIds.push(job.chapterId);
             } else if (job.status === 'queued') {
-                this.pauseWaiting(job);
+                waitingJobs.push(job);
             }
         });
+        if (waitingJobs.length > 0) {
+            this.deps.db.transaction(() => {
+                waitingJobs.forEach((job) => {
+                    this.deps.db.markPaused(job.chapterId);
+                });
+            });
+        }
+        runningIds.forEach((chapterId) => {
+            this.pause(chapterId);
+        });
+        const paused = waitingJobs.map((job) => {
+            this.startsWhileHeld.delete(job.chapterId);
+            this.forgetRate(job.chapterId);
+            Object.assign(job, { status: 'paused', bytesPerSecond: null, etaSeconds: null });
+            return { ...job };
+        });
+        this.emitJobs(paused);
         this.deps.onLibraryChanged();
     }
 
@@ -427,12 +481,6 @@ export class MangaDownloadQueue {
         });
     }
 
-    private pauseWaiting(job: MangaJob): void {
-        this.startsWhileHeld.delete(job.chapterId);
-        this.deps.db.markPaused(job.chapterId);
-        this.update(job, { status: 'paused' });
-    }
-
     private isActiveJob(chapterId: number): boolean {
         const job = this.jobs.get(chapterId);
         return job !== undefined && isActive(job);
@@ -456,18 +504,35 @@ export class MangaDownloadQueue {
         };
     }
 
+    private emitJobs(jobs: MangaJob[]): void {
+        if (jobs.length === 0) {
+            return;
+        }
+        if (this.deps.onJobsUpdate !== undefined) {
+            this.deps.onJobsUpdate(jobs);
+            return;
+        }
+        jobs.forEach((job) => {
+            this.deps.onJobUpdate(job);
+        });
+    }
+
+    private registerQueuedJob(manga: MangaRecord, chapter: MangaChapterRecord): MangaJob {
+        this.clearRetryTimer(chapter.id);
+        const job = this.newJob(manga, chapter);
+        this.jobs.set(chapter.id, job);
+        return { ...job };
+    }
+
     private queueChapter(manga: MangaRecord, chapter: MangaChapterRecord, clearSchedule = true): void {
         if (hasChapterFile(chapter.status) || this.isActiveJob(chapter.id)) {
             return;
         }
-        this.clearRetryTimer(chapter.id);
         if (clearSchedule) {
             this.deps.db.clearAutoRetrySchedule(chapter.id);
         }
         this.deps.db.markQueued(chapter.id);
-        const job = this.newJob(manga, chapter);
-        this.jobs.set(chapter.id, job);
-        this.deps.onJobUpdate({ ...job });
+        this.deps.onJobUpdate(this.registerQueuedJob(manga, chapter));
     }
 
     private update(job: MangaJob, changes: Partial<MangaJob>): void {

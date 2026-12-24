@@ -235,6 +235,11 @@ const manga: CyberApi['manga'] = {
     onTranslation: (listener) => {
         return subscribe<MangaChapterTranslation>(IPC.eventMangaTranslation, listener);
     },
+    onTranslationsChanged: (listener) => {
+        return subscribe<undefined>(IPC.eventMangaTranslationsChanged, () => {
+            listener();
+        });
+    },
     onMigrationProgress: (listener) => {
         return subscribe<MangaMigrationProgress>(IPC.eventMangaMigration, listener);
     },
@@ -255,6 +260,9 @@ const manga: CyberApi['manga'] = {
     },
     onJobUpdate: (listener) => {
         return subscribe<MangaJob>(IPC.eventMangaJob, listener);
+    },
+    onJobsUpdate: (listener) => {
+        return subscribe<MangaJob[]>(IPC.eventMangaJobs, listener);
     },
     onQueueHeld: (listener) => {
         return subscribe<boolean>(IPC.eventMangaQueueHeld, listener);
@@ -777,6 +785,9 @@ const api: CyberApi = {
     },
     onAnimeJobUpdate: (listener) => {
         return subscribe<AnimeJob>(IPC.eventAnimeJob, listener);
+    },
+    onAnimeJobsUpdate: (listener) => {
+        return subscribe<AnimeJob[]>(IPC.eventAnimeJobs, listener);
     },
     onAnimeQueueHeld: (listener) => {
         return subscribe<boolean>(IPC.eventAnimeQueueHeld, listener);

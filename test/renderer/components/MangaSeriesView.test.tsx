@@ -132,7 +132,7 @@ describe('MangaSeriesView', () => {
         const user = userEvent.setup();
         renderView();
         await user.click(screen.getByRole('button', { name: 'DOWNLOAD ALL: Sousou no Frieren' }));
-        expect(mock.api.manga.downloadMissing.mock.calls).toEqual([[[1]], [[2]]]);
+        expect(mock.api.manga.downloadMissing.mock.calls).toEqual([[[1, 2]]]);
     });
 
     it('has no button to download when everything is downloaded', () => {

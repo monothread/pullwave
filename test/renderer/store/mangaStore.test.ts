@@ -71,7 +71,7 @@ describe('mangaStore init', () => {
         expect(mock.api.manga.checkState).toHaveBeenCalledTimes(1);
         expect(mock.api.manga.status).toHaveBeenCalledTimes(2);
         unsubscribe();
-        expect(mock.unsubscribers).toHaveLength(12);
+        expect(mock.unsubscribers).toHaveLength(14);
         mock.unsubscribers.forEach((fn) => {
             expect(fn).toHaveBeenCalledTimes(1);
         });
@@ -1118,10 +1118,13 @@ describe('mangaStore opening a manga', () => {
             expect(toasts()).toEqual([]);
         });
 
-        it('adds the manga to the library with all its chapters', async () => {
-            mock.api.manga.addToLibrary.mockResolvedValue(makeLibraryManga([]));
+        it('adds the manga to the library with all its chapters without rereading the whole library', async () => {
+            const added = makeLibraryManga([]);
+            mock.api.manga.addToLibrary.mockResolvedValue(added);
             await expect(state().addToLibrary()).resolves.toBe(true);
             expect(mock.api.manga.addToLibrary).toHaveBeenCalledWith({ manga: makeSummary(), details: makeDetails(), chapters });
+            expect(state().library).toEqual([added]);
+            expect(mock.api.manga.library).not.toHaveBeenCalled();
             expect(toasts()).toEqual(['Added to the library: One Piece']);
         });
 
@@ -1306,9 +1309,15 @@ describe('mangaStore library and jobs', () => {
         ]);
     });
 
-    it('downloads what is missing, opens the folder and removes a manga or a chapter, reading the library after', async () => {
+    it('downloads what is missing without rereading the library, opens the folder and removes a manga or a chapter', async () => {
+        mock.api.manga.library.mockClear();
+        await state().downloadMissing([]);
+        expect(mock.api.manga.downloadMissing).not.toHaveBeenCalled();
         await state().downloadMissing(4);
         expect(mock.api.manga.downloadMissing).toHaveBeenCalledWith([4]);
+        await state().downloadMissing([5, 6]);
+        expect(mock.api.manga.downloadMissing).toHaveBeenLastCalledWith([5, 6]);
+        expect(mock.api.manga.library).not.toHaveBeenCalled();
         await state().openFolder(4);
         expect(mock.api.manga.openFolder).toHaveBeenCalledWith(4);
         mock.api.manga.library.mockClear();
@@ -2144,14 +2153,33 @@ describe('mangaStore series, groups and the move to another source', () => {
         expect(mock.api.manga.groups).toHaveBeenCalledTimes(2);
     });
 
-    it('deletes a group and puts mangas in one or takes them out, reading the library after each', async () => {
+    it('deletes a group and updates group membership locally without reloading the library', async () => {
+        const entries = [makeLibraryManga([], { id: 4, groupIds: [] }), makeLibraryManga([], { id: 5, groupIds: [] })];
+        mock.api.manga.library.mockResolvedValue(entries);
         await state().deleteGroup(2);
         expect(mock.api.manga.deleteGroup).toHaveBeenCalledWith(2);
+        expect(mock.api.manga.library).toHaveBeenCalledTimes(1);
         await state().setGroupMembers(1, [4, 5], true);
         expect(mock.api.manga.setGroupMembers).toHaveBeenCalledWith(1, [4, 5], true);
+        expect(
+            state().library.map((manga) => {
+                return [manga.id, manga.groupIds];
+            })
+        ).toEqual([
+            [4, [1]],
+            [5, [1]]
+        ]);
         await state().setGroupMembers(1, [4], false);
         expect(mock.api.manga.setGroupMembers).toHaveBeenLastCalledWith(1, [4], false);
-        expect(mock.api.manga.library).toHaveBeenCalledTimes(3);
+        expect(
+            state().library.map((manga) => {
+                return [manga.id, manga.groupIds];
+            })
+        ).toEqual([
+            [4, []],
+            [5, [1]]
+        ]);
+        expect(mock.api.manga.library).toHaveBeenCalledTimes(1);
     });
 
     describe('deleting a group forgets the orders of its tab', () => {
@@ -3885,13 +3913,34 @@ describe('mangaStore translations', () => {
         expect(state().showTranslation).toBe(false);
     });
 
-    it('reads the translations again when the library changes, so the ones of a removed chapter go', async () => {
+    it('reads the translations again only when translations change, not on library metadata changes', async () => {
         mock.api.manga.translations.mockResolvedValueOnce([TRANSLATION]);
         await start();
         expect(state().translations).toEqual([TRANSLATION]);
+        mock.api.manga.translations.mockClear();
         mock.emitMangaLibraryChanged();
+        await Promise.resolve();
+        expect(mock.api.manga.translations).not.toHaveBeenCalled();
+        mock.emitMangaTranslationsChanged();
         await vi.waitFor(() => {
             expect(state().translations).toEqual([]);
         });
+        expect(mock.api.manga.translations).toHaveBeenCalledTimes(1);
+    });
+
+    it('upserts batched manga jobs via onJobsUpdate in a single update', async () => {
+        await start();
+        const first = makeMangaJob({ chapterId: 10, status: 'queued' });
+        const second = makeMangaJob({ chapterId: 11, status: 'queued' });
+        const updated = makeMangaJob({ chapterId: 10, status: 'running', percent: 50 });
+
+        mock.emitMangaJobs([first, second]);
+        expect(state().jobs).toEqual([first, second]);
+
+        mock.emitMangaJobs([updated]);
+        expect(state().jobs).toEqual([updated, second]);
+
+        mock.emitMangaJobs([]);
+        expect(state().jobs).toEqual([updated, second]);
     });
 });

@@ -4990,4 +4990,89 @@ describe('AnimeDownloadQueue automatic disk fallback', () => {
         expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Midway Full/Episode 1');
         expect(queue.list()[0]?.status).toBe('error');
     });
+
+    it('emits queued episodes in a single onJobsUpdate batch for downloadMissing', () => {
+        const db = new AnimeDb(':memory:');
+        const onJobUpdate = vi.fn();
+        const onJobsUpdate = vi.fn();
+        const onLibraryChanged = vi.fn();
+        const queue = new AnimeDownloadQueue({
+            db,
+            getSettings: () => {
+                return DEFAULT_SETTINGS;
+            },
+            defaultDownloadDir: '/downloads',
+            ensureDirectory: vi.fn(),
+            directoryExists: () => {
+                return false;
+            },
+            fileSize: () => {
+                return null;
+            },
+            onJobUpdate,
+            onJobsUpdate,
+            onLibraryChanged,
+            onLibraryEntryChanged: vi.fn(),
+            maxConcurrent: 0,
+            download: () => {
+                return {
+                    result: new Promise(() => {
+                        return undefined;
+                    }),
+                    cancel: vi.fn()
+                };
+            }
+        });
+        const added = queue.addToLibrary({
+            title: 'Batched',
+            query: 'batched',
+            index: 1,
+            episodes: ['1', '2', '3'],
+            series: null,
+            season: null,
+            seasonName: null
+        });
+        if (!added.ok) {
+            throw new Error('Expected addToLibrary to succeed');
+        }
+        onJobsUpdate.mockClear();
+        onJobUpdate.mockClear();
+        onLibraryChanged.mockClear();
+
+        queue.downloadMissing([added.anime.id]);
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: AnimeJob) => {
+            return { episodeId: job.episodeId, animeId: job.animeId, episode: job.episode, status: job.status };
+        })).toEqual([
+            { episodeId: added.anime.episodes[0]!.id, animeId: added.anime.id, episode: '1', status: 'queued' },
+            { episodeId: added.anime.episodes[1]!.id, animeId: added.anime.id, episode: '2', status: 'queued' },
+            { episodeId: added.anime.episodes[2]!.id, animeId: added.anime.id, episode: '3', status: 'queued' }
+        ]);
+        expect(onJobUpdate).not.toHaveBeenCalled();
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1);
+
+        onJobsUpdate.mockClear();
+        queue.downloadMissing([added.anime.id]);
+        expect(onJobsUpdate).not.toHaveBeenCalled();
+
+        queue.pauseAnimes([added.anime.id]);
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: AnimeJob) => {
+            return { episode: job.episode, status: job.status };
+        })).toEqual([
+            { episode: '1', status: 'paused' },
+            { episode: '2', status: 'paused' },
+            { episode: '3', status: 'paused' }
+        ]);
+
+        onJobsUpdate.mockClear();
+        queue.enqueue({ title: 'Second', query: 'second', index: 1, episodes: ['1', '2'] });
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: AnimeJob) => {
+            return { animeTitle: job.animeTitle, episode: job.episode, status: job.status };
+        })).toEqual([
+            { animeTitle: 'Second', episode: '1', status: 'queued' },
+            { animeTitle: 'Second', episode: '2', status: 'queued' }
+        ]);
+    });
 });

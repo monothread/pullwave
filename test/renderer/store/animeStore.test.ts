@@ -90,7 +90,7 @@ describe('init', () => {
         });
 
         dispose();
-        expect(mock.unsubscribers).toHaveLength(11);
+        expect(mock.unsubscribers).toHaveLength(12);
         mock.unsubscribers.forEach((unsubscribe) => {
             expect(unsubscribe).toHaveBeenCalledTimes(1);
         });
@@ -430,12 +430,13 @@ describe('addToLibrary', () => {
         expect(mock.api.addAnimeToLibrary).toHaveBeenNthCalledWith(2, { title: 'Naruto', query: 'naruto', index: 2, episodes: ['1', '2', '3'], series: 'Naruto', season: 1, seasonName: null });
     });
 
-    it('reads the library again and says how many episodes the anime has now', async () => {
+    it('updates the library from the added anime without rereading it and says how many episodes it has now', async () => {
         const anime = added(3);
         mock.api.addAnimeToLibrary.mockResolvedValue({ ok: true, anime });
         mock.api.listAnimeLibrary.mockResolvedValue([anime]);
         await useAnimeStore.getState().addToLibrary(null);
         expect(useAnimeStore.getState().library).toEqual([anime]);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
         expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: 'Added to the library: Naruto (3 episodes).' });
     });
 
@@ -491,13 +492,24 @@ describe('addToLibrary', () => {
 });
 
 describe('downloadMissing', () => {
-    it('asks the app to queue what is missing of these anime, and reads the library again', async () => {
+    it('asks the app to queue what is missing of these anime without an extra library read', async () => {
         const anime = makeAnime([makeEpisode({ id: 1, status: 'queued', filePath: null, sizeBytes: null })], { id: 7 });
+        mock.api.getAnimeStatus.mockResolvedValue({ supported: true, available: true, aniCli: null });
         mock.api.listAnimeLibrary.mockResolvedValue([anime]);
+        const dispose = await useAnimeStore.getState().init();
+        mock.api.listAnimeLibrary.mockClear();
+        await useAnimeStore.getState().downloadMissing([]);
+        expect(mock.api.downloadMissingAnime).not.toHaveBeenCalled();
         await useAnimeStore.getState().downloadMissing([7, 8]);
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledTimes(1);
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledWith([7, 8]);
-        expect(useAnimeStore.getState().library).toEqual([anime]);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+        mock.emitAnimeLibraryChanged();
+        await vi.waitFor(() => {
+            expect(useAnimeStore.getState().library).toEqual([anime]);
+        });
+        expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        dispose();
     });
 
     it('does not say anything: the downloads screen shows what was queued', async () => {
@@ -508,13 +520,25 @@ describe('downloadMissing', () => {
 });
 
 describe('renameSeries', () => {
-    it('renames the series of all these anime and reads the library again', async () => {
+    it('renames the series of all these anime locally and refreshes once on library event', async () => {
+        const first = makeAnime([], { id: 1, series: 'Old', season: 1 });
+        const second = makeAnime([], { id: 2, title: 'Frieren 2', series: 'Old', season: 2 });
         const renamed = [makeAnime([], { id: 1, series: 'Sousou no Frieren', season: 1 }), makeAnime([], { id: 2, title: 'Frieren 2', series: 'Sousou no Frieren', season: 2 })];
+        mock.api.getAnimeStatus.mockResolvedValue({ supported: true, available: true, aniCli: null });
+        mock.api.listAnimeLibrary.mockResolvedValue([first, second]);
+        const dispose = await useAnimeStore.getState().init();
+        mock.api.listAnimeLibrary.mockClear();
         mock.api.listAnimeLibrary.mockResolvedValue(renamed);
         expect(await useAnimeStore.getState().renameSeries([1, 2], 'Sousou no Frieren')).toEqual({ ok: true });
         expect(mock.api.renameAnimeSeries).toHaveBeenCalledTimes(1);
         expect(mock.api.renameAnimeSeries).toHaveBeenCalledWith([1, 2], 'Sousou no Frieren');
         expect(useAnimeStore.getState().library).toEqual(renamed);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+        mock.emitAnimeLibraryChanged();
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        });
+        dispose();
     });
 
     it('gives the answer as it is, and does not read the library, when it is refused', async () => {
@@ -1431,13 +1455,24 @@ describe('migrateFolder', () => {
 });
 
 describe('setSeries', () => {
-    it('joins an anime to a series and reads the library again', async () => {
-        const anime = makeAnime([makeEpisode({ id: 1 })], { series: 'Frieren', season: 2 });
+    it('joins an anime to a series locally and refreshes once on library event', async () => {
+        const before = makeAnime([makeEpisode({ id: 1 })], { series: null, season: null, seasonName: null });
+        const anime = makeAnime([makeEpisode({ id: 1 })], { series: 'Frieren', season: 2, seasonName: 'Beyond the End' });
+        mock.api.getAnimeStatus.mockResolvedValue({ supported: true, available: true, aniCli: null });
+        mock.api.listAnimeLibrary.mockResolvedValue([before]);
+        const dispose = await useAnimeStore.getState().init();
+        mock.api.listAnimeLibrary.mockClear();
         mock.api.listAnimeLibrary.mockResolvedValue([anime]);
         expect(await useAnimeStore.getState().setSeries(1, 'Frieren', 2, 'Beyond the End')).toEqual({ ok: true });
         expect(mock.api.setAnimeSeries).toHaveBeenCalledTimes(1);
         expect(mock.api.setAnimeSeries).toHaveBeenCalledWith(1, 'Frieren', 2, 'Beyond the End');
         expect(useAnimeStore.getState().library).toEqual([anime]);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+        mock.emitAnimeLibraryChanged();
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        });
+        dispose();
     });
 
     it('passes the season and the name to the app with the series the anime has', async () => {
@@ -2841,6 +2876,20 @@ describe('one anime of the library that changed', () => {
             expect(useAnimeStore.getState().library).toEqual([NARUTO_DONE, BLEACH]);
         });
         expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+
+    it('upserts batched anime jobs via onAnimeJobsUpdate in a single update', async () => {
+        const dispose = await started();
+        const first = makeAnimeJob({ episodeId: 10, status: 'queued' });
+        const second = makeAnimeJob({ episodeId: 11, status: 'queued' });
+        const updated = makeAnimeJob({ episodeId: 10, status: 'running', percent: 40 });
+
+        mock.emitAnimeJobs([first, second]);
+        expect(useAnimeStore.getState().jobs).toEqual([first, second]);
+
+        mock.emitAnimeJobs([updated]);
+        expect(useAnimeStore.getState().jobs).toEqual([updated, second]);
         dispose();
     });
 });

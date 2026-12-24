@@ -532,6 +532,7 @@ export interface CyberApi {
     setAnimeAiring: (animeId: number, override: AnimeAiringOverride | null) => Promise<void>;
     getAnimeCheckState: () => Promise<AnimeCheckState>;
     onAnimeJobUpdate: (listener: (job: AnimeJob) => void) => () => void;
+    onAnimeJobsUpdate: (listener: (jobs: AnimeJob[]) => void) => () => void;
     onAnimeQueueHeld: (listener: (held: boolean) => void) => () => void;
     onAnimeLibraryChanged: (listener: () => void) => () => void;
     onAnimeLibraryEntryChanged: (listener: (animeId: number) => void) => () => void;

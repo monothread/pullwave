@@ -125,7 +125,8 @@ const MIGRATIONS: readonly string[] = [
     );`,
     `ALTER TABLE chapter ADD COLUMN volume_id TEXT;
     ALTER TABLE chapter ADD COLUMN relative_path TEXT;
-    CREATE INDEX chapter_volume ON chapter (volume_id);`
+    CREATE INDEX chapter_volume ON chapter (volume_id);`,
+    `CREATE INDEX manga_group_member_manga ON manga_group_member (manga_id, group_id);`
 ];
 
 type Row = Record<string, unknown>;
@@ -410,6 +411,17 @@ export class MangaDb {
         return nullableText(this.one('SELECT cover_hash FROM manga WHERE id = ?', mangaId) ?? {}, 'cover_hash');
     }
 
+    coverHashes(): Map<number, string> {
+        const hashes = new Map<number, string>();
+        this.all('SELECT id, cover_hash FROM manga WHERE cover_hash IS NOT NULL').forEach((row) => {
+            const hash = nullableText(row, 'cover_hash');
+            if (hash !== null) {
+                hashes.set(numeric(row, 'id'), hash);
+            }
+        });
+        return hashes;
+    }
+
     setCoverHash(mangaId: number, hash: string | null): void {
         this.run('UPDATE manga SET cover_hash = ? WHERE id = ?', hash, mangaId);
     }
@@ -438,9 +450,37 @@ export class MangaDb {
     }
 
     list(): LibraryManga[] {
-        return this.all('SELECT * FROM manga ORDER BY title COLLATE NOCASE, id').map((row) => {
-            const manga = toManga(row);
-            return { ...manga, chapters: this.chaptersOf(manga.id), groupIds: this.groupIdsOf(manga.id) };
+        const mangas = this.all('SELECT * FROM manga ORDER BY title COLLATE NOCASE, id').map(toManga);
+        if (mangas.length === 0) {
+            return [];
+        }
+        const chaptersByManga = new Map<number, MangaChapterRecord[]>();
+        this.all('SELECT * FROM chapter').forEach((row) => {
+            const chapter = toChapter(row);
+            const list = chaptersByManga.get(chapter.mangaId);
+            if (list === undefined) {
+                chaptersByManga.set(chapter.mangaId, [chapter]);
+            } else {
+                list.push(chapter);
+            }
+        });
+        const groupsByManga = new Map<number, number[]>();
+        this.all('SELECT manga_id, group_id FROM manga_group_member ORDER BY manga_id, group_id').forEach((row) => {
+            const mangaId = numeric(row, 'manga_id');
+            const groupId = numeric(row, 'group_id');
+            const list = groupsByManga.get(mangaId);
+            if (list === undefined) {
+                groupsByManga.set(mangaId, [groupId]);
+            } else {
+                list.push(groupId);
+            }
+        });
+        return mangas.map((manga) => {
+            const chapters = chaptersByManga.get(manga.id);
+            if (chapters !== undefined) {
+                chapters.sort(compareChapters);
+            }
+            return { ...manga, chapters: chapters ?? [], groupIds: groupsByManga.get(manga.id) ?? [] };
         });
     }
 
@@ -461,14 +501,24 @@ export class MangaDb {
     registerChapters(mangaId: number, chapters: readonly MangaChapter[], arrived: boolean | ArrivalOrigin = false): void {
         const origin: ArrivalOrigin | null = arrived === false ? null : arrived === true ? 'manual' : arrived;
         this.transaction(() => {
+            const existing =
+                origin === null
+                    ? null
+                    : new Set(
+                          this.all('SELECT remote_id FROM chapter WHERE manga_id = ?', mangaId).map((row) => {
+                              return numeric(row, 'remote_id');
+                          })
+                      );
+            const addedAt = origin === null ? null : this.now();
             chapters.forEach((chapter) => {
-                const existed = origin !== null && this.findChapter(mangaId, chapter.remoteId) !== null;
-                this.run(
+                const existed = existing !== null && existing.has(chapter.remoteId);
+                const saved = this.one(
                     `INSERT INTO chapter (manga_id, remote_id, name, number, date_uploaded, scanlator, source_order, status, added_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?)
                      ON CONFLICT (manga_id, remote_id) DO UPDATE SET
                         name = excluded.name, number = excluded.number, date_uploaded = excluded.date_uploaded,
-                        scanlator = excluded.scanlator, source_order = excluded.source_order`,
+                        scanlator = excluded.scanlator, source_order = excluded.source_order
+                     RETURNING id`,
                     mangaId,
                     chapter.remoteId,
                     chapter.name,
@@ -476,16 +526,16 @@ export class MangaDb {
                     chapter.dateUploaded,
                     chapter.scanlator,
                     chapter.sourceOrder,
-                    origin === null ? null : this.now()
+                    addedAt
                 );
-                if (origin !== null && !existed) {
-                    const saved = this.findChapter(mangaId, chapter.remoteId);
-                    if (saved !== null) {
-                        this.run('INSERT INTO chapter_update (manga_id, chapter_id, found_at, origin) VALUES (?, ?, ?, ?)', mangaId, saved.id, this.now(), origin);
-                    }
+                if (origin !== null && !existed && saved !== null) {
+                    existing?.add(chapter.remoteId);
+                    this.run('INSERT INTO chapter_update (manga_id, chapter_id, found_at, origin) VALUES (?, ?, ?, ?)', mangaId, numeric(saved, 'id'), this.now(), origin);
                 }
             });
-            this.run('DELETE FROM chapter_update WHERE id NOT IN (SELECT id FROM chapter_update ORDER BY found_at DESC, id DESC LIMIT ?)', MAX_UPDATES_KEPT);
+            if (origin !== null) {
+                this.run('DELETE FROM chapter_update WHERE id NOT IN (SELECT id FROM chapter_update ORDER BY found_at DESC, id DESC LIMIT ?)', MAX_UPDATES_KEPT);
+            }
         });
     }
 
@@ -678,6 +728,19 @@ export class MangaDb {
 
     chapterLocations(): StoredChapterLocation[] {
         return this.all(`SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE status IN ('done', 'incomplete') AND file_path IS NOT NULL`).map((row) => {
+            return {
+                chapterId: numeric(row, 'id'),
+                mangaId: numeric(row, 'manga_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
+    chapterLocationsOfManga(mangaId: number): StoredChapterLocation[] {
+        return this.all(`SELECT id, manga_id, volume_id, relative_path, file_path, size_bytes FROM chapter WHERE manga_id = ? AND status IN ('done', 'incomplete') AND file_path IS NOT NULL`, mangaId).map((row) => {
             return {
                 chapterId: numeric(row, 'id'),
                 mangaId: numeric(row, 'manga_id'),

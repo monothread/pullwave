@@ -285,6 +285,7 @@ function compareEpisodes(first: AnimeEpisodeRecord, second: AnimeEpisodeRecord):
 export class AnimeDb {
     private readonly db: DatabaseSync;
     private readonly statements = new Map<string, StatementSync>();
+    private transactionDepth = 0;
 
     constructor(
         path: string,
@@ -301,6 +302,32 @@ export class AnimeDb {
         } catch (error) {
             this.db.close();
             throw error;
+        }
+    }
+
+    transaction<T>(work: () => T): T {
+        const outer = this.transactionDepth === 0;
+        if (outer) {
+            this.db.exec('BEGIN');
+        }
+        this.transactionDepth += 1;
+        try {
+            const result = work();
+            if (outer) {
+                this.db.exec('COMMIT');
+            }
+            return result;
+        } catch (error) {
+            if (outer) {
+                try {
+                    this.db.exec('ROLLBACK');
+                } catch {
+                    throw error;
+                }
+            }
+            throw error;
+        } finally {
+            this.transactionDepth -= 1;
         }
     }
 
@@ -548,6 +575,19 @@ export class AnimeDb {
         });
     }
 
+    episodeLocationsOfAnime(animeId: number): StoredEpisodeLocation[] {
+        return this.all(`SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE anime_id = ? AND status = 'done' AND file_path IS NOT NULL`, animeId).map((row) => {
+            return {
+                episodeId: numeric(row, 'id'),
+                animeId: numeric(row, 'anime_id'),
+                volumeId: nullableText(row, 'volume_id'),
+                relativePath: nullableText(row, 'relative_path'),
+                filePath: nullableText(row, 'file_path'),
+                sizeBytes: nullableNumeric(row, 'size_bytes')
+            };
+        });
+    }
+
     episodeLocationsWithoutVolume(): StoredEpisodeLocation[] {
         return this.all(`SELECT id, anime_id, volume_id, relative_path, file_path, size_bytes FROM episode WHERE status = 'done' AND file_path IS NOT NULL AND volume_id IS NULL`).map((row) => {
             return {
@@ -709,16 +749,11 @@ export class AnimeDb {
     }
 
     registerEpisodes(animeId: number, numbers: readonly string[]): void {
-        this.db.exec('BEGIN');
-        try {
+        this.transaction(() => {
             numbers.forEach((number) => {
                 this.run(`INSERT INTO episode (anime_id, number, status) VALUES (?, ?, 'idle') ON CONFLICT (anime_id, number) DO NOTHING`, animeId, number);
             });
-            this.db.exec('COMMIT');
-        } catch (error) {
-            this.db.exec('ROLLBACK');
-            throw error;
-        }
+        });
     }
 
     hasEpisodesBaseline(animeId: number): boolean {
@@ -726,23 +761,17 @@ export class AnimeDb {
     }
 
     registerEpisodesBaseline(animeId: number, numbers: readonly string[]): void {
-        this.db.exec('BEGIN');
-        try {
+        this.transaction(() => {
             numbers.forEach((number) => {
                 this.run(`INSERT INTO episode (anime_id, number, status) VALUES (?, ?, 'idle') ON CONFLICT (anime_id, number) DO NOTHING`, animeId, number);
             });
             this.run('UPDATE anime SET episodes_baseline_at = ? WHERE id = ?', this.now(), animeId);
-            this.db.exec('COMMIT');
-        } catch (error) {
-            this.db.exec('ROLLBACK');
-            throw error;
-        }
+        });
     }
 
     registerNewEpisodes(animeId: number, numbers: readonly string[], origin: AnimeArrivalOrigin): string[] {
         const arrived: string[] = [];
-        this.db.exec('BEGIN');
-        try {
+        this.transaction(() => {
             const foundAt = this.now();
             numbers.forEach((number) => {
                 const row = this.one(
@@ -757,11 +786,7 @@ export class AnimeDb {
                 }
             });
             this.run('DELETE FROM episode_update WHERE id NOT IN (SELECT id FROM episode_update ORDER BY found_at DESC, id DESC LIMIT ?)', MAX_UPDATES_KEPT);
-            this.db.exec('COMMIT');
-        } catch (error) {
-            this.db.exec('ROLLBACK');
-            throw error;
-        }
+        });
         return arrived;
     }
 
@@ -987,9 +1012,26 @@ export class AnimeDb {
     }
 
     list(): LibraryAnime[] {
-        return this.all(`SELECT * FROM anime ORDER BY title COLLATE NOCASE, ${SUBTITLED_FIRST}`).map((row) => {
-            const anime = toAnime(row);
-            return { ...anime, episodes: this.episodesOf(anime.id) };
+        const animes = this.all(`SELECT * FROM anime ORDER BY title COLLATE NOCASE, ${SUBTITLED_FIRST}`).map(toAnime);
+        if (animes.length === 0) {
+            return [];
+        }
+        const episodesByAnime = new Map<number, AnimeEpisodeRecord[]>();
+        this.all('SELECT * FROM episode').forEach((row) => {
+            const episode = toEpisode(row);
+            const list = episodesByAnime.get(episode.animeId);
+            if (list === undefined) {
+                episodesByAnime.set(episode.animeId, [episode]);
+            } else {
+                list.push(episode);
+            }
+        });
+        return animes.map((anime) => {
+            const episodes = episodesByAnime.get(anime.id);
+            if (episodes !== undefined) {
+                episodes.sort(compareEpisodes);
+            }
+            return { ...anime, episodes: episodes ?? [] };
         });
     }
 

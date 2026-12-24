@@ -2747,4 +2747,80 @@ describe('MangaDownloadQueue automatic disk fallback', () => {
         expect(notifyStorageFull).toHaveBeenCalledWith('/mnt/disk-1/Midway Full/Chapter 1.cbz');
         expect(queue.list()[0]?.status).toBe('error');
     });
+
+    it('emits queued chapters in a single onJobsUpdate batch for downloadMissing and enqueue', () => {
+        const db = new MangaDb(':memory:');
+        const onJobUpdate = vi.fn();
+        const onJobsUpdate = vi.fn();
+        const onLibraryChanged = vi.fn();
+        const queue = new MangaDownloadQueue({
+            db,
+            download: () => {
+                return {
+                    result: new Promise(() => {
+                        return undefined;
+                    }),
+                    cancel: vi.fn()
+                };
+            },
+            getSettings: () => {
+                return { mangaDirectory: '/mnt/disk-1', mangaFormat: 'cbz' };
+            },
+            defaultDownloadDir: '/mnt/disk-1',
+            ensureDirectory: vi.fn(),
+            pathExists: () => {
+                return false;
+            },
+            removePath: vi.fn(),
+            countCompletePages: () => {
+                return 0;
+            },
+            onJobUpdate,
+            onJobsUpdate,
+            onLibraryChanged,
+            onLibraryEntryChanged: vi.fn(),
+            onHeldChange: vi.fn(),
+            limits: { sources: 0, perSource: 0 }
+        });
+        const manga = queue.addToLibrary(request([chapter(1), chapter(2), chapter(3)]))!;
+        onJobsUpdate.mockClear();
+        onJobUpdate.mockClear();
+        onLibraryChanged.mockClear();
+
+        queue.downloadMissing([manga.id]);
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: MangaJob) => {
+            return { chapterId: job.chapterId, mangaId: job.mangaId, status: job.status };
+        })).toEqual([
+            { chapterId: manga.chapters[2]!.id, mangaId: manga.id, status: 'queued' },
+            { chapterId: manga.chapters[1]!.id, mangaId: manga.id, status: 'queued' },
+            { chapterId: manga.chapters[0]!.id, mangaId: manga.id, status: 'queued' }
+        ]);
+        expect(onJobUpdate).not.toHaveBeenCalled();
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1);
+
+        onJobsUpdate.mockClear();
+        queue.downloadMissing([manga.id]);
+        expect(onJobsUpdate).not.toHaveBeenCalled();
+
+        queue.pauseMangas([manga.id]);
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: MangaJob) => {
+            return { chapterId: job.chapterId, status: job.status, bytesPerSecond: job.bytesPerSecond, etaSeconds: job.etaSeconds };
+        })).toEqual([
+            { chapterId: manga.chapters[2]!.id, status: 'paused', bytesPerSecond: null, etaSeconds: null },
+            { chapterId: manga.chapters[1]!.id, status: 'paused', bytesPerSecond: null, etaSeconds: null },
+            { chapterId: manga.chapters[0]!.id, status: 'paused', bytesPerSecond: null, etaSeconds: null }
+        ]);
+
+        onJobsUpdate.mockClear();
+        queue.enqueue(request([chapter(4), chapter(5)], { manga: { remoteId: 11, sourceId: 'src-a', title: 'Second', thumbnailUrl: null } }));
+        expect(onJobsUpdate).toHaveBeenCalledTimes(1);
+        expect(onJobsUpdate.mock.calls[0]?.[0].map((job: MangaJob) => {
+            return { chapterName: job.chapterName, status: job.status };
+        })).toEqual([
+            { chapterName: 'Chapter 4', status: 'queued' },
+            { chapterName: 'Chapter 5', status: 'queued' }
+        ]);
+    });
 });

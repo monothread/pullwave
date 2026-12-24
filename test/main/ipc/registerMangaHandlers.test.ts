@@ -133,6 +133,8 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
     const opened: string[] = [];
     const sites: string[] = [];
     const libraryChanges = { count: 0 };
+    const translationsChanges = { count: 0 };
+    const invalidatedFileStates: Array<readonly number[] | undefined> = [];
     const entryChanges: number[] = [];
     const folderRenames: Array<{ mangaId: number; from: string; to: string }> = [];
     const queue = new MangaDownloadQueue({
@@ -331,11 +333,20 @@ function setup(options: { baseUrl?: string | null; folder?: string | null; migra
         },
         onLibraryChanged: () => {
             libraryChanges.count += 1;
+        },
+        onLibraryEntryChanged: (mangaId) => {
+            entryChanges.push(mangaId);
+        },
+        onTranslationsChanged: () => {
+            translationsChanges.count += 1;
+        },
+        invalidateFileStates: (chapterIds) => {
+            invalidatedFileStates.push(chapterIds);
         }
     };
     const ipc = makeIpc();
     registerMangaHandlers(ipc.ipcMain, deps);
-    return { ...ipc, db, queue, service, reader, repair: fakeRepair, downloads, removedFiles, opened, sites, libraryChanges, entryChanges, folderRenames, updates, translations, covers, coverRequests, checks, presented };
+    return { ...ipc, db, queue, service, reader, repair: fakeRepair, downloads, removedFiles, opened, sites, libraryChanges, translationsChanges, invalidatedFileStates, entryChanges, folderRenames, updates, translations, covers, coverRequests, checks, presented };
 }
 
 afterEach(() => {
@@ -1181,7 +1192,8 @@ describe('series, groups and the move to another source', () => {
         expect(context.db.groupIdsOf(id)).toEqual([1]);
         context.call(IPC.mangaGroupMembers, 1, [id], false);
         expect(context.db.groupIdsOf(id)).toEqual([]);
-        expect(context.libraryChanges.count).toBe(2);
+        expect(context.entryChanges).toEqual([id, id]);
+        expect(context.libraryChanges.count).toBe(0);
     });
 
     it('ignores a change of members that is not valid', () => {
@@ -1686,15 +1698,17 @@ describe('the covers that the app keeps', () => {
             const added = context.call(IPC.mangaAddToLibrary, REQUEST) as LibraryManga;
             await untilCoverKept(context, added.id);
             await vi.waitFor(() => {
-                expect(context.libraryChanges.count).toBe(2);
+                expect(context.entryChanges).toEqual([added.id]);
             });
+            expect(context.libraryChanges.count).toBe(1);
             const before = context.covers.urlOf(added.id);
             image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
             context.service.details.mockResolvedValueOnce({ ok: true as const, value: { details: FRESH, chapters: [] } });
             await context.call(IPC.mangaDetails, 7);
             await vi.waitFor(() => {
-                expect(context.libraryChanges.count).toBe(3);
+                expect(context.entryChanges).toEqual([added.id, added.id]);
             });
+            expect(context.libraryChanges.count).toBe(1);
             expect(context.covers.urlOf(added.id)).not.toBe(before);
         });
 
@@ -2061,5 +2075,69 @@ describe('the translation of chapters', () => {
         context.call(IPC.mangaRemoveManga, manga.id);
         const forgotten = context.translations.forget.mock.lastCall?.[0] as number[];
         expect([...forgotten].sort()).toEqual([first.id, second.id]);
+    });
+
+    it('uses entry notifications for single-manga group updates and invalidates file states on file changes', () => {
+        const context = setup();
+        const first = context.db.upsertManga(REQUEST.manga);
+        const second = context.db.upsertManga({ ...REQUEST.manga, remoteId: 8, title: 'Bleach' });
+        const group = context.db.createGroup('Favorites')!;
+        const chapterRecord = context.db.ensureChapter(first.id, chapter(1));
+        context.db.markDone(chapterRecord.id, '/m/One Piece/Chapter 1.cbz', 10, 3);
+        context.libraryChanges.count = 0;
+        context.entryChanges.length = 0;
+        context.translationsChanges.count = 0;
+
+        context.call(IPC.mangaGroupMembers, group.id, [first.id], true);
+        expect(context.entryChanges).toEqual([first.id]);
+        expect(context.libraryChanges.count).toBe(0);
+        expect(context.translationsChanges.count).toBe(0);
+
+        context.call(IPC.mangaGroupMembers, group.id, [first.id, second.id], true);
+        expect(context.libraryChanges.count).toBe(1);
+        expect(context.translationsChanges.count).toBe(0);
+
+        context.call(IPC.mangaRemoveDownload, chapterRecord.id);
+        expect(context.invalidatedFileStates).toEqual([[chapterRecord.id]]);
+        expect(context.translationsChanges.count).toBe(1);
+
+        context.call(IPC.mangaRemoveManga, first.id);
+        expect(context.invalidatedFileStates).toEqual([[chapterRecord.id], [chapterRecord.id]]);
+        expect(context.translationsChanges.count).toBe(2);
+
+        context.libraryChanges.count = 0;
+        context.call(IPC.mangaGroupMembers, group.id, [], true);
+        expect(context.libraryChanges.count).toBe(1);
+    });
+
+    it('invalidates file states when retitle fails after moving the folder and skips invalidation on failed migrateFolder', async () => {
+        const failedRetitle = setup({
+            renameFolder: () => {
+                return Promise.resolve({ ok: true });
+            }
+        });
+        const manga = failedRetitle.db.upsertManga(REQUEST.manga);
+        const chapterRecord = failedRetitle.db.ensureChapter(manga.id, chapter(1));
+        failedRetitle.db.markDone(chapterRecord.id, '/m/One Piece/Chapter 1.cbz', 10, 3);
+        const id = manga.id;
+        vi.spyOn(failedRetitle.db, 'renameManga').mockImplementationOnce(() => {
+            throw new Error('database locked');
+        });
+        failedRetitle.invalidatedFileStates.length = 0;
+        await expect(failedRetitle.call(IPC.mangaRetitle, { mangaId: id, title: 'New Title' })).resolves.toEqual({ ok: false, reason: 'failed' });
+        expect(failedRetitle.invalidatedFileStates).toEqual([undefined]);
+
+        const failedMigrate = setup({
+            migrate: () => {
+                return Promise.resolve({ ok: false, reason: 'cancelled' });
+            }
+        });
+        failedMigrate.invalidatedFileStates.length = 0;
+        failedMigrate.translationsChanges.count = 0;
+        failedMigrate.libraryChanges.count = 0;
+        await expect(failedMigrate.call(IPC.mangaMigrateFolder)).resolves.toEqual({ ok: false, reason: 'cancelled' });
+        expect(failedMigrate.invalidatedFileStates).toEqual([]);
+        expect(failedMigrate.translationsChanges.count).toBe(0);
+        expect(failedMigrate.libraryChanges.count).toBe(0);
     });
 });

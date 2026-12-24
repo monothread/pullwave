@@ -10,7 +10,7 @@ import { createTranslator } from '../i18n/catalogs';
 import { resolveAppLanguage } from '../i18n/language';
 import { downloadedEpisodeCount, groupLibrary, isRepairable, libraryEntry, libraryProblems, nextListedEpisode, type AudioReport } from '../components/animeText';
 import { useAppStore } from './appStore';
-import { libraryEntryRefresh, withEntry } from './libraryEntryRefresh';
+import { libraryEntryRefresh, upsertByKey, upsertEntry, withEntry } from './libraryEntryRefresh';
 import { createDoneLinger } from './doneLinger';
 import { animeListKey, useSortPrefsStore } from './sortPrefsStore';
 import { activitiesOf, isGenerationInQueue, removeGeneration, updatesOf, upsertSubtitleActivity, withoutEpisodes, type SubtitleActivity } from './subtitleActivity';
@@ -258,6 +258,12 @@ function upsertAnimeJob(jobs: AnimeJob[], job: AnimeJob): AnimeJob[] {
     });
 }
 
+export function upsertAnimeJobs(jobs: readonly AnimeJob[], incoming: readonly AnimeJob[]): AnimeJob[] {
+    return upsertByKey(jobs, incoming, (job) => {
+        return job.episodeId;
+    });
+}
+
 export const useAnimeStore = create<AnimeState>((set, get) => {
     const refreshLibraryEntry = libraryEntryRefresh<LibraryAnime>({
         read: (animeId) => {
@@ -371,6 +377,19 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                                 })
                             };
                         });
+                    });
+                }),
+                api.onAnimeJobsUpdate((jobs) => {
+                    if (jobs.length === 0) {
+                        return;
+                    }
+                    set((state) => {
+                        return { jobs: upsertAnimeJobs(state.jobs, jobs) };
+                    });
+                    jobs.forEach((job) => {
+                        if (job.status !== 'done') {
+                            doneLinger.cancel(job.episodeId);
+                        }
                     });
                 }),
                 api.onAnimeQueueHeld((queueHeld) => {
@@ -899,7 +918,9 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
                 seasonName: joined ? (name as string | null) : null
             });
             if (response.ok) {
-                set({ library: await window.api.listAnimeLibrary() });
+                set((state) => {
+                    return { library: upsertEntry(state.library, response.anime) };
+                });
                 notify('info', translateNow('anime.notice.added', { title: response.anime.title, count: response.anime.episodes.length }));
                 return true;
             }
@@ -912,14 +933,23 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
         },
 
         downloadMissing: async (animeIds) => {
+            if (animeIds.length === 0) {
+                return;
+            }
             await window.api.downloadMissingAnime(animeIds);
-            await get().refreshLibrary();
         },
 
         renameSeries: async (animeIds, name) => {
             const response = await window.api.renameAnimeSeries(animeIds, name);
             if (response.ok) {
-                set({ library: await window.api.listAnimeLibrary() });
+                const targetIds = new Set(animeIds);
+                set((state) => {
+                    return {
+                        library: state.library.map((anime) => {
+                            return targetIds.has(anime.id) ? { ...anime, series: name, season: anime.season ?? 1 } : anime;
+                        })
+                    };
+                });
             }
             return response;
         },
@@ -927,7 +957,13 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
         setSeries: async (animeId, series, season, seasonName) => {
             const response = await window.api.setAnimeSeries(animeId, series, season, seasonName);
             if (response.ok) {
-                set({ library: await window.api.listAnimeLibrary() });
+                set((state) => {
+                    return {
+                        library: state.library.map((anime) => {
+                            return anime.id === animeId ? { ...anime, series, season, seasonName } : anime;
+                        })
+                    };
+                });
             }
             return response;
         },

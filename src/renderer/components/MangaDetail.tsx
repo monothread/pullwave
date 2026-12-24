@@ -7,7 +7,7 @@ import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import { formatDate } from './dateFormat';
 import { useMangaStore } from '../store/mangaStore';
 import { useEffect, useMemo, useState } from 'react';
-import { hasChapterFile } from '@shared/manga';
+import { hasChapterFile, type MangaChapterRecord } from '@shared/manga';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConfirmButton } from './ConfirmButton';
 import { MangaCoverWithPages } from './MangaCoverWithPages';
@@ -19,7 +19,7 @@ import { MangaTranslateButton } from './MangaTranslateButton';
 import { loadAllProgress, loadLastChapter, progressKey } from './readerPrefs';
 import { RowLink } from './RowLink';
 import { SETTINGS_ICON } from './TabButton';
-import { canDownload, compareChaptersAscending, withLibraryChapters, chapterState, chapterStatusKey, continueIndex, downloadablePicks, isNewChapter, isCloudflareError, libraryEntriesByTitle, libraryEntry, mangaErrorReport, mangaStatusKey, otherSourceNames, sourceIsMissing, pagesOf } from './mangaText';
+import { canDownload, compareChaptersAscending, withLibraryChapters, chapterStatusKey, continueIndex, isNewChapter, isCloudflareError, libraryEntriesByTitle, libraryEntry, mangaErrorReport, mangaStatusKey, otherSourceNames, sourceIsMissing, pagesOf } from './mangaText';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { ErrorNotice } from './ErrorNotice';
 import { WatchedMark } from './WatchedMark';
@@ -199,6 +199,20 @@ export function MangaDetail() {
 
     const orderKey = selection === null ? null : mangaListKey(selection.manga.sourceId, selection.manga.remoteId);
     const [chapterOrder] = useListOrder('chapters', orderKey);
+    const selectedSourceId = selection?.manga.sourceId ?? null;
+    const selectedRemoteId = selection?.manga.remoteId ?? null;
+    const saved = useMemo(() => {
+        return selectedSourceId === null || selectedRemoteId === null ? null : libraryEntry(library, selectedSourceId, selectedRemoteId);
+    }, [library, selectedSourceId, selectedRemoteId]);
+    const chaptersByRemoteId = useMemo(() => {
+        const map = new Map<number, MangaChapterRecord>();
+        if (saved !== null) {
+            saved.chapters.forEach((chapter) => {
+                map.set(chapter.remoteId, chapter);
+            });
+        }
+        return map;
+    }, [saved]);
 
     if (selection === null) {
         return null;
@@ -214,21 +228,18 @@ export function MangaDetail() {
             : t(currentSource.supportsLatest ? 'manga.detail.openSourceLatest' : 'manga.detail.openSource', { name: sourceDisplay });
     const sourceGone = sourceIsMissing(sources, sourcesStatus, manga.sourceId);
     const inLibraryPage = selectionFrom === 'library';
-    const saved = libraryEntry(library, manga.sourceId, manga.remoteId);
     const otherSources = saved === null ? otherSourceNames(libraryEntriesByTitle(library, manga.title, manga.sourceId), sources) : [];
-    const missingFromLibrary = chapters.filter((chapter) => {
-        return chapterState(saved, chapter.remoteId) === null;
-    }).length;
-    const toDownload =
-        downloadablePicks(
-            saved,
-            chapters.map((chapter) => {
-                return chapter.remoteId;
-            })
-        ).length +
-        chapters.filter((chapter) => {
-            return chapterState(saved, chapter.remoteId)?.status === 'incomplete';
-        }).length;
+    let missingFromLibrary = 0;
+    let toDownload = 0;
+    chapters.forEach((chapter) => {
+        const state = chaptersByRemoteId.get(chapter.remoteId) ?? null;
+        if (state === null) {
+            missingFromLibrary += 1;
+        }
+        if (canDownload(state) || state?.status === 'incomplete') {
+            toDownload += 1;
+        }
+    });
     const shown = details ?? manga;
     const listed = withLibraryChapters(chapters, saved);
     const ordered = [...listed].sort(compareChaptersAscending);
@@ -238,7 +249,7 @@ export function MangaDetail() {
         })
     );
     const readable = ordered.map((chapter) => {
-        return { remoteId: chapter.remoteId, libraryChapterId: chapterState(saved, chapter.remoteId)?.id ?? null, name: chapter.name, number: chapter.number };
+        return { remoteId: chapter.remoteId, libraryChapterId: chaptersByRemoteId.get(chapter.remoteId)?.id ?? null, name: chapter.name, number: chapter.number };
     });
 
     const searchable = (term: string, kind: TermKind): boolean => {
@@ -537,7 +548,7 @@ export function MangaDetail() {
                     </div>
                     <ul className="episode-cards manga__chapters">
                         <IncrementalItems items={inListOrder(ordered, chapterOrder)} listKey={`manga-chapters:${mangaListKey(manga.sourceId, manga.remoteId)}`} end="li" renderItem={(chapter) => {
-                            const state = chapterState(saved, chapter.remoteId);
+                            const state = chaptersByRemoteId.get(chapter.remoteId) ?? null;
                             const label = chapterLabel(chapter.name, chapter.number);
                             const read = isRead(chapter.remoteId);
                             const pageLeftOn = progress[progressKey(readingTitle, chapter.remoteId)] ?? 0;

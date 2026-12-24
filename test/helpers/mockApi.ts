@@ -73,9 +73,11 @@ export interface MockApiHandle {
     emitMangaServer: (status: MangaServerStatus) => void;
     emitMangaCloudflare: (active: MangaCloudflareActivity[]) => void;
     emitMangaJob: (job: MangaJob) => void;
+    emitMangaJobs: (jobs: MangaJob[]) => void;
     emitMangaQueueHeld: (held: boolean) => void;
     emitMangaTranslationJob: (job: MangaTranslationJob) => void;
     emitMangaTranslation: (translation: MangaChapterTranslation) => void;
+    emitMangaTranslationsChanged: () => void;
     emitMangaLibraryChanged: () => void;
     emitMangaLibraryEntryChanged: (mangaId: number) => void;
     emitMangaMigration: (progress: MangaMigrationProgress) => void;
@@ -90,6 +92,7 @@ export interface MockApiHandle {
     emitStorageChanged: (section?: StorageSection) => void;
     emitAppUpdateState: (state: AppUpdateState) => void;
     emitAnimeJob: (job: AnimeJob) => void;
+    emitAnimeJobs: (jobs: AnimeJob[]) => void;
     emitAnimeQueueHeld: (held: boolean) => void;
     emitAnimeLibraryChanged: () => void;
     emitAnimeLibraryEntryChanged: (animeId: number) => void;
@@ -111,6 +114,7 @@ export function createMockApi(): MockApiHandle {
     const historyListeners: Array<() => void> = [];
     const appUpdateListeners: Array<(state: AppUpdateState) => void> = [];
     const animeJobListeners: Array<(job: AnimeJob) => void> = [];
+    const animeJobsListeners: Array<(jobs: AnimeJob[]) => void> = [];
     const animeQueueHeldListeners: Array<(held: boolean) => void> = [];
     const animeLibraryListeners: Array<() => void> = [];
     const animeLibraryEntryListeners: Array<(animeId: number) => void> = [];
@@ -135,9 +139,11 @@ export function createMockApi(): MockApiHandle {
     const mangaServerListeners: Array<(status: MangaServerStatus) => void> = [];
     const mangaCloudflareListeners: Array<(active: MangaCloudflareActivity[]) => void> = [];
     const mangaJobListeners: Array<(job: MangaJob) => void> = [];
+    const mangaJobsListeners: Array<(jobs: MangaJob[]) => void> = [];
     const mangaQueueHeldListeners: Array<(held: boolean) => void> = [];
     const mangaTranslationJobListeners: Array<(job: MangaTranslationJob) => void> = [];
     const mangaTranslationListeners: Array<(translation: MangaChapterTranslation) => void> = [];
+    const mangaTranslationsChangedListeners: Array<() => void> = [];
     const mangaLibraryListeners: Array<() => void> = [];
     const mangaLibraryEntryListeners: Array<(mangaId: number) => void> = [];
     const mangaMigrationListeners: Array<(progress: MangaMigrationProgress) => void> = [];
@@ -510,6 +516,9 @@ export function createMockApi(): MockApiHandle {
         onJobUpdate: vi.fn((listener: (job: MangaJob) => void) => {
             return subscribe(mangaJobListeners, listener);
         }),
+        onJobsUpdate: vi.fn((listener: (jobs: MangaJob[]) => void) => {
+            return subscribe(mangaJobsListeners, listener);
+        }),
         onQueueHeld: vi.fn((listener: (held: boolean) => void) => {
             return subscribe(mangaQueueHeldListeners, listener);
         }),
@@ -530,6 +539,9 @@ export function createMockApi(): MockApiHandle {
         }),
         onTranslation: vi.fn((listener: (translation: MangaChapterTranslation) => void) => {
             return subscribe(mangaTranslationListeners, listener);
+        }),
+        onTranslationsChanged: vi.fn((listener: () => void) => {
+            return subscribe(mangaTranslationsChangedListeners, listener);
         }),
         onLibraryChanged: vi.fn((listener: () => void) => {
             return subscribe(mangaLibraryListeners, listener);
@@ -890,6 +902,9 @@ export function createMockApi(): MockApiHandle {
         onAnimeJobUpdate: vi.fn((listener: (job: AnimeJob) => void) => {
             return subscribe(animeJobListeners, listener);
         }),
+        onAnimeJobsUpdate: vi.fn((listener: (jobs: AnimeJob[]) => void) => {
+            return subscribe(animeJobsListeners, listener);
+        }),
         onAnimeQueueHeld: vi.fn((listener: (held: boolean) => void) => {
             return subscribe(animeQueueHeldListeners, listener);
         }),
@@ -987,6 +1002,11 @@ export function createMockApi(): MockApiHandle {
                 listener(translation);
             });
         },
+        emitMangaTranslationsChanged: () => {
+            mangaTranslationsChangedListeners.forEach((listener) => {
+                listener();
+            });
+        },
         emitMangaQueueHeld: (held) => {
             mangaQueueHeldListeners.forEach((listener) => {
                 listener(held);
@@ -995,6 +1015,11 @@ export function createMockApi(): MockApiHandle {
         emitMangaJob: (job) => {
             mangaJobListeners.forEach((listener) => {
                 listener(job);
+            });
+        },
+        emitMangaJobs: (jobs) => {
+            mangaJobsListeners.forEach((listener) => {
+                listener(jobs);
             });
         },
         emitMangaLibraryEntryChanged: (mangaId: number) => {
@@ -1035,6 +1060,11 @@ export function createMockApi(): MockApiHandle {
         emitAnimeJob: (job) => {
             animeJobListeners.forEach((listener) => {
                 listener(job);
+            });
+        },
+        emitAnimeJobs: (jobs) => {
+            animeJobsListeners.forEach((listener) => {
+                listener(jobs);
             });
         },
         emitAnimeQueueHeld: (held) => {

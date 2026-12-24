@@ -3356,3 +3356,64 @@ describe('AnimeDb auto-retry persistence', () => {
         reopened.close();
     });
 });
+
+describe('AnimeDb nested transactions and batch lookups', () => {
+    it('supports nested transactions and rolls back only on outer failure', () => {
+        const db = makeDb();
+        const anime = db.upsertAnime({ title: 'Nested', query: 'nested', searchIndex: 1 });
+        const returned = db.transaction(() => {
+            db.registerEpisodes(anime.id, ['1', '2']);
+            return db.transaction(() => {
+                db.registerEpisodes(anime.id, ['3']);
+                return 42;
+            });
+        });
+        expect(returned).toBe(42);
+        expect(
+            db.getLibraryAnime(anime.id)?.episodes.map((episode) => {
+                return episode.number;
+            })
+        ).toEqual(['1', '2', '3']);
+
+        expect(() => {
+            db.transaction(() => {
+                db.registerEpisodes(anime.id, ['4']);
+                throw new Error('rollback');
+            });
+        }).toThrow('rollback');
+        expect(
+            db.getLibraryAnime(anime.id)?.episodes.map((episode) => {
+                return episode.number;
+            })
+        ).toEqual(['1', '2', '3']);
+
+        db.transaction(() => {
+            db.registerEpisodes(anime.id, ['5']);
+        });
+        expect(
+            db.getLibraryAnime(anime.id)?.episodes.map((episode) => {
+                return episode.number;
+            })
+        ).toEqual(['1', '2', '3', '5']);
+    });
+
+    it('returns episode locations per anime and batches list()', () => {
+        const db = makeDb();
+        expect(db.list()).toEqual([]);
+        const first = db.upsertAnime({ title: 'Alpha', query: 'alpha', searchIndex: 1 });
+        const second = db.upsertAnime({ title: 'Beta', query: 'beta', searchIndex: 2 });
+        const ep2 = db.ensureEpisode(first.id, '2');
+        const ep1 = db.ensureEpisode(first.id, '1');
+        const epOther = db.ensureEpisode(second.id, '1');
+        db.markDone(ep1.id, '/a/1.mp4', 100, { volumeId: 'primary', relativePath: 'a/1.mp4' });
+        db.markDone(epOther.id, '/b/1.mp4', 200, { volumeId: 'primary', relativePath: 'b/1.mp4' });
+
+        expect(db.episodeLocationsOfAnime(first.id)).toEqual([
+            { episodeId: ep1.id, animeId: first.id, volumeId: 'primary', relativePath: 'a/1.mp4', filePath: '/a/1.mp4', sizeBytes: 100 }
+        ]);
+        expect(db.list()).toEqual([
+            { ...db.getAnime(first.id)!, episodes: [db.getEpisode(ep1.id)!, db.getEpisode(ep2.id)!] },
+            { ...db.getAnime(second.id)!, episodes: [db.getEpisode(epOther.id)!] }
+        ]);
+    });
+});

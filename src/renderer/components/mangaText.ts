@@ -276,8 +276,22 @@ export function canDownload(chapter: Pick<MangaChapterRecord, 'status'> | null):
 }
 
 export function downloadablePicks(manga: LibraryManga | null, picked: readonly number[]): number[] {
+    if (manga === null || picked.length === 0) {
+        return [...picked];
+    }
+    if (picked.length === 1) {
+        const target = picked[0];
+        if (target === undefined) {
+            return [];
+        }
+        return canDownload(chapterState(manga, target)) ? [target] : [];
+    }
+    const byRemoteId = new Map<number, MangaChapterRecord>();
+    manga.chapters.forEach((chapter) => {
+        byRemoteId.set(chapter.remoteId, chapter);
+    });
     return picked.filter((remoteId) => {
-        return canDownload(chapterState(manga, remoteId));
+        return canDownload(byRemoteId.get(remoteId) ?? null);
     });
 }
 

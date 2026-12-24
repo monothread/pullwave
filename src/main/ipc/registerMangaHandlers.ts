@@ -42,6 +42,9 @@ export interface MangaHandlerDependencies {
     isFileOffline?: (path: string) => boolean;
     isChapterOffline?: (chapterId: number) => boolean;
     resolveChapterState?: (chapter: MangaChapterRecord) => { fileMissing: boolean; volumeOffline: boolean };
+    resolveLibraryChapterStates?: (library: readonly LibraryManga[]) => Map<number, { fileMissing: boolean; volumeOffline: boolean }>;
+    resolveMangaChapterStates?: (manga: LibraryManga) => Map<number, { fileMissing: boolean; volumeOffline: boolean }>;
+    invalidateFileStates?: (chapterIds?: readonly number[]) => void;
     folderOf: (mangaId: number) => string | null;
     openFolder: (path: string) => void;
     openSite: (url: string) => void;
@@ -51,6 +54,8 @@ export interface MangaHandlerDependencies {
     cleanupStaleMetadata?: (folders: readonly string[]) => void;
     renameFolder: (manga: LibraryManga, title: string) => Promise<MangaFolderRenameOutcome>;
     onLibraryChanged: () => void;
+    onLibraryEntryChanged?: (mangaId: number) => void;
+    onTranslationsChanged?: () => void;
 }
 
 const UNSUPPORTED_STATUS: MangaStatusInfo = { supported: false, tool: null, helper: null, helperProblem: null, helperExternal: false, server: 'stopped', serverError: null };
@@ -199,27 +204,31 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         registerUnsupported(ipcMain);
         return;
     }
-    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, checkNewChapters, checkState, renameFolder, refreshMetadata, translations, isFileOffline, isChapterOffline, resolveChapterState } = deps;
+    const { service, queue, db, reader, repair, removeChapterFiles, covers, icons, onLibraryChanged, onLibraryEntryChanged, onTranslationsChanged, checkNewChapters, checkState, renameFolder, refreshMetadata, translations, isFileOffline, isChapterOffline, resolveChapterState, resolveLibraryChapterStates, resolveMangaChapterStates, invalidateFileStates } = deps;
     const operationLock = deps.operationLock ?? createStorageOperationLock();
     const platform = deps.platform ?? process.platform;
     const releaseStack: Array<() => void> = [];
 
-    function present(manga: LibraryManga): LibraryManga {
-        const chapters =
-            resolveChapterState === undefined
-                ? manga.chapters
-                : manga.chapters.map((chapter) => {
-                      const state = resolveChapterState(chapter);
-                      if (!state.fileMissing && !state.volumeOffline) {
-                          return chapter;
-                      }
-                      return {
-                          ...chapter,
-                          ...(state.fileMissing ? { fileMissing: true } : {}),
-                          ...(state.volumeOffline ? { volumeOffline: true } : {})
-                      };
-                  });
-        return { ...manga, chapters, thumbnailUrl: covers.urlOf(manga.id) ?? fromStoredAddress(manga.thumbnailUrl, service.baseUrl) };
+    function present(
+        manga: LibraryManga,
+        chapterStates?: ReadonlyMap<number, { fileMissing: boolean; volumeOffline: boolean }>,
+        knownCoverHash?: string | null
+    ): LibraryManga {
+        const hasResolver = chapterStates !== undefined || resolveChapterState !== undefined;
+        const chapters = !hasResolver
+            ? manga.chapters
+            : manga.chapters.map((chapter) => {
+                  const state = chapterStates !== undefined ? chapterStates.get(chapter.id) : resolveChapterState?.(chapter);
+                  if (state === undefined || (!state.fileMissing && !state.volumeOffline)) {
+                      return chapter;
+                  }
+                  return {
+                      ...chapter,
+                      ...(state.fileMissing ? { fileMissing: true } : {}),
+                      ...(state.volumeOffline ? { volumeOffline: true } : {})
+                  };
+              });
+        return { ...manga, chapters, thumbnailUrl: covers.urlOf(manga.id, knownCoverHash) ?? fromStoredAddress(manga.thumbnailUrl, service.baseUrl) };
     }
 
     function store<T extends { thumbnailUrl: string | null }>(value: T): T {
@@ -233,7 +242,11 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     function refreshCover(mangaId: number): void {
         void covers.refresh(mangaId).then((changed) => {
             if (changed) {
-                onLibraryChanged();
+                if (onLibraryEntryChanged !== undefined) {
+                    onLibraryEntryChanged(mangaId);
+                } else {
+                    onLibraryChanged();
+                }
             }
         });
     }
@@ -275,7 +288,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
             return { ok: false, reason: 'not-found' };
         }
         if (manga.title === title) {
-            return { ok: true, manga: present(manga) };
+            return { ok: true, manga: present(manga, resolveMangaChapterStates?.(manga)) };
         }
         if (isMigrating() || isWorkingOn(mangaId)) {
             return { ok: false, reason: 'busy' };
@@ -291,16 +304,20 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
             db.renameManga(mangaId, title);
         } catch {
             if (folderMoved) {
+                invalidateFileStates?.();
                 onLibraryChanged();
             }
             return { ok: false, reason: 'failed' };
         } finally {
             setMigrating(false);
         }
+        if (folderMoved) {
+            invalidateFileStates?.();
+        }
         onLibraryChanged();
         refreshMetadata?.(mangaId);
         const renamed = db.getLibraryManga(mangaId);
-        return renamed === null ? { ok: false, reason: 'not-found' } : { ok: true, manga: present(renamed) };
+        return renamed === null ? { ok: false, reason: 'not-found' } : { ok: true, manga: present(renamed, resolveMangaChapterStates?.(renamed)) };
     }
 
     function removeFilesOf(paths: Array<string | null>): void {
@@ -452,7 +469,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (manga !== null) {
             refreshCover(manga.id);
         }
-        return manga === null ? null : present(manga);
+        return manga === null ? null : present(manga, resolveMangaChapterStates?.(manga));
     });
     ipcMain.handle(IPC.mangaDownload, (_event, request) => {
         const checked = asDownloadRequest(request);
@@ -467,7 +484,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         if (manga !== null) {
             refreshCover(manga.id);
         }
-        return manga === null ? null : present(manga);
+        return manga === null ? null : present(manga, resolveMangaChapterStates?.(manga));
     });
     ipcMain.handle(IPC.mangaDownloadMissing, (_event, mangaIds) => {
         if (!isMigrating()) {
@@ -488,12 +505,16 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
                 }
             });
         }
-        return library.map(present);
+        const chapterStates = resolveLibraryChapterStates?.(library);
+        const coverHashes = db.coverHashes();
+        return library.map((manga) => {
+            return present(manga, chapterStates, coverHashes.get(manga.id) ?? null);
+        });
     });
     ipcMain.handle(IPC.mangaLibraryEntry, (_event, mangaId: unknown): LibraryManga | null => {
         const id = asId(mangaId);
         const manga = id === null ? null : db.getLibraryManga(id);
-        return manga === null ? null : present(manga);
+        return manga === null ? null : present(manga, resolveMangaChapterStates?.(manga));
     });
     ipcMain.handle(IPC.mangaJobs, (): MangaJob[] => {
         return queue.list();
@@ -550,12 +571,14 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         queue.forget([id]);
         translations.forget([id]);
         const removed = db.removeDownload(id);
+        invalidateFileStates?.([id]);
         removeFilesOf([removed]);
         deps.refreshMetadata?.(chapter.mangaId);
         if (removed !== null) {
             deps.cleanupStaleMetadata?.([dirname(removed)]);
         }
         deps.onLibraryChanged();
+        onTranslationsChanged?.();
     });
     ipcMain.handle(IPC.mangaRemoveManga, (_event, mangaId) => {
         const id = asId(mangaId);
@@ -592,6 +615,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         const removed = db.removeManga(id, platform).filter((path): path is string => {
             return path !== null && !offlinePaths.has(pathKey(path, platform)) && isFileOffline?.(path) !== true;
         });
+        invalidateFileStates?.(chapterIds);
         removeFilesOf(removed);
         deps.cleanupStaleMetadata?.(
             removed.map((path) => {
@@ -600,6 +624,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         );
         covers.remove(id);
         deps.onLibraryChanged();
+        onTranslationsChanged?.();
     });
     ipcMain.handle(IPC.mangaOpenFolder, (_event, mangaId) => {
         const id = asId(mangaId);
@@ -675,8 +700,13 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
     ipcMain.handle(IPC.mangaGroupMembers, (_event, groupId, mangaIds, member) => {
         const id = asId(groupId);
         if (id !== null && typeof member === 'boolean') {
-            db.setGroupMembers(id, asIds(mangaIds), member);
-            deps.onLibraryChanged();
+            const ids = asIds(mangaIds);
+            db.setGroupMembers(id, ids, member);
+            if (ids.length === 1 && ids[0] !== undefined && onLibraryEntryChanged !== undefined) {
+                onLibraryEntryChanged(ids[0]);
+            } else {
+                deps.onLibraryChanged();
+            }
         }
     });
     ipcMain.handle(IPC.mangaMigrateSource, async (_event, request): Promise<MangaSourceMigrationResponse> => {
@@ -709,8 +739,10 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
             });
             queue.forget(droppedIds);
             translations.forgetWork(droppedIds);
+            invalidateFileStates?.(droppedIds);
         }
         deps.onLibraryChanged();
+        onTranslationsChanged?.();
         refreshCover(checked.mangaId);
         const titleChanged = outcome.previousTitle !== checked.target.manga.title;
         await retitle(checked.mangaId, checked.target.manga.title);
@@ -720,7 +752,7 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         const manga = db.getLibraryManga(checked.mangaId);
         return manga === null
             ? { ok: false, reason: 'not-found' }
-            : { ok: true, manga: present(manga), previousTitle: outcome.previousTitle, chapterMoves: outcome.chapterMoves, matched: outcome.matched, added: outcome.added, dropped: outcome.dropped };
+            : { ok: true, manga: present(manga, resolveMangaChapterStates?.(manga)), previousTitle: outcome.previousTitle, chapterMoves: outcome.chapterMoves, matched: outcome.matched, added: outcome.added, dropped: outcome.dropped };
     });
     ipcMain.handle(IPC.mangaRetitle, async (_event, request): Promise<MangaRetitleResponse> => {
         const checked = asRetitleRequest(request);
@@ -740,8 +772,9 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         return service.restartPrograms();
     });
     ipcMain.handle(IPC.mangaUpdates, (): MangaUpdateEntry[] => {
+        const coverHashes = db.coverHashes();
         return db.updates().map((entry) => {
-            return { ...entry, thumbnailUrl: covers.urlOf(entry.mangaId) ?? fromStoredAddress(entry.thumbnailUrl, service.baseUrl) };
+            return { ...entry, thumbnailUrl: covers.urlOf(entry.mangaId, coverHashes.get(entry.mangaId) ?? null) ?? fromStoredAddress(entry.thumbnailUrl, service.baseUrl) };
         });
     });
     ipcMain.handle(IPC.mangaClearUpdates, () => {
@@ -779,7 +812,11 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         return presentReading(db.recordReading(store(checked)));
     });
     ipcMain.handle(IPC.mangaReadingHistory, (): ReadingEntry[] => {
-        return db.readingHistory().map(presentReading);
+        const coverHashes = db.coverHashes();
+        return db.readingHistory().map((entry) => {
+            const kept = entry.libraryMangaId === null ? null : covers.urlOf(entry.libraryMangaId, coverHashes.get(entry.libraryMangaId) ?? null);
+            return { ...entry, thumbnailUrl: kept ?? fromStoredAddress(entry.thumbnailUrl, service.baseUrl) };
+        });
     });
     ipcMain.handle(IPC.mangaRemoveReading, (_event, id) => {
         const checked = asId(id);
@@ -803,7 +840,11 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         setMigrating(true);
         try {
             const result = await deps.migrateFolder();
-            deps.onLibraryChanged();
+            if (result.ok) {
+                invalidateFileStates?.();
+                deps.onLibraryChanged();
+                onTranslationsChanged?.();
+            }
             return result;
         } finally {
             setMigrating(false);
@@ -820,7 +861,9 @@ export function registerMangaHandlers(ipcMain: IpcMainLike, deps: MangaHandlerDe
         try {
             const result = await deps.importLibrary();
             if (result.ok) {
+                invalidateFileStates?.();
                 deps.onLibraryChanged();
+                onTranslationsChanged?.();
             }
             return result;
         } finally {

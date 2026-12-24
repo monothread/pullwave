@@ -51,7 +51,7 @@ import { RESULTS_PER_SOURCE, runLimited, SEARCH_CONCURRENCY, searchableSources, 
 import { loadMangaUiPrefs, saveMangaUiPrefs } from '../components/mangaUiPrefs';
 import { copiedReadKeys, copyChapterProgress, hasReadUnderTitle, loadReadKeys, moveMangaReading, movedReadKeys, orphanReadIds, saveReadKeys } from '../components/readerPrefs';
 import { useAppStore } from './appStore';
-import { libraryEntryRefresh, withEntry } from './libraryEntryRefresh';
+import { libraryEntryRefresh, upsertByKey, upsertEntry, withEntry } from './libraryEntryRefresh';
 import { mangaListKey, useSortPrefsStore } from './sortPrefsStore';
 
 export type MangaView = 'browse' | 'search' | 'updates' | 'library' | 'history' | 'extensions' | 'settings' | 'downloads' | 'storage';
@@ -308,7 +308,7 @@ interface MangaState {
     moveGroup: (groupId: number, direction: MangaGroupDirection) => Promise<void>;
     setGroupMembers: (groupId: number, mangaIds: number[], member: boolean) => Promise<void>;
     migrateSource: (request: MangaSourceMigrationRequest) => Promise<MangaSourceMigrationResponse>;
-    downloadMissing: (mangaId: number) => Promise<void>;
+    downloadMissing: (mangaId: number | readonly number[]) => Promise<void>;
     openFolder: (mangaId: number) => Promise<void>;
     openSite: (url: string) => Promise<void>;
     migrateFolder: () => Promise<MangaMigrationResponse>;
@@ -415,6 +415,36 @@ export function upsertMangaJob(jobs: readonly MangaJob[], job: MangaJob): MangaJ
     }
     return jobs.map((candidate, position) => {
         return position === index ? job : candidate;
+    });
+}
+
+export function upsertMangaJobs(jobs: readonly MangaJob[], incoming: readonly MangaJob[]): MangaJob[] {
+    return upsertByKey(jobs, incoming, (job) => {
+        return job.chapterId;
+    });
+}
+
+function withGroupMembership(library: readonly LibraryManga[], groupId: number, mangaIds: readonly number[], member: boolean): LibraryManga[] {
+    if (mangaIds.length === 0) {
+        return [...library];
+    }
+    const targetIds = new Set(mangaIds);
+    return library.map((manga) => {
+        if (!targetIds.has(manga.id)) {
+            return manga;
+        }
+        const hasGroup = manga.groupIds.includes(groupId);
+        if (member === hasGroup) {
+            return manga;
+        }
+        const groupIds = member
+            ? [...manga.groupIds, groupId].sort((first, second) => {
+                  return first - second;
+              })
+            : manga.groupIds.filter((candidate) => {
+                  return candidate !== groupId;
+              });
+        return { ...manga, groupIds };
     });
 }
 
@@ -739,11 +769,26 @@ export const useMangaStore = create<MangaState>((set, get) => {
                         return { jobs: upsertMangaJob(state.jobs, job) };
                     });
                 }),
+                api.onJobsUpdate((jobs) => {
+                    if (jobs.length === 0) {
+                        return;
+                    }
+                    set((state) => {
+                        return { jobs: upsertMangaJobs(state.jobs, jobs) };
+                    });
+                }),
                 api.onTranslation((translation) => {
                     translationEvents += 1;
                     set((state) => {
                         return { translations: upsertTranslation(state.translations, translation) };
                     });
+                }),
+                api.onTranslationsChanged(() => {
+                    void get()
+                        .refreshTranslations()
+                        .catch(() => {
+                            return undefined;
+                        });
                 }),
                 api.onTranslationJob((job) => {
                     translationEvents += 1;
@@ -757,7 +802,6 @@ export const useMangaStore = create<MangaState>((set, get) => {
                 }),
                 api.onLibraryChanged(() => {
                     void get().refreshLibrary();
-                    void get().refreshTranslations();
                     if (get().view === 'updates') {
                         void get().loadUpdates();
                     }
@@ -1503,8 +1547,10 @@ export const useMangaStore = create<MangaState>((set, get) => {
                 return false;
             }
             const library = await window.api.manga.addToLibrary({ manga: summaryOf(selection, get().library), details: selection.details, chapters: selection.chapters });
-            await get().refreshLibrary();
             if (library !== null) {
+                set((state) => {
+                    return { library: upsertEntry(state.library, library) };
+                });
                 toast('manga.notice.added', { title: library.title });
             }
             return library !== null;
@@ -1675,7 +1721,18 @@ export const useMangaStore = create<MangaState>((set, get) => {
 
         setGroupMembers: async (groupId, mangaIds, member) => {
             await window.api.manga.setGroupMembers(groupId, mangaIds, member);
-            await get().refreshLibrary();
+            set((state) => {
+                if (mangaIds.length === 0) {
+                    return {};
+                }
+                const groupKnown = state.groups.length === 0 || state.groups.some((group) => {
+                    return group.id === groupId;
+                });
+                if (!groupKnown) {
+                    return {};
+                }
+                return { library: withGroupMembership(state.library, groupId, mangaIds, member) };
+            });
         },
 
         migrateSource: async (request) => {
@@ -1692,8 +1749,11 @@ export const useMangaStore = create<MangaState>((set, get) => {
         },
 
         downloadMissing: async (mangaId) => {
-            await window.api.manga.downloadMissing([mangaId]);
-            await get().refreshLibrary();
+            const ids = typeof mangaId === 'number' ? [mangaId] : [...mangaId];
+            if (ids.length === 0) {
+                return;
+            }
+            await window.api.manga.downloadMissing(ids);
         },
 
         openFolder: async (mangaId) => {

@@ -32,6 +32,7 @@ import type { MediaSource } from './services/mediaProtocol';
 import { createStreamHandler, resolveOriginHeader, STREAM_USER_AGENT, StreamSessions } from './services/streamProxy';
 import { isSameFile, moveFilesVideoLast, removeDownloadLeftovers, removeFiles } from './services/partialFiles';
 import { createStorageFallbackAdapters, type StorageManager } from './services/storage/storageManager';
+import { FileStateCache, type FileStateRecord } from './services/storage/fileStateCache';
 import { refreshEpisodeMetadata } from './services/episodeMetadata';
 import { importLibrary } from './services/libraryImport';
 import { scanLibraryFolder, type ScanFileSystem } from './services/libraryScan';
@@ -102,6 +103,7 @@ export interface AnimeRuntime {
     startBackgroundChecks: () => void;
     stopBackgroundChecks: () => void;
     enforceAutoTranslateSetup: () => void;
+    invalidateFileStates: () => void;
     checkScript: AniCliCheck;
 }
 
@@ -157,6 +159,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
     const animeDir = join(options.dataDir, 'anime');
     const db = new AnimeDb(join(animeDir, 'anime.db'));
     db.failInterrupted();
+    const fileStateCache = new FileStateCache(options.storage, (path) => {
+        return existsSync(path);
+    });
     const backfillLocations = (): void => {
         const storage = options.storage;
         if (storage === undefined) {
@@ -303,6 +308,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         moveFiles: moveFilesVideoLast,
         isSameFile,
         onEpisodeDownloaded: (episodeId) => {
+            fileStateCache.invalidate(episodeId);
             const episode = db.getEpisode(episodeId);
             const subtitleFiles = options.subtitleFiles ?? defaultSubtitleFileSystem;
             if (episode?.filePath) {
@@ -321,6 +327,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         },
         onJobUpdate: (job) => {
             options.send(IPC.eventAnimeJob, job);
+        },
+        onJobsUpdate: (jobs) => {
+            options.send(IPC.eventAnimeJobs, jobs);
         },
         onLibraryChanged: () => {
             options.send(IPC.eventAnimeLibrary);
@@ -647,6 +656,9 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         enforceAutoTranslateSetup: () => {
             autoTranslation.enforceSetup();
         },
+        invalidateFileStates: () => {
+            fileStateCache.invalidateAll();
+        },
         checkScript,
         handlers: {
             service,
@@ -838,20 +850,66 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 if (episode.status !== 'done') {
                     return { fileMissing: false, volumeOffline: false };
                 }
-                if (episode.filePath === null) {
-                    return { fileMissing: true, volumeOffline: false };
-                }
-                if (options.storage !== undefined) {
-                    const stored = db.getEpisodeLocation(episode.id);
-                    const resolved = options.storage.resolveFilePath(
-                        { volumeId: stored?.volumeId ?? null, relativePath: stored?.relativePath ?? null, filePath: episode.filePath }
-                    );
-                    if (resolved.state === 'offline') {
-                        return { fileMissing: false, volumeOffline: true };
+                const stored = options.storage === undefined ? null : db.getEpisodeLocation(episode.id);
+                return fileStateCache.resolve({
+                    id: episode.id,
+                    filePath: episode.filePath,
+                    volumeId: stored?.volumeId ?? null,
+                    relativePath: stored?.relativePath ?? null
+                });
+            },
+            resolveLibraryEpisodeStates: (library) => {
+                const locations = options.storage === undefined ? null : new Map(
+                    db.episodeLocations().map((location) => {
+                        return [location.episodeId, location];
+                    })
+                );
+                const records: FileStateRecord[] = [];
+                library.forEach((anime) => {
+                    anime.episodes.forEach((episode) => {
+                        if (episode.status !== 'done') {
+                            return;
+                        }
+                        const stored = locations?.get(episode.id) ?? null;
+                        records.push({
+                            id: episode.id,
+                            filePath: episode.filePath,
+                            volumeId: stored?.volumeId ?? null,
+                            relativePath: stored?.relativePath ?? null
+                        });
+                    });
+                });
+                return fileStateCache.resolveMany(records);
+            },
+            resolveAnimeEpisodeStates: (anime) => {
+                const locations = options.storage === undefined ? null : new Map(
+                    db.episodeLocationsOfAnime(anime.id).map((location) => {
+                        return [location.episodeId, location];
+                    })
+                );
+                const records: FileStateRecord[] = [];
+                anime.episodes.forEach((episode) => {
+                    if (episode.status !== 'done') {
+                        return;
                     }
-                    return { fileMissing: resolved.state === 'missing', volumeOffline: false };
+                    const stored = locations?.get(episode.id) ?? null;
+                    records.push({
+                        id: episode.id,
+                        filePath: episode.filePath,
+                        volumeId: stored?.volumeId ?? null,
+                        relativePath: stored?.relativePath ?? null
+                    });
+                });
+                return fileStateCache.resolveMany(records);
+            },
+            invalidateFileStates: (episodeIds) => {
+                if (episodeIds === undefined) {
+                    fileStateCache.invalidateAll();
+                    return;
                 }
-                return { fileMissing: fileSize(episode.filePath) === null, volumeOffline: false };
+                episodeIds.forEach((episodeId) => {
+                    fileStateCache.invalidate(episodeId);
+                });
             },
             openFolder: (path) => {
                 options.openFolder?.(path);

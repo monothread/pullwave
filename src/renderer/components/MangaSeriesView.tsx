@@ -127,9 +127,7 @@ export function MangaSeriesView({ group, onBack, onRenamed }: MangaSeriesViewPro
                                 className="btn btn--small btn--primary"
                                 aria-label={`${t('manga.series.downloadAll')}: ${name}`}
                                 onClick={() => {
-                                    group.entries.forEach((manga) => {
-                                        void downloadMissing(manga.id);
-                                    });
+                                    void downloadMissing(ids);
                                 }}
                             >
                                 {t('manga.series.downloadAll')}

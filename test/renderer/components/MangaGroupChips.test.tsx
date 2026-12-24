@@ -72,11 +72,13 @@ describe('MangaGroupChips', () => {
         expect(mock.api.manga.setGroupMembers).toHaveBeenCalledWith(1, [1, 2], false);
     });
 
-    it('reads the library again after a change', async () => {
+    it('updates group membership locally without reloading the library', async () => {
         const user = userEvent.setup();
         useMangaStore.setState({ library: [makeLibraryManga([], { id: 1 })] });
         render(<MangaGroupChips mangaIds={[1]} title="One Piece" />);
         await user.click(screen.getByRole('button', { name: 'Mangas' }));
-        expect(mock.api.manga.library).toHaveBeenCalledTimes(1);
+        expect(mock.api.manga.setGroupMembers).toHaveBeenCalledWith(1, [1], true);
+        expect(useMangaStore.getState().library[0]?.groupIds).toEqual([1]);
+        expect(mock.api.manga.library).not.toHaveBeenCalled();
     });
 });

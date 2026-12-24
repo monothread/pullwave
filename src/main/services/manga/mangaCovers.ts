@@ -53,8 +53,8 @@ export class MangaCovers {
         return this.deps.db.coverHash(mangaId) !== null && this.isOnDisk(mangaId) ? path : null;
     }
 
-    urlOf(mangaId: number): string | null {
-        const hash = this.deps.db.coverHash(mangaId);
+    urlOf(mangaId: number, knownHash?: string | null): string | null {
+        const hash = knownHash === undefined ? this.deps.db.coverHash(mangaId) : knownHash;
         return hash !== null && this.isOnDisk(mangaId) ? localCoverUrl(mangaId, hash.slice(0, FINGERPRINT_LENGTH)) : null;
     }
 
