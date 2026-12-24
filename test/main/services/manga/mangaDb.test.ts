@@ -75,7 +75,7 @@ describe('MangaDb schema', () => {
         old.exec('DROP INDEX manga_group_member_manga; DROP INDEX chapter_volume; ALTER TABLE chapter DROP COLUMN relative_path; ALTER TABLE chapter DROP COLUMN volume_id; DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; PRAGMA user_version = 10;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 1.cbz', id + 1)).toBe(true);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 1.cbz', id)).toBe(false);
         expect(db.isOutputPathClaimed('/library/One Piece/Chapter 2.cbz', id + 1)).toBe(false);
@@ -83,7 +83,7 @@ describe('MangaDb schema', () => {
     });
 
     it('applies the migrations and remembers the version', () => {
-        expect(new MangaDb(':memory:').schemaVersion).toBe(14);
+        expect(new MangaDb(':memory:').schemaVersion).toBe(15);
     });
 
     it('keeps the library in a file and reads it again', () => {
@@ -93,7 +93,7 @@ describe('MangaDb schema', () => {
         first.close();
         expect(existsSync(path)).toBe(true);
         const second = new MangaDb(path);
-        expect(second.schemaVersion).toBe(14);
+        expect(second.schemaVersion).toBe(15);
         expect(second.getManga(saved.id)).toEqual(saved);
         second.close();
     });
@@ -357,7 +357,7 @@ describe('MangaDb states of a download', () => {
         old.exec('DROP INDEX manga_group_member_manga; DROP INDEX chapter_volume; ALTER TABLE chapter DROP COLUMN relative_path; ALTER TABLE chapter DROP COLUMN volume_id; DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; ALTER TABLE chapter DROP COLUMN output_path; PRAGMA user_version = 8;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.pausedChapters().map((item) => {
             return [item.id, item.status];
         })).toEqual([[id, 'paused']]);
@@ -376,7 +376,7 @@ describe('MangaDb states of a download', () => {
         old.exec('DROP INDEX manga_group_member_manga; DROP INDEX chapter_volume; ALTER TABLE chapter DROP COLUMN relative_path; ALTER TABLE chapter DROP COLUMN volume_id; DROP TABLE chapter_auto_retry; DROP INDEX chapter_output_path; ALTER TABLE chapter DROP COLUMN error_details; PRAGMA user_version = 9;');
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.getChapter(id)?.error).toEqual({ code: 'DISK', message: 'full' });
         db.markFailed(id, 'error', { code: 'DISK', message: 'full again', details: { occurredAt: 7 } });
         expect(db.getChapter(id)?.error).toEqual({ code: 'DISK', message: 'full again', details: { occurredAt: 7 } });
@@ -502,7 +502,7 @@ describe('MangaDb the page of the manga on its site', () => {
             PRAGMA user_version = 2;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.list()).toEqual([{ id: 1, sourceId: 's', remoteId: 1, title: 'Old', thumbnailUrl: null, url: null, author: 'Someone', artist: null, description: null, genres: [], status: 'unknown', createdAt: 3, series: null, season: null, seasonName: null, groupIds: [], chapters: [] }]);
         db.close();
     });
@@ -1088,7 +1088,7 @@ describe('MangaDb when a chapter was put in the library', () => {
             PRAGMA user_version = 4;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.chaptersOf(1)[0]).toMatchObject({ remoteId: 5, addedAt: null });
         db.close();
     });
@@ -1193,7 +1193,7 @@ describe('MangaDb the cover that is kept', () => {
             PRAGMA user_version = 5;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.coverHash(1)).toBeNull();
         expect(db.coverless().map((item) => {
             return item.title;
@@ -1478,7 +1478,7 @@ describe('MangaDb the tables of the histories in a library made before them', ()
             PRAGMA user_version = 6;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(db.updates()).toEqual([]);
         expect(db.readingHistory()).toEqual([]);
         db.recordReading({ sourceId: 's', mangaRemoteId: 1, title: 'Old', thumbnailUrl: null, chapterRemoteId: 2, chapterName: '', chapterNumber: null, page: 0, pageCount: 1 });
@@ -1505,7 +1505,7 @@ describe('MangaDb the order of the groups in a library made before it', () => {
             PRAGMA user_version = 7;`);
         old.close();
         const db = new MangaDb(path);
-        expect(db.schemaVersion).toBe(14);
+        expect(db.schemaVersion).toBe(15);
         expect(
             db.listGroups().map((group) => {
                 return group.name;
@@ -1532,7 +1532,7 @@ describe('MangaDb chapter auto-retry', () => {
         raw.close();
 
         const upgraded = new MangaDb(path);
-        expect(upgraded.schemaVersion).toBe(14);
+        expect(upgraded.schemaVersion).toBe(15);
         upgraded.enableAutoRetry(ch.id);
         expect(upgraded.getAutoRetry(ch.id)).toEqual({ chapterId: ch.id, attempts: 0, nextRetryAt: null });
         upgraded.close();

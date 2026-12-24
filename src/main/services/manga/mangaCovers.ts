@@ -186,20 +186,32 @@ export class MangaCovers {
     }
 
     private async takeAll(): Promise<boolean> {
+        const candidates = this.deps.db.coverless().filter((manga) => {
+            return !this.failed.has(manga.id);
+        });
+        const batchSize = 25;
         let changed = false;
-        for (const manga of this.deps.db.coverless()) {
-            if (this.failed.has(manga.id)) {
-                continue;
+        for (let offset = 0; offset < candidates.length; offset += batchSize) {
+            const batch = candidates.slice(offset, offset + batchSize);
+            const results = await Promise.all(
+                batch.map((manga) => {
+                    return this.refresh(manga.id);
+                })
+            );
+            if (results.some((updated) => {
+                return updated;
+            })) {
+                changed = true;
             }
-            changed = (await this.refresh(manga.id)) || changed;
         }
         return changed;
     }
 
     remove(mangaId: number): void {
-        rmSync(this.pathOf(mangaId), { force: true });
-        rmSync(`${this.pathOf(mangaId)}.part`, { force: true });
-        this.onDisk.set(this.pathOf(mangaId), false);
+        const file = this.pathOf(mangaId);
+        rmSync(file, { force: true });
+        rmSync(`${file}.part`, { force: true });
+        this.onDisk.delete(file);
         this.failed.delete(mangaId);
     }
 }

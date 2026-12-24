@@ -191,8 +191,10 @@ export class MangaDownloadQueue {
         const queued = pairs.map(({ manga, chapter }) => {
             return this.registerQueuedJob(manga, chapter);
         });
-        this.emitJobs(queued);
-        this.deps.onLibraryChanged();
+        if (queued.length > 0) {
+            this.emitJobs(queued);
+            this.deps.onLibraryChanged();
+        }
         this.pump();
     }
 
@@ -224,8 +226,10 @@ export class MangaDownloadQueue {
             this.tries.delete(chapter.id);
             return this.registerQueuedJob(manga, chapter);
         });
-        this.emitJobs(queued);
-        this.deps.onLibraryChanged();
+        if (queued.length > 0) {
+            this.emitJobs(queued);
+            this.deps.onLibraryChanged();
+        }
         this.pump();
     }
 
@@ -262,13 +266,22 @@ export class MangaDownloadQueue {
     }
 
     resume(chapterId: number): void {
-        if (this.deps.db.getChapter(chapterId)?.status !== 'paused') {
+        const chapter = this.deps.db.getChapter(chapterId);
+        if (chapter?.status !== 'paused') {
+            return;
+        }
+        const manga = this.deps.db.getManga(chapter.mangaId);
+        if (manga === null || this.isActiveJob(chapterId)) {
             return;
         }
         if (this.held) {
             this.startsWhileHeld.add(chapterId);
         }
-        this.retry(chapterId);
+        this.tries.delete(chapterId);
+        this.clearFallbackState(chapterId);
+        this.queueChapter(manga, chapter);
+        this.deps.onLibraryEntryChanged(manga.id);
+        this.pump();
     }
 
     restore(): void {
@@ -316,14 +329,58 @@ export class MangaDownloadQueue {
         this.deps.onLibraryChanged();
     }
 
+    private resumeJobs(targets: readonly MangaJob[]): void {
+        const pausedTargets = targets.filter((job) => {
+            return job.status === 'paused';
+        });
+        if (pausedTargets.length === 0) {
+            return;
+        }
+        const pairs: Array<{ manga: MangaRecord; chapter: MangaChapterRecord }> = [];
+        const mangaCache = new Map<number, MangaRecord | null>();
+        this.deps.db.transaction(() => {
+            pausedTargets.forEach((job) => {
+                const chapter = this.deps.db.getChapter(job.chapterId);
+                if (chapter === null || chapter.status !== 'paused' || hasChapterFile(chapter.status) || this.isActiveJob(job.chapterId)) {
+                    return;
+                }
+                let manga = mangaCache.get(chapter.mangaId);
+                if (manga === undefined) {
+                    manga = this.deps.db.getManga(chapter.mangaId);
+                    mangaCache.set(chapter.mangaId, manga);
+                }
+                if (manga === null) {
+                    return;
+                }
+                this.deps.db.clearAutoRetrySchedule(chapter.id);
+                this.deps.db.markQueued(chapter.id);
+                pairs.push({ manga, chapter });
+            });
+        });
+        if (pairs.length === 0) {
+            return;
+        }
+        const queued: MangaJob[] = [];
+        const touchedMangaIds = new Set<number>();
+        pairs.forEach(({ manga, chapter }) => {
+            if (this.held) {
+                this.startsWhileHeld.add(chapter.id);
+            }
+            this.tries.delete(chapter.id);
+            this.clearFallbackState(chapter.id);
+            queued.push(this.registerQueuedJob(manga, chapter));
+            touchedMangaIds.add(manga.id);
+        });
+        this.emitJobs(queued);
+        touchedMangaIds.forEach((mangaId) => {
+            this.deps.onLibraryEntryChanged(mangaId);
+        });
+    }
+
     resumeAll(): void {
         this.setHeld(false);
         this.startsWhileHeld.clear();
-        this.list().forEach((job) => {
-            if (job.status === 'paused') {
-                this.resume(job.chapterId);
-            }
-        });
+        this.resumeJobs(this.list());
         this.flushDeferredRetries();
         this.pump();
     }
@@ -355,24 +412,66 @@ export class MangaDownloadQueue {
             Object.assign(job, { status: 'paused', bytesPerSecond: null, etaSeconds: null });
             return { ...job };
         });
-        this.emitJobs(paused);
-        this.deps.onLibraryChanged();
+        if (paused.length > 0 || runningIds.length > 0) {
+            this.emitJobs(paused);
+            this.deps.onLibraryChanged();
+        }
     }
 
     resumeMangas(mangaIds: readonly number[]): void {
-        this.jobsOfMangas(mangaIds).forEach((job) => {
-            if (job.status === 'paused') {
-                this.resume(job.chapterId);
-            }
-        });
+        this.resumeJobs(this.jobsOfMangas(mangaIds));
         this.pump();
     }
 
     cancelMangas(mangaIds: readonly number[]): void {
-        this.jobsOfMangas(mangaIds).forEach((job) => {
-            if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') {
-                this.cancel(job.chapterId);
+        const targets = this.jobsOfMangas(mangaIds).filter((job) => {
+            return job.status === 'queued' || job.status === 'running' || job.status === 'paused';
+        });
+        if (targets.length === 0) {
+            return;
+        }
+        const runningIds: number[] = [];
+        const inactiveJobs: MangaJob[] = [];
+        targets.forEach((job) => {
+            if (this.handles.has(job.chapterId)) {
+                runningIds.push(job.chapterId);
+            } else {
+                inactiveJobs.push(job);
             }
+        });
+        runningIds.forEach((chapterId) => {
+            const handle = this.handles.get(chapterId);
+            if (handle !== undefined) {
+                this.pauseRequested.delete(chapterId);
+                this.clearAutoRetry(chapterId);
+                handle.cancel();
+            }
+        });
+        if (inactiveJobs.length === 0) {
+            return;
+        }
+        this.deps.db.transaction(() => {
+            inactiveJobs.forEach((job) => {
+                this.deps.db.removeAutoRetry(job.chapterId);
+                this.deps.db.markFailed(job.chapterId, 'cancelled', null);
+            });
+        });
+        const cancelled: MangaJob[] = [];
+        const touchedMangaIds = new Set<number>();
+        inactiveJobs.forEach((job) => {
+            this.discardWork(job.chapterId);
+            this.startsWhileHeld.delete(job.chapterId);
+            this.clearFallbackState(job.chapterId);
+            this.clearRetryTimer(job.chapterId);
+            this.deferredRetries.delete(job.chapterId);
+            delete job.autoRetry;
+            Object.assign(job, { status: 'cancelled' });
+            cancelled.push({ ...job });
+            touchedMangaIds.add(job.mangaId);
+        });
+        this.emitJobs(cancelled);
+        touchedMangaIds.forEach((mangaId) => {
+            this.deps.onLibraryEntryChanged(mangaId);
         });
     }
 
@@ -660,9 +759,13 @@ export class MangaDownloadQueue {
     private isPlaceTaken(chapterId: number, outputPath: string): boolean {
         const platform = this.deps.platform ?? process.platform;
         const wantedKey = pathKey(outputPath, platform);
-        const takenHere = [...this.outputPaths.entries()].some(([otherId, path]) => {
-            return otherId !== chapterId && pathKey(path, platform) === wantedKey;
-        });
+        let takenHere = false;
+        for (const [otherId, path] of this.outputPaths) {
+            if (otherId !== chapterId && pathKey(path, platform) === wantedKey) {
+                takenHere = true;
+                break;
+            }
+        }
         return takenHere || this.deps.db.isOutputPathClaimed(outputPath, chapterId);
     }
 
@@ -830,7 +933,9 @@ export class MangaDownloadQueue {
         this.outputPaths.set(chapter.id, outputPath);
         db.markDownloading(chapter.id, outputPath);
         this.lastReported.delete(chapter.id);
-        this.update(job, { status: 'running', error: null });
+        if (job.status !== 'running' || job.error !== null) {
+            this.update(job, { status: 'running', error: null });
+        }
         this.deps.onLibraryEntryChanged(job.mangaId);
         const handle = this.deps.download({
             chapterRemoteId: chapter.remoteId,

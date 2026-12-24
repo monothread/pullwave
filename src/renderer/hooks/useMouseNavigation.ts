@@ -196,11 +196,43 @@ function scrollArea(): HTMLElement | null {
     return document.querySelector<HTMLElement>('.app__main');
 }
 
+function sameSnapshot(first: NavigationSnapshot, second: NavigationSnapshot): boolean {
+    return (
+        first.tab === second.tab &&
+        first.downloadsView === second.downloadsView &&
+        first.toolsMode === second.toolsMode &&
+        first.view === second.view &&
+        first.returnView === second.returnView &&
+        first.selection === second.selection &&
+        first.libraryFocus === second.libraryFocus &&
+        first.librarySeries === second.librarySeries &&
+        first.librarySeason === second.librarySeason &&
+        first.manga.view === second.manga.view &&
+        first.manga.previousView === second.manga.previousView &&
+        first.manga.sourceId === second.manga.sourceId &&
+        first.manga.mode === second.manga.mode &&
+        first.manga.settingsOpen === second.manga.settingsOpen &&
+        first.manga.selection === second.manga.selection &&
+        first.manga.selectionFrom === second.manga.selectionFrom &&
+        first.manga.librarySeries === second.manga.librarySeries &&
+        first.manga.libraryGroup === second.manga.libraryGroup &&
+        first.manga.reader === second.manga.reader
+    );
+}
+
 export function useMouseNavigation(): void {
     useEffect(() => {
         const history = new NavigationHistory<NavigationSnapshot>(MAX_NAVIGATION_ENTRIES, snapshotKey);
         let showing = false;
         let returnedToReader = false;
+        let cachedArea: HTMLElement | null = null;
+        let lastSnapshot: NavigationSnapshot | null = null;
+        const getScrollArea = (): HTMLElement | null => {
+            if (cachedArea === null || !cachedArea.isConnected) {
+                cachedArea = scrollArea();
+            }
+            return cachedArea;
+        };
         const rememberScroll = (area: HTMLElement | null): void => {
             if (area !== null && !isScrollRestoring()) {
                 history.rememberScroll(area.scrollTop);
@@ -212,31 +244,38 @@ export function useMouseNavigation(): void {
                 return;
             }
             returnedToReader &&= isReaderShown();
+            const snapshot = readSnapshot();
             if (isBatchingNavigation()) {
                 if (!batched) {
                     batched = true;
-                    rememberScroll(scrollArea());
+                    rememberScroll(getScrollArea());
                 }
                 return;
             }
-            rememberScroll(scrollArea());
-            history.record(readSnapshot());
+            if (lastSnapshot !== null && sameSnapshot(lastSnapshot, snapshot)) {
+                return;
+            }
+            lastSnapshot = snapshot;
+            rememberScroll(getScrollArea());
+            history.record(snapshot);
         };
         const recordBatch = (): void => {
             if (batched) {
                 batched = false;
                 const snapshot = readSnapshot();
                 const leftReader = snapshot.tab === 'manga' && snapshot.manga.reader === null && history.current()?.manga.reader != null;
+                lastSnapshot = snapshot;
                 history.record(snapshot, leftReader);
             }
         };
         const go = (move: () => NavigationSnapshot | null): void => {
-            const area = scrollArea();
+            const area = getScrollArea();
             rememberScroll(area);
             const snapshot = move();
             if (snapshot === null) {
                 return;
             }
+            lastSnapshot = snapshot;
             showing = true;
             try {
                 showSnapshot(snapshot);

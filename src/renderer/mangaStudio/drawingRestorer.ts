@@ -54,22 +54,29 @@ export class DrawingRestorer {
     }
 
     private async run(image: Float32Array, mask: Float32Array): Promise<OffscreenCanvas> {
-        const output = await this.session.run({
-            image: new ort.Tensor('float32', image, [1, CHANNELS, RESTORER_SIZE, RESTORER_SIZE]),
-            mask: new ort.Tensor('float32', mask, [1, 1, RESTORER_SIZE, RESTORER_SIZE])
-        });
-        const values = output['output']?.data as Float32Array;
-        const context = contextOf(RESTORER_SIZE, RESTORER_SIZE);
-        const picture = context.createImageData(RESTORER_SIZE, RESTORER_SIZE);
-        const plane = RESTORER_SIZE * RESTORER_SIZE;
-        for (let position = 0; position < plane; position += 1) {
-            for (let channel = 0; channel < CHANNELS; channel += 1) {
-                picture.data[position * 4 + channel] = (values[channel * plane + position] as number) * 255;
+        const imageTensor = new ort.Tensor('float32', image, [1, CHANNELS, RESTORER_SIZE, RESTORER_SIZE]);
+        const maskTensor = new ort.Tensor('float32', mask, [1, 1, RESTORER_SIZE, RESTORER_SIZE]);
+        let outputTensor: ort.Tensor | undefined;
+        try {
+            const output = await this.session.run({ image: imageTensor, mask: maskTensor });
+            outputTensor = output['output'];
+            const values = outputTensor?.data as Float32Array;
+            const context = contextOf(RESTORER_SIZE, RESTORER_SIZE);
+            const picture = context.createImageData(RESTORER_SIZE, RESTORER_SIZE);
+            const plane = RESTORER_SIZE * RESTORER_SIZE;
+            for (let position = 0; position < plane; position += 1) {
+                for (let channel = 0; channel < CHANNELS; channel += 1) {
+                    picture.data[position * 4 + channel] = (values[channel * plane + position] as number) * 255;
+                }
+                picture.data[position * 4 + CHANNELS] = 255;
             }
-            picture.data[position * 4 + CHANNELS] = 255;
+            context.putImageData(picture, 0, 0);
+            return context.canvas;
+        } finally {
+            imageTensor.dispose?.();
+            maskTensor.dispose?.();
+            outputTensor?.dispose?.();
         }
-        context.putImageData(picture, 0, 0);
-        return context.canvas;
     }
 }
 

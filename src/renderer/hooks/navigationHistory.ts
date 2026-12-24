@@ -2,6 +2,7 @@ export const MAX_NAVIGATION_ENTRIES = 50;
 
 export class NavigationHistory<T> {
     private entries: T[] = [];
+    private keys: string[] = [];
     private scrolls: number[] = [];
     private index = -1;
 
@@ -15,12 +16,14 @@ export class NavigationHistory<T> {
     }
 
     record(entry: T, isNewPage = false): void {
-        const current = this.entries[this.index];
-        if (!isNewPage && current !== undefined && this.keyOf(current) === this.keyOf(entry)) {
+        const nextKey = this.keyOf(entry);
+        const currentKey = this.keys[this.index];
+        if (!isNewPage && currentKey !== undefined && currentKey === nextKey) {
             this.entries[this.index] = entry;
             return;
         }
         this.entries = [...this.entries.slice(0, this.index + 1), entry].slice(-this.limit);
+        this.keys = [...this.keys.slice(0, this.index + 1), nextKey].slice(-this.limit);
         this.scrolls = [...this.scrolls.slice(0, this.index + 1), 0].slice(-this.limit);
         this.index = this.entries.length - 1;
     }

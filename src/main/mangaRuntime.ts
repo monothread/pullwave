@@ -375,8 +375,33 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
         if (manga === null) {
             return;
         }
+        const storage = options.storage;
+        const locations =
+            storage === undefined
+                ? null
+                : new Map(
+                      db.chapterLocationsOfManga(mangaId).map((location) => {
+                          return [location.chapterId, location];
+                      })
+                  );
         const onlineChapters = manga.chapters.filter((chapter) => {
-            return !hasChapterFile(chapter.status) || chapter.filePath === null || (!isOfflineChapter(chapter.id) && !isOfflinePath(chapter.filePath));
+            if (!hasChapterFile(chapter.status) || chapter.filePath === null) {
+                return true;
+            }
+            if (locations !== null && storage !== undefined) {
+                const location = locations.get(chapter.id);
+                const offlineByLocation =
+                    location !== undefined &&
+                    storage.resolveFilePath({
+                        filePath: location.filePath,
+                        volumeId: location.volumeId,
+                        relativePath: location.relativePath
+                    }).state === 'offline';
+                if (offlineByLocation) {
+                    return false;
+                }
+            }
+            return !isOfflinePath(chapter.filePath);
         });
         const hasOnlineFile = onlineChapters.some((chapter) => {
             return hasChapterFile(chapter.status) && chapter.filePath !== null;
@@ -999,6 +1024,7 @@ export function createMangaRuntime(options: MangaRuntimeOptions): MangaRuntime |
             checker.stop();
             translationQueue.cancel(null);
             studio.close();
+            localPages.close();
             await Promise.all([queue.shutdown(), repair.shutdown(), service.shutdown(), monitor?.stop()]);
         }
     };

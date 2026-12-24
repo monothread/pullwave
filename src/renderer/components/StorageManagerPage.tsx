@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { MessageKey } from '@shared/i18n';
 import {
     MAX_VOLUME_LABEL_LENGTH,
@@ -16,6 +16,7 @@ import { useTranslator } from '../i18n/useTranslator';
 import { useAppStore } from '../store/appStore';
 import { useStorageStore } from '../store/storageStore';
 import { ConfirmButton } from './ConfirmButton';
+import { IncrementalItems } from './IncrementalItems';
 import { LoadingMark } from './LoadingMark';
 import { formatBytes } from './jobStatus';
 
@@ -160,11 +161,13 @@ interface ItemRowProps {
     onPurge: (item: StorageItemSummary) => Promise<void>;
 }
 
-function StorageItemRow({ item, targetVolumes, busy, onMove, onPurge }: ItemRowProps) {
+const StorageItemRow = memo(function StorageItemRow({ item, targetVolumes, busy, onMove, onPurge }: ItemRowProps) {
     const t = useTranslator();
-    const candidates = targetVolumes.filter((volume) => {
-        return volume.online && (item.isMixedVolumes || volume.id !== item.volumeId);
-    });
+    const candidates = useMemo(() => {
+        return targetVolumes.filter((volume) => {
+            return volume.online && (item.isMixedVolumes || volume.id !== item.volumeId);
+        });
+    }, [targetVolumes, item.isMixedVolumes, item.volumeId]);
     const [targetId, setTargetId] = useState(candidates[0]?.id ?? '');
     const selectedTarget = candidates.some((candidate) => {
         return candidate.id === targetId;
@@ -243,7 +246,7 @@ function StorageItemRow({ item, targetVolumes, busy, onMove, onPurge }: ItemRowP
             </div>
         </li>
     );
-}
+});
 
 export function StorageManagerPage(props: StorageManagerPageProps) {
     return <StorageManagerPageContent key={props.scope} {...props} />;
@@ -537,7 +540,7 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
         }
     }
 
-    async function handleMoveItem(item: StorageItemSummary, targetVolumeId: string): Promise<void> {
+    const handleMoveItem = useCallback(async (item: StorageItemSummary, targetVolumeId: string): Promise<void> => {
         setBusy(true);
         setNotice(null);
         try {
@@ -561,9 +564,9 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
         } finally {
             setBusy(false);
         }
-    }
+    }, [moveItem, scope, t, volumeLabelById]);
 
-    async function handlePurgeItem(item: StorageItemSummary): Promise<void> {
+    const handlePurgeItem = useCallback(async (item: StorageItemSummary): Promise<void> => {
         setBusy(true);
         setNotice(null);
         try {
@@ -576,7 +579,7 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
         } finally {
             setBusy(false);
         }
-    }
+    }, [purgeItem, scope, t]);
 
     const titleKey: MessageKey = scope === 'anime' ? 'storage.title.anime' : 'storage.title.manga';
     const descriptionKey: MessageKey = scope === 'anime' ? 'storage.description.anime' : 'storage.description.manga';
@@ -918,18 +921,23 @@ function StorageManagerPageContent({ scope, onBack }: StorageManagerPageProps) {
                     <p className="field__hint">{t(emptyItemsKey)}</p>
                 ) : (
                     <ul className="storage__items">
-                        {filteredItems.map((item) => {
-                            return (
-                                <StorageItemRow
-                                    key={`${item.section}-${item.id}`}
-                                    item={item}
-                                    targetVolumes={volumes}
-                                    busy={isWorking}
-                                    onMove={handleMoveItem}
-                                    onPurge={handlePurgeItem}
-                                />
-                            );
-                        })}
+                        <IncrementalItems
+                            items={filteredItems}
+                            listKey={`${scope}-${activeVolume?.id ?? 'all'}`}
+                            end="li"
+                            renderItem={(item) => {
+                                return (
+                                    <StorageItemRow
+                                        key={`${item.section}-${item.id}`}
+                                        item={item}
+                                        targetVolumes={volumes}
+                                        busy={isWorking}
+                                        onMove={handleMoveItem}
+                                        onPurge={handlePurgeItem}
+                                    />
+                                );
+                            }}
+                        />
                     </ul>
                 )}
             </fieldset>

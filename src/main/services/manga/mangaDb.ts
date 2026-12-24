@@ -126,7 +126,13 @@ const MIGRATIONS: readonly string[] = [
     `ALTER TABLE chapter ADD COLUMN volume_id TEXT;
     ALTER TABLE chapter ADD COLUMN relative_path TEXT;
     CREATE INDEX chapter_volume ON chapter (volume_id);`,
-    `CREATE INDEX manga_group_member_manga ON manga_group_member (manga_id, group_id);`
+    `CREATE INDEX manga_group_member_manga ON manga_group_member (manga_id, group_id);`,
+    `CREATE INDEX IF NOT EXISTS chapter_status ON chapter (status);
+    CREATE INDEX IF NOT EXISTS chapter_update_manga ON chapter_update (manga_id);
+    CREATE INDEX IF NOT EXISTS chapter_update_chapter ON chapter_update (chapter_id);
+    CREATE INDEX IF NOT EXISTS manga_coverless ON manga (id) WHERE cover_hash IS NULL;
+    CREATE INDEX IF NOT EXISTS manga_series ON manga (series) WHERE series IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS reading_history_read_at ON reading_history (read_at DESC, id DESC);`
 ];
 
 type Row = Record<string, unknown>;

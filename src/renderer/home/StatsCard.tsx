@@ -1,13 +1,13 @@
 import { useMemo } from 'react';
 import type { MessageKey } from '@shared/i18n';
-import { zonedHour } from '@shared/timezone';
+import { wallClockOf } from '@shared/timezone';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
 import { useShownHistory } from '../hooks/useShownManga';
 import { useClock } from '../hooks/useClock';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { useAppStore } from '../store/appStore';
-import { greetingPeriod, weekStats, type WeekStats } from './statsData';
+import { chaptersRead, DAY_MS, finishedDownloads, greetingPeriod, inLastWeek, streakFromDayNumber, watchedEpisodes, type WeekStats } from './statsData';
 
 interface StatLine {
     key: keyof WeekStats;
@@ -33,13 +33,24 @@ export function StatsCard() {
     });
     const readingHistory = useShownHistory();
     const moment = now.getTime();
-    const period = greetingPeriod(zonedHour(moment, timeZone));
-    const input = useMemo(() => {
-        return { history, animeHistory, readingHistory, now: moment, timeZone };
-    }, [history, animeHistory, readingHistory, moment, timeZone]);
-    const stats = useMemo(() => {
-        return weekStats(input);
-    }, [input]);
+    const clock = wallClockOf(moment, timeZone);
+    const today = Math.floor(Date.UTC(clock.year, clock.month - 1, clock.day) / DAY_MS);
+    const period = greetingPeriod(clock.hour);
+    const moments = useMemo(() => {
+        const downloads = finishedDownloads(history);
+        const watched = watchedEpisodes(animeHistory);
+        const read = chaptersRead(readingHistory);
+        return { downloads, watched, read, all: [...downloads, ...watched, ...read] };
+    }, [history, animeHistory, readingHistory]);
+    const streak = useMemo(() => {
+        return streakFromDayNumber(moments.all, today, timeZone);
+    }, [moments.all, today, timeZone]);
+    const stats: WeekStats = {
+        downloads: inLastWeek(moments.downloads, moment),
+        watched: inLastWeek(moments.watched, moment),
+        read: inLastWeek(moments.read, moment),
+        streak
+    };
     return (
         <section className="stats" aria-label={t('stats.aria')} data-testid="home-stats">
             <header className="stats__head">

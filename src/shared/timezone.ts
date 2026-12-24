@@ -25,8 +25,17 @@ function formatterOf(timeZone: string): Intl.DateTimeFormat {
     return created;
 }
 
+const MACHINE_TIME_ZONE_TTL_MS = 60_000;
+let cachedMachineTimeZone: string | null = null;
+let cachedMachineTimeZoneAt = 0;
+
 export function machineTimeZone(): string {
-    return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const now = Date.now();
+    if (cachedMachineTimeZone === null || now - cachedMachineTimeZoneAt >= MACHINE_TIME_ZONE_TTL_MS) {
+        cachedMachineTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+        cachedMachineTimeZoneAt = now;
+    }
+    return cachedMachineTimeZone;
 }
 
 export function isValidTimeZone(timeZone: string): boolean {

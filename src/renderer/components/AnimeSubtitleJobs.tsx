@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { LibraryAnime, SubtitleGenerationJob } from '@shared/anime';
 import type { MessageKey, Translator } from '@shared/i18n';
 import { useTranslator } from '../i18n/useTranslator';
@@ -173,6 +174,15 @@ export function AnimeSubtitleJobs() {
     const canStop = activities.some((activity) => {
         return isGenerationInQueue(activity.job);
     });
+    const episodesById = useMemo(() => {
+        const map = new Map<number, { title: string; episode: string }>();
+        library.forEach((anime) => {
+            anime.episodes.forEach((episode) => {
+                map.set(episode.id, { title: anime.title, episode: episode.number });
+            });
+        });
+        return map;
+    }, [library]);
 
     if (activities.length === 0) {
         return <p className="empty">{t('anime.subtitleJobs.empty')}</p>;
@@ -210,7 +220,7 @@ export function AnimeSubtitleJobs() {
                 )}
             </div>
             {activities.map((activity) => {
-                const found = episodeOf(library, activity.job.episodeId);
+                const found = episodesById.get(activity.job.episodeId) ?? null;
                 const title = found === null ? t('anime.subtitleJobs.unknown') : t('anime.job.title', { title: found.title, episode: found.episode });
                 const percent = activityPercent(activity);
                 const status = statusOf(activity);

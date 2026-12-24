@@ -149,13 +149,20 @@ async function prepareOverArt(page: ImageBitmap, raster: Raster, { region, sourc
 
 function paintPatch(overlay: ImageData, { area, mask, colorAt }: Patch): void {
     const width = area.right - area.left;
-    mask.forEach((masked, position) => {
-        if (masked === 1) {
+    const data = overlay.data;
+    const overlayWidth = overlay.width;
+    for (let position = 0; position < mask.length; position += 1) {
+        if (mask[position] === 1) {
             const x = area.left + (position % width);
             const y = area.top + Math.floor(position / width);
-            overlay.data.set([...colorAt(position), 255], (y * overlay.width + x) * 4);
+            const [red, green, blue] = colorAt(position);
+            const offset = (y * overlayWidth + x) * 4;
+            data[offset] = red;
+            data[offset + 1] = green;
+            data[offset + 2] = blue;
+            data[offset + 3] = 255;
         }
-    });
+    }
 }
 
 function drawLayout(context: OffscreenCanvasRenderingContext2D, { layout, paint }: PreparedLettering): void {

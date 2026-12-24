@@ -22,19 +22,32 @@ export class BubbleDetector {
     }
 
     private async detectIn(page: ImageBitmap, tile: PageTile): Promise<Detection[]> {
-        const output = await this.session.run({
-            images: new ort.Tensor('float32', inputOf(page, tile), [1, CHANNELS, INPUT_SIZE, INPUT_SIZE]),
-            orig_target_sizes: new ort.Tensor('int64', BigInt64Array.from([BigInt(page.width), BigInt(tile.height)]), [1, 2])
-        });
-        const labels = output['labels']?.data as BigInt64Array;
-        const scores = output['scores']?.data as Float32Array;
-        const boxes = output['boxes']?.data as Float32Array;
-        return Array.from(scores, (score, index): Detection => {
-            const [left = 0, top = 0, right = 0, bottom = 0] = boxes.subarray(index * 4, index * 4 + 4);
-            return { label: Number(labels[index]), score, box: { left, top: top + tile.top, right, bottom: bottom + tile.top } };
-        }).filter((detection) => {
-            return !isCutByTile(detection.box, tile, page.height);
-        });
+        const imagesTensor = new ort.Tensor('float32', inputOf(page, tile), [1, CHANNELS, INPUT_SIZE, INPUT_SIZE]);
+        const sizesTensor = new ort.Tensor('int64', BigInt64Array.from([BigInt(page.width), BigInt(tile.height)]), [1, 2]);
+        let labelsTensor: ort.Tensor | undefined;
+        let scoresTensor: ort.Tensor | undefined;
+        let boxesTensor: ort.Tensor | undefined;
+        try {
+            const output = await this.session.run({ images: imagesTensor, orig_target_sizes: sizesTensor });
+            labelsTensor = output['labels'];
+            scoresTensor = output['scores'];
+            boxesTensor = output['boxes'];
+            const labels = labelsTensor?.data as BigInt64Array;
+            const scores = scoresTensor?.data as Float32Array;
+            const boxes = boxesTensor?.data as Float32Array;
+            return Array.from(scores, (score, index): Detection => {
+                const [left = 0, top = 0, right = 0, bottom = 0] = boxes.subarray(index * 4, index * 4 + 4);
+                return { label: Number(labels[index]), score, box: { left, top: top + tile.top, right, bottom: bottom + tile.top } };
+            }).filter((detection) => {
+                return !isCutByTile(detection.box, tile, page.height);
+            });
+        } finally {
+            imagesTensor.dispose?.();
+            sizesTensor.dispose?.();
+            labelsTensor?.dispose?.();
+            scoresTensor?.dispose?.();
+            boxesTensor?.dispose?.();
+        }
     }
 }
 

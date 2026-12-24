@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 
 export const IDLE_TIMEOUT_MS = 30_000;
 export const SIZE_TOLERANCE = 1.1;
+export const PROGRESS_INTERVAL_MS = 100;
 
 export class ToolDownloadError extends Error {}
 
@@ -86,6 +87,8 @@ export async function downloadFile(options: DownloadOptions): Promise<DownloadRe
         const bytesTotal = Number.isFinite(headerLength) && headerLength > 0 ? headerLength : expectedBytes;
         const limit = Math.ceil(expectedBytes * SIZE_TOLERANCE);
         let bytesDone = 0;
+        let lastProgressAt: number | null = null;
+        let lastReportedBytes = 0;
         const reader = response.body.getReader();
         for (;;) {
             const { done, value } = await reader.read();
@@ -100,7 +103,15 @@ export async function downloadFile(options: DownloadOptions): Promise<DownloadRe
             }
             hash.update(value);
             await writeChunk(output, value);
-            onProgress?.({ bytesDone, bytesTotal });
+            const now = Date.now();
+            if (onProgress !== undefined && (lastProgressAt === null || now - lastProgressAt >= PROGRESS_INTERVAL_MS)) {
+                lastProgressAt = now;
+                lastReportedBytes = bytesDone;
+                onProgress({ bytesDone, bytesTotal });
+            }
+        }
+        if (onProgress !== undefined && bytesDone !== lastReportedBytes) {
+            onProgress({ bytesDone, bytesTotal });
         }
         await endStream(output);
         return { sha256: hash.digest('hex'), bytes: bytesDone };

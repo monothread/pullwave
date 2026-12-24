@@ -209,9 +209,10 @@ function sameRange(first: BlockRange, second: BlockRange): boolean {
 }
 
 function totalHeight(layout: BlockLayout, blocks: number): number | null {
+    const average = layout.fallback === null ? averageHeight(layout.heights) : null;
     let total = 0;
     for (let block = 0; block < blocks; block += 1) {
-        const height = layout.heights[block] ?? layout.fallback ?? averageHeight(layout.heights);
+        const height = layout.heights[block] ?? layout.fallback ?? average;
         if (height === null) {
             return null;
         }

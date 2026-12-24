@@ -66,11 +66,6 @@ function boxOf(element: Element): Box {
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-function isShown(element: HTMLElement): boolean {
-    const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden';
-}
-
 export function isNavigable(element: Element | null): element is HTMLElement {
     return element instanceof HTMLElement && element.matches(NAVIGABLE_SELECTOR);
 }
@@ -84,13 +79,18 @@ export function arrowsAreOwned(root: ParentNode = document): boolean {
 }
 
 export function candidatesIn(scope: HTMLElement, from: HTMLElement): Array<Candidate<HTMLElement>> {
-    return Array.from(scope.querySelectorAll<HTMLElement>(NAVIGABLE_SELECTOR))
-        .filter((element) => {
-            return element !== from && isShown(element) && scopeOf(element) === scope;
-        })
-        .map((element) => {
-            return { item: element, box: boxOf(element) };
-        });
+    const found: Array<Candidate<HTMLElement>> = [];
+    const elements = scope.querySelectorAll<HTMLElement>(NAVIGABLE_SELECTOR);
+    for (const element of elements) {
+        if (element === from || scopeOf(element) !== scope) {
+            continue;
+        }
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== 'hidden') {
+            found.push({ item: element, box: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } });
+        }
+    }
+    return found;
 }
 
 export function moveFocus(from: HTMLElement, direction: Direction): boolean {

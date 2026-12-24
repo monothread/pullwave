@@ -112,6 +112,7 @@ class HlsTrack {
     private readonly waiting: HlsSegment[] = [];
     private active = 0;
     private readonly done = new Map<number, Buffer | null>();
+    private readonly pendingGaps = new Map<number, number>();
     private flushing = false;
     private idle: (() => void) | null = null;
     private halted = false;
@@ -179,9 +180,7 @@ class HlsTrack {
     private enqueueNew(playlist: HlsPlaylist): number {
         const first = playlist.segments[0];
         if (first !== undefined && first.sequence > this.lastQueued + 1) {
-            for (let sequence = this.lastQueued + 1; sequence < first.sequence; sequence += 1) {
-                this.done.set(sequence, null);
-            }
+            this.pendingGaps.set(this.lastQueued + 1, first.sequence);
             this.lastQueued = first.sequence - 1;
         }
         let added = 0;
@@ -239,6 +238,13 @@ class HlsTrack {
         }
         this.flushing = true;
         for (;;) {
+            const skipTo = this.pendingGaps.get(this.nextWrite);
+            if (skipTo !== undefined) {
+                this.pendingGaps.delete(this.nextWrite);
+                this.lost += skipTo - this.nextWrite;
+                this.nextWrite = skipTo;
+                continue;
+            }
             if (!this.done.has(this.nextWrite)) {
                 this.flushing = false;
                 this.notifyIdle();
@@ -260,7 +266,7 @@ class HlsTrack {
     }
 
     private notifyIdle(): void {
-        if (this.idle !== null && this.active === 0 && this.waiting.length === 0 && !this.flushing && !this.done.has(this.nextWrite)) {
+        if (this.idle !== null && this.active === 0 && this.waiting.length === 0 && !this.flushing && !this.done.has(this.nextWrite) && !this.pendingGaps.has(this.nextWrite)) {
             const resolve = this.idle;
             this.idle = null;
             resolve();

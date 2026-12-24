@@ -1,4 +1,5 @@
-import { copyFileSync, constants, existsSync, mkdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
 import type { AnimeEpisodeRecord, AnimeMigrationFailure, AnimeMigrationProgress, LibraryAnime } from '@shared/anime';
 import type { AnimeDb } from './animeDb';
@@ -42,16 +43,7 @@ export const defaultMigrationFileSystem: MigrationFileSystem = {
         mkdirSync(path, { recursive: true });
     },
     copy: (from, to) => {
-        return new Promise((resolve, reject) => {
-            setImmediate(() => {
-                try {
-                    copyFileSync(from, to, constants.COPYFILE_EXCL);
-                    resolve();
-                } catch (error) {
-                    reject(error instanceof Error ? error : new Error(String(error)));
-                }
-            });
-        });
+        return copyFile(from, to, constants.COPYFILE_EXCL);
     },
     removeFile: (path) => {
         rmSync(path, { force: true });

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { LibraryManga } from '@shared/manga';
-import type { MangaTranslationJob } from '@shared/mangaTranslation';
+import { isMangaTranslationActive, type MangaTranslationJob } from '@shared/mangaTranslation';
 import { useMangaStore } from '../store/mangaStore';
 import { useHiddenSourceIds } from './useShownManga';
 
@@ -28,6 +28,54 @@ function chaptersOf(library: readonly LibraryManga[], wanted: ReadonlySet<number
         });
     });
     return found;
+}
+
+export function useTranslationSummary(): { active: number; hasAny: boolean } {
+    const hidden = useHiddenSourceIds();
+    const summary = useMangaStore((state) => {
+        const activeIds: number[] = [];
+        const allIds: number[] = [];
+        state.translationJobs.forEach((job) => {
+            allIds.push(job.chapterId);
+            if (isMangaTranslationActive(job)) {
+                activeIds.push(job.chapterId);
+            }
+        });
+        return `${activeIds.join(',')}|${allIds.join(',')}`;
+    });
+    const library = useMangaStore((state) => {
+        return hidden.size > 0 && summary.length > 1 ? state.library : null;
+    });
+    return useMemo(() => {
+        const [activePart = '', allPart = ''] = summary.split('|');
+        if (allPart.length === 0) {
+            return { active: 0, hasAny: false };
+        }
+        const activeIds = activePart.length === 0 ? [] : activePart.split(',').map(Number);
+        const allIds = allPart.split(',').map(Number);
+        if (hidden.size === 0 || library === null) {
+            return { active: activeIds.length, hasAny: allIds.length > 0 };
+        }
+        const wanted = new Set(allIds);
+        const hiddenChapters = new Set<number>();
+        library.forEach((manga) => {
+            if (!hidden.has(manga.sourceId)) {
+                return;
+            }
+            manga.chapters.forEach((chapter) => {
+                if (wanted.has(chapter.id)) {
+                    hiddenChapters.add(chapter.id);
+                }
+            });
+        });
+        let visibleActive = 0;
+        activeIds.forEach((id) => {
+            if (!hiddenChapters.has(id)) {
+                visibleActive += 1;
+            }
+        });
+        return { active: visibleActive, hasAny: allIds.length > hiddenChapters.size };
+    }, [summary, library, hidden]);
 }
 
 export function useShownTranslations(): ShownTranslation[] {

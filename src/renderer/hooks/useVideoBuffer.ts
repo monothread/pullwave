@@ -57,7 +57,10 @@ export function useVideoBuffer(video: RefObject<HTMLVideoElement | null>): Video
             setLoading(false);
         };
         const onBuffer = (): void => {
-            setBufferedPercent(bufferedPercentOf(element));
+            const next = Math.round(bufferedPercentOf(element) * 10) / 10;
+            setBufferedPercent((current) => {
+                return current === next ? current : next;
+            });
         };
         WAIT_EVENTS.forEach((name) => {
             element.addEventListener(name, onWait);

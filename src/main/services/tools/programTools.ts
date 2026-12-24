@@ -264,7 +264,24 @@ export class ProgramTools {
 
     status(): ProgramsStatus {
         const programs: ProgramInfo[] = PROGRAM_IDS.map((id) => {
-            return { id, state: this.stateOf(id), custom: this.custom(id), directory: this.directoryOf(id) };
+            if (this.system === null) {
+                return {
+                    id,
+                    state: this.emptyState(id, 'error', { code: 'UNSUPPORTED_PLATFORM', message: `The program is not made for ${this.platform} ${this.arch}` }),
+                    custom: this.custom(id),
+                    directory: null
+                };
+            }
+            const spec = this.chosenSpec(id);
+            const failure = spec === null ? this.failures.get(id) : undefined;
+            const state =
+                spec === null
+                    ? failure === undefined
+                        ? this.emptyState(id, 'missing')
+                        : this.emptyState(id, 'error', failure)
+                    : this.installer.stateOf(spec);
+            const directory = spec !== null && this.installer.isReady(spec) ? this.installer.directoryOf(spec) : null;
+            return { id, state, custom: this.custom(id), directory };
         });
         return { supported: this.system !== null, programs };
     }

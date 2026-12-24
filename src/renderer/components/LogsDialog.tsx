@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { LogLine, LogSource } from '@shared/logs';
 import type { MessageKey } from '@shared/i18n';
@@ -72,7 +72,9 @@ function LogsPane({ source, filter, query, onClose }: LogsPaneProps) {
     const { lines, loaded, clear } = useLogLines(source);
     const listRef = useRef<HTMLOListElement>(null);
     const [following, setFollowing] = useState(true);
-    const shown = filterLogLines(lines, filter, query);
+    const shown = useMemo(() => {
+        return filterLogLines(lines, filter, query);
+    }, [lines, filter, query]);
 
     useLayoutEffect(() => {
         const list = listRef.current;

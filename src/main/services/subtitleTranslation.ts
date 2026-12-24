@@ -44,8 +44,8 @@ function pickSource(files: readonly SubtitleFile[], trackId: string | null): Sub
     }) ?? originals[0] ?? null;
 }
 
-function readSource(videoPath: string, trackId: string | null, files: SubtitleFileSystem): Source {
-    const file = pickSource(listSubtitleFiles(videoPath, files), trackId);
+function readSource(videoPath: string, trackId: string | null, files: SubtitleFileSystem, listed?: readonly SubtitleFile[]): Source {
+    const file = pickSource(listed ?? listSubtitleFiles(videoPath, files), trackId);
     if (file === null) {
         return { ok: false, reason: 'no-source' };
     }
@@ -82,18 +82,22 @@ export function estimateSubtitleTranslation(videoPath: string, request: Pick<Sub
 
 export type TranslationProgress = (done: number, total: number) => void;
 
-function hasOtherSubtitleIn(videoPath: string, language: TranslationLanguage, files: SubtitleFileSystem): boolean {
-    const tracks = listSubtitleFiles(videoPath, files).map((file) => {
+function hasOtherSubtitleIn(listed: readonly SubtitleFile[], language: TranslationLanguage): boolean {
+    const tracks = listed.map((file) => {
         return file.track;
     });
     return hasSubtitleIn(tracks, language);
 }
 
 export function canBeTranslated(videoPath: string, language: TranslationLanguage, files: SubtitleFileSystem = defaultSubtitleFileSystem): boolean {
-    if (hasTranslatedSubtitle(videoPath, language, files) || hasOtherSubtitleIn(videoPath, language, files)) {
+    if (hasTranslatedSubtitle(videoPath, language, files)) {
         return false;
     }
-    return pickSource(listSubtitleFiles(videoPath, files), null) !== null;
+    const listed = listSubtitleFiles(videoPath, files);
+    if (hasOtherSubtitleIn(listed, language)) {
+        return false;
+    }
+    return pickSource(listed, null) !== null;
 }
 
 function isAborted(signal?: AbortSignal): boolean {
@@ -115,10 +119,11 @@ export async function translateEpisodeSubtitle(
     if (!access.ok) {
         return { ok: false, reason: access.reason };
     }
-    if (request.replace !== true && hasOtherSubtitleIn(videoPath, request.language, files)) {
+    const listed = listSubtitleFiles(videoPath, files);
+    if (request.replace !== true && hasOtherSubtitleIn(listed, request.language)) {
         return { ok: false, reason: 'exists' };
     }
-    const source = readSource(videoPath, request.trackId, files);
+    const source = readSource(videoPath, request.trackId, files, listed);
     if (!source.ok) {
         return { ok: false, reason: source.reason };
     }

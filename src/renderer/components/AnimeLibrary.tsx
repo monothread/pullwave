@@ -1,10 +1,10 @@
 import { IncrementalItems } from './IncrementalItems';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeAiringOverride, AnimeEpisodeRecord, LibraryAnime } from '@shared/anime';
 import type { MessageKey, Translator } from '@shared/i18n';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
-import { animeErrorReport, animeStatusKey, downloadedCount, groupLibrary, isNewEpisode, matchesSearch, newEpisodeCount, resumePosition, seasonContinueTarget, seasonLabel, type LibraryGroup } from './animeText';
+import { animeErrorReport, animeStatusKey, downloadedCount, foldText, groupLibrary, isNewEpisode, newEpisodeCount, resumePosition, seasonContinueTarget, seasonLabel, type LibraryGroup } from './animeText';
 import { AnimeCover } from './AnimeCover';
 import { SeriesCover } from './SeriesCover';
 import { AnimeRemove } from './AnimeRemove';
@@ -20,7 +20,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { LibraryCard } from '../library/LibraryCard';
 import { LibraryControls } from '../library/LibraryControls';
 import { AnimeLibrarySpotlight } from '../library/LibrarySpotlights';
-import { animeGroupComplete, animeLastArrival, animeLastSeen, animeNews, filterGroups, sortGroups, type LibraryFilter } from '../spotlight/spotlightData';
+import { animeGroupComplete, animeLastArrival, animeLastSeen, animeNews, sortGroups, type LibraryFilter } from '../spotlight/spotlightData';
 import { animeListKey, inListOrder, useAnimeLibrarySort, useListOrder } from '../store/sortPrefsStore';
 import { ListOrderSelect } from './ListOrderSelect';
 import { WatchedMark } from './WatchedMark';
@@ -796,6 +796,78 @@ export function AnimeLibrary() {
         return state.closeSeries;
     });
 
+    const allGroups = useMemo(() => {
+        return groupLibrary(library);
+    }, [library]);
+    const openGroup = useMemo(() => {
+        return openKey === null
+            ? undefined
+            : allGroups.find((group) => {
+                  return group.key === openKey;
+              });
+    }, [allGroups, openKey]);
+    const visibleGroups = useMemo(() => {
+        const trimmed = search.trim();
+        if (trimmed.length === 0) {
+            return allGroups;
+        }
+        const folded = foldText(trimmed);
+        const shown = library.filter((anime) => {
+            return foldText(anime.title).includes(folded) || (anime.series !== null && foldText(anime.series).includes(folded));
+        });
+        return groupLibrary(shown);
+    }, [allGroups, library, search]);
+    const filtered = useMemo(() => {
+        const news: LibraryGroup[] = [];
+        const ongoing: LibraryGroup[] = [];
+        const complete: LibraryGroup[] = [];
+        visibleGroups.forEach((group) => {
+            if (animeNews(group.entries, openedAt).count > 0) {
+                news.push(group);
+            }
+            if (animeGroupComplete(group.entries)) {
+                complete.push(group);
+            } else {
+                ongoing.push(group);
+            }
+        });
+        const byFilter: Record<LibraryFilter, LibraryGroup[]> = {
+            all: visibleGroups,
+            news,
+            ongoing,
+            complete
+        };
+        return {
+            counts: {
+                all: visibleGroups.length,
+                news: news.length,
+                ongoing: ongoing.length,
+                complete: complete.length
+            },
+            active: byFilter[filter]
+        };
+    }, [visibleGroups, filter, openedAt]);
+    const counts = filtered.counts;
+    const lastSeenByKey = useMemo(() => {
+        const map = new Map<string, number>();
+        if (sort !== 'last') {
+            return map;
+        }
+        visibleGroups.forEach((group) => {
+            map.set(group.key, animeLastSeen(group.entries, history));
+        });
+        return map;
+    }, [visibleGroups, history, sort]);
+    const groups = useMemo(() => {
+        const lastSeenOf = (group: LibraryGroup): number => {
+            return lastSeenByKey.get(group.key) ?? 0;
+        };
+        const lastArrivalOf = (group: LibraryGroup): number => {
+            return animeLastArrival(group.entries);
+        };
+        return sortGroups(filtered.active, sort, lastSeenOf, lastArrivalOf);
+    }, [filtered.active, sort, lastSeenByKey]);
+
     const importButton = (
         <button
             type="button"
@@ -816,7 +888,6 @@ export function AnimeLibrary() {
             </section>
         );
     }
-    const openGroup = openKey === null ? undefined : groupLibrary(library).find((group) => { return group.key === openKey; });
     if (openGroup) {
         return (
             <SeriesView
@@ -829,26 +900,6 @@ export function AnimeLibrary() {
             />
         );
     }
-    const shown = library.filter((anime) => {
-        return matchesSearch(anime.title, search) || (anime.series !== null && matchesSearch(anime.series, search));
-    });
-    const all = groupLibrary(shown);
-    const newsOf = (group: LibraryGroup): number => {
-        return animeNews(group.entries, openedAt).count;
-    };
-    const completeOf = (group: LibraryGroup): boolean => {
-        return animeGroupComplete(group.entries);
-    };
-    const lastSeenOf = (group: LibraryGroup): number => {
-        return animeLastSeen(group.entries, history);
-    };
-    const countOf = (counted: LibraryFilter): number => {
-        return filterGroups(all, counted, newsOf, completeOf).length;
-    };
-    const lastArrivalOf = (group: LibraryGroup): number => {
-        return animeLastArrival(group.entries);
-    };
-    const groups = sortGroups(filterGroups(all, filter, newsOf, completeOf), sort, lastSeenOf, lastArrivalOf);
     const searching = search.trim().length > 0;
     return (
         <section className="queue library" aria-label={t('anime.library.aria')}>
@@ -861,16 +912,16 @@ export function AnimeLibrary() {
                 kind="anime"
                 filter={filter}
                 sort={sort}
-                allCount={all.length}
-                newsCount={countOf('news')}
-                completeCount={countOf('complete')}
-                ongoingCount={countOf('ongoing')}
+                allCount={counts.all}
+                newsCount={counts.news}
+                completeCount={counts.complete}
+                ongoingCount={counts.ongoing}
                 onFilter={setFilter}
                 onSort={setSort}
             />
             <span className="section-label">{t('anime.library.label', { count: groups.length })}</span>
-            {shown.length === 0 && <NotFound text={t('anime.library.search.none')} />}
-            {shown.length > 0 && groups.length === 0 && <p className="empty">{t(NO_MATCH_MESSAGES[filter])}</p>}
+            {visibleGroups.length === 0 && <NotFound text={t('anime.library.search.none')} />}
+            {visibleGroups.length > 0 && groups.length === 0 && <p className="empty">{t(NO_MATCH_MESSAGES[filter])}</p>}
             <div className="cover-grid">
                 <IncrementalItems items={groups} listKey="anime-library" end="div" renderItem={(group) => {
                     return (

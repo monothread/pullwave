@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { coverKey, useAnimeStore, type AnimeCoverState } from '../store/animeStore';
 
 export function pickSeriesCoverTitle(titles: readonly string[], covers: Readonly<Record<string, AnimeCoverState>>, broken: ReadonlySet<string>): PickedSeriesCover {
@@ -22,14 +23,37 @@ export interface SeriesCoverTitle extends PickedSeriesCover {
 }
 
 export function useSeriesCoverTitle(titles: readonly string[]): SeriesCoverTitle {
-    const covers = useAnimeStore((state) => {
-        return state.covers;
-    });
+    const keys = useMemo(() => {
+        return titles.map(coverKey);
+    }, [titles]);
+    const relevantCovers = useAnimeStore(
+        useShallow((state) => {
+            const picked: Record<string, AnimeCoverState | undefined> = {};
+            keys.forEach((key) => {
+                picked[key] = state.covers[key];
+            });
+            return picked;
+        })
+    );
     const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
-    const markBroken = (title: string): void => {
+    const markBroken = useCallback((title: string): void => {
         setBroken((current) => {
-            return new Set(current).add(coverKey(title));
+            const key = coverKey(title);
+            if (current.has(key)) {
+                return current;
+            }
+            return new Set(current).add(key);
         });
-    };
-    return { ...pickSeriesCoverTitle(titles, covers, broken), markBroken };
+    }, []);
+    const picked = useMemo(() => {
+        const coversMap: Record<string, AnimeCoverState> = {};
+        keys.forEach((key) => {
+            const entry = relevantCovers[key];
+            if (entry !== undefined) {
+                coversMap[key] = entry;
+            }
+        });
+        return pickSeriesCoverTitle(titles, coversMap, broken);
+    }, [titles, keys, relevantCovers, broken]);
+    return { ...picked, markBroken };
 }

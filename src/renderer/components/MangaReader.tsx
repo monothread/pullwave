@@ -351,17 +351,16 @@ export function MangaReader() {
         [jumpAnchor, scroller, bar, restoreTo, bringToPage]
     );
 
-    const settledLoadedRef = useRef<number[]>([]);
+    const settledLoadedRef = useRef<Set<number>>(new Set());
     useLayoutEffect(() => {
         const before = settledLoadedRef.current;
-        settledLoadedRef.current = loaded;
-        loaded
-            .filter((index) => {
-                return !before.includes(index);
-            })
-            .forEach((index) => {
+        const next = new Set(loaded);
+        settledLoadedRef.current = next;
+        loaded.forEach((index) => {
+            if (!before.has(index)) {
                 pageSettled(index);
-            });
+            }
+        });
     }, [loaded, pageSettled]);
 
     useEffect(() => {
@@ -408,15 +407,27 @@ export function MangaReader() {
         }
         for (let ahead = 1; ahead <= PRELOAD_AHEAD; ahead += 1) {
             const address = reader.pages[lastShown + ahead];
-            if (address !== undefined && !preloaded.current.has(address)) {
+            if (address !== undefined) {
+                const cached = preloaded.current.get(address);
+                if (cached !== undefined) {
+                    preloaded.current.delete(address);
+                    preloaded.current.set(address, cached);
+                    continue;
+                }
                 const image = new Image();
                 image.src = address;
                 if (typeof image.decode === 'function') {
                     image.decode().catch(() => {
-                        // A picture that cannot be decoded ahead of time is decoded when it is shown.
+                        return undefined;
                     });
                 }
                 preloaded.current.set(address, image);
+                if (preloaded.current.size > PRELOAD_AHEAD * 2 + 2) {
+                    const oldestKey = preloaded.current.keys().next().value;
+                    if (oldestKey !== undefined) {
+                        preloaded.current.delete(oldestKey);
+                    }
+                }
             }
         }
     }, [reader.status, reader.pages, lastShown, continuous]);
@@ -425,9 +436,10 @@ export function MangaReader() {
     const fullscreen = useReaderFullscreen(scroller, reader.status !== 'closed');
     const barHidden = useReaderFullscreenBar(scroller, barRef, fullscreen.active, settingsOpen || pagePickerOpen);
     useReadingSpotKeeper(scroller, flowRef, zonesOn);
-    const scrolledDown = useScrolledDown(scroller, () => {
+    const topThreshold = useCallback(() => {
         return TOP_BUTTON_THRESHOLD + startTopRef.current;
-    });
+    }, []);
+    const scrolledDown = useScrolledDown(scroller, topThreshold);
     const stopTopScroll = useRef<() => void>(noop);
     useEffect(() => {
         return () => {
@@ -816,6 +828,7 @@ export function MangaReader() {
                     style={overlay === null ? undefined : { backgroundImage: `url("${address}")` }}
                     alt={t('manga.reader.pageAlt', { page: index + 1 })}
                     data-page={arrived ? index : undefined}
+                    decoding={continuous ? 'async' : undefined}
                     loading={continuous && !(restoreTo !== null && index <= restoreTo + 1) && !isInJumpWindow(index, jumpAnchor?.page ?? null) ? 'lazy' : undefined}
                     onLoad={() => {
                         setLoaded((current) => {

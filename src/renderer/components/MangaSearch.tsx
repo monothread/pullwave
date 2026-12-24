@@ -1,5 +1,5 @@
 import { WindowedList } from './WindowedList';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { MangaSummary } from '@shared/manga';
 import { useMangaLanguage } from '../hooks/useMangaLanguage';
 import { useTranslator } from '../i18n/useTranslator';
@@ -10,7 +10,7 @@ import { MangaDetail } from './MangaDetail';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { MangaResultCard } from './MangaResultCard';
 import { searchableSources, sourceLanguages } from './mangaSearchSources';
-import { ALL_LANGUAGES, listedSources } from './mangaText';
+import { ALL_LANGUAGES, buildLibraryIndex, listedSources } from './mangaText';
 import { sourceLanguageLabel } from './MangaSources';
 import { LoadingMark } from './LoadingMark';
 
@@ -32,6 +32,12 @@ const BADGE_CLASSES: Record<MangaSearchSourceStatus, string> = {
 
 export function MangaSearch() {
     const t = useTranslator();
+    const library = useMangaStore((state) => {
+        return state.library;
+    });
+    const libraryIndex = useMemo(() => {
+        return buildLibraryIndex(library);
+    }, [library]);
     const browse = useMangaStore((state) => {
         return state.browse;
     });
@@ -43,9 +49,6 @@ export function MangaSearch() {
     });
     const selectionFrom = useMangaStore((state) => {
         return state.selectionFrom;
-    });
-    const library = useMangaStore((state) => {
-        return state.library;
     });
     const loadSources = useMangaStore((state) => {
         return state.loadSources;
@@ -129,7 +132,7 @@ export function MangaSearch() {
                             {result.items.length > 0 && (
                                 <ul className="cover-grid">
                                     {result.items.map((item) => {
-                                        return <MangaResultCard key={item.remoteId} item={item} library={library} onOpen={openFound} />;
+                                        return <MangaResultCard key={item.remoteId} item={item} library={library} index={libraryIndex} onOpen={openFound} />;
                                     })}
                                 </ul>
                             )}

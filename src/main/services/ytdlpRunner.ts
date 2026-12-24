@@ -14,7 +14,6 @@ import {
     parseProgressLine,
     parseStreamLine,
     parseThumbnailLine,
-    POSTPROCESS_PREFIX,
     STREAM_PREFIX
 } from './progressParser';
 
@@ -76,14 +75,7 @@ export function createLineSplitter(onLine: (line: string) => void): { push: (chu
     };
 }
 
-function withoutPostProcessLines(stderr: string): string {
-    return stderr
-        .split(/(?<=\n)/)
-        .filter((line) => {
-            return !line.startsWith(POSTPROCESS_PREFIX);
-        })
-        .join('');
-}
+const MAX_STDERR_CHARS = 65_536;
 
 export function runYtdlp(options: RunOptions): RunHandle {
     const spawnFn = options.spawnFn ?? defaultSpawn;
@@ -96,7 +88,8 @@ export function runYtdlp(options: RunOptions): RunHandle {
     let exitSignal: NodeJS.Signals | null = null;
     let stopped = false;
     let filePath: string | null = null;
-    let stderr = '';
+    const stderrLines: string[] = [];
+    let stderrChars = 0;
 
     const stdoutSplitter = createLineSplitter((line) => {
         const progress = parseProgressLine(line);
@@ -141,16 +134,22 @@ export function runYtdlp(options: RunOptions): RunHandle {
         const postProcess = parsePostProcessLine(line);
         if (postProcess) {
             options.onPostProcess?.(postProcess);
+            return;
+        }
+        stderrLines.push(line);
+        stderrChars += line.length + 1;
+        while (stderrChars > MAX_STDERR_CHARS && stderrLines.length > 1) {
+            const dropped = stderrLines.shift();
+            if (dropped !== undefined) {
+                stderrChars -= dropped.length + 1;
+            }
         }
     });
 
     child.stdout.setEncoding('utf-8');
     child.stderr.setEncoding('utf-8');
     child.stdout.on('data', stdoutSplitter.push);
-    child.stderr.on('data', (chunk: string) => {
-        stderr += chunk;
-        stderrSplitter.push(chunk);
-    });
+    child.stderr.on('data', stderrSplitter.push);
 
     let settled = false;
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -190,7 +189,7 @@ export function runYtdlp(options: RunOptions): RunHandle {
                 resolve({ status: 'done', filePath });
                 return;
             }
-            resolve({ status: 'error', error: mapDownloadError(withoutPostProcessLines(stderr), code, known) });
+            resolve({ status: 'error', error: mapDownloadError(stderrLines.join('\n'), code, known) });
         };
         child.once('error', (error: NodeJS.ErrnoException) => {
             settled = true;

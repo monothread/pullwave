@@ -14,7 +14,7 @@ import { MangaSeriesView } from './MangaSeriesView';
 import { LibraryCard } from '../library/LibraryCard';
 import { LibraryControls } from '../library/LibraryControls';
 import { MangaLibrarySpotlight } from '../library/LibrarySpotlights';
-import { filterGroups, mangaLastArrival, mangaLastSeen, mangaNews, sortGroups, type LibraryFilter } from '../spotlight/spotlightData';
+import { filterGroups, mangaLastArrival, mangaNews, sortGroups, type LibraryFilter } from '../spotlight/spotlightData';
 import { useMangaLibrarySort } from '../store/sortPrefsStore';
 import { activeLibraryGenres, availableGenres, downloadedCount, pagesOf, downloadedTotals, filterGroupsByGenres, groupLibrary, inGroup, matchesManga, newChapterCount, searchMatchesByTab, sourceIsMissing, sourceLabelsOf, type MangaLibraryGroup } from './mangaText';
 import { useAppTimeZone } from '../hooks/useAppTimeZone';
@@ -320,6 +320,77 @@ export function MangaLibrary() {
         }
     }, [sourcesStatus, loadSources]);
 
+    const allLibraryGroups = useMemo(() => {
+        if (detailOpen || library.length === 0 || openKey === null) {
+            return null;
+        }
+        return groupLibrary(library);
+    }, [detailOpen, library, openKey]);
+    const openGroup = useMemo(() => {
+        if (allLibraryGroups === null || openKey === null) {
+            return undefined;
+        }
+        return allLibraryGroups.find((group) => {
+            return group.key === openKey;
+        });
+    }, [allLibraryGroups, openKey]);
+    const tabMatches = useMemo(() => {
+        if (detailOpen || library.length === 0 || openGroup !== undefined) {
+            return new Map<number | null, number>();
+        }
+        return searchMatchesByTab(library, [...(hasAllTab ? [null] : []), ...groups.map((group) => {
+            return group.id;
+        })], search);
+    }, [detailOpen, library, openGroup, hasAllTab, groups, search]);
+    const newsGroups = useMemo(() => {
+        if (detailOpen || library.length === 0 || openGroup !== undefined) {
+            return [];
+        }
+        const newsOf = (group: MangaLibraryGroup): number => {
+            return mangaNews(group.entries, openedAt).count;
+        };
+        return filterGroups(all, 'news', newsOf);
+    }, [detailOpen, library.length, openGroup, all, openedAt]);
+    const lastSeenByKey = useMemo(() => {
+        const map = new Map<string, number>();
+        if (detailOpen || library.length === 0 || openGroup !== undefined || sort !== 'last') {
+            return map;
+        }
+        const latestByMangaId = new Map<number, number>();
+        history.forEach((entry) => {
+            if (entry.libraryMangaId === null) {
+                return;
+            }
+            const current = latestByMangaId.get(entry.libraryMangaId) ?? 0;
+            if (entry.readAt > current) {
+                latestByMangaId.set(entry.libraryMangaId, entry.readAt);
+            }
+        });
+        all.forEach((group) => {
+            let latest = 0;
+            group.entries.forEach((manga) => {
+                const seen = latestByMangaId.get(manga.id) ?? 0;
+                if (seen > latest) {
+                    latest = seen;
+                }
+            });
+            map.set(group.key, latest);
+        });
+        return map;
+    }, [detailOpen, library.length, openGroup, all, history, sort]);
+    const cards = useMemo(() => {
+        if (detailOpen || library.length === 0 || openGroup !== undefined) {
+            return [];
+        }
+        const lastSeenOf = (group: MangaLibraryGroup): number => {
+            return lastSeenByKey.get(group.key) ?? 0;
+        };
+        const lastArrivalOf = (group: MangaLibraryGroup): number => {
+            return mangaLastArrival(group.entries);
+        };
+        return sortGroups(filter === 'news' ? newsGroups : all, sort, lastSeenOf, lastArrivalOf);
+    }, [detailOpen, library.length, openGroup, all, filter, sort, newsGroups, lastSeenByKey]);
+
     const importButton = (
         <button
             type="button"
@@ -344,9 +415,6 @@ export function MangaLibrary() {
             </section>
         );
     }
-    const openGroup = openKey === null ? undefined : groupLibrary(library).find((group) => {
-        return group.key === openKey;
-    });
     if (openGroup) {
         return (
             <MangaSeriesView
@@ -358,7 +426,6 @@ export function MangaLibrary() {
             />
         );
     }
-    const tabMatches = searchMatchesByTab(library, [...(hasAllTab ? [null] : []), ...groups.map((group) => { return group.id; })], search);
     const matchBadge = (groupId: number | null): ReactNode => {
         const count = tabMatches.get(groupId);
         return count === undefined ? null : (
@@ -367,17 +434,6 @@ export function MangaLibrary() {
             </span>
         );
     };
-    const newsOf = (group: MangaLibraryGroup): number => {
-        return mangaNews(group.entries, openedAt).count;
-    };
-    const lastSeenOf = (group: MangaLibraryGroup): number => {
-        return mangaLastSeen(group.entries, history);
-    };
-    const lastArrivalOf = (group: MangaLibraryGroup): number => {
-        return mangaLastArrival(group.entries);
-    };
-    const newsGroups = filterGroups(all, 'news', newsOf);
-    const cards = sortGroups(filter === 'news' ? newsGroups : filterGroups(all, filter, newsOf), sort, lastSeenOf, lastArrivalOf);
     const searching = search.trim().length > 0;
     const emptyCategoriesMessage = t(groups.length === 0 ? 'manga.library.categories.emptyLibrary' : 'manga.library.categories.empty');
     const categoryButtonTitle =

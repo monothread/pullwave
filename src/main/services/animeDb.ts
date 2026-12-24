@@ -117,7 +117,12 @@ const MIGRATIONS: readonly string[] = [
     );`,
     `ALTER TABLE episode ADD COLUMN volume_id TEXT;
     ALTER TABLE episode ADD COLUMN relative_path TEXT;
-    CREATE INDEX episode_volume ON episode (volume_id);`
+    CREATE INDEX episode_volume ON episode (volume_id);`,
+    `CREATE INDEX IF NOT EXISTS episode_status ON episode (status);
+    CREATE INDEX IF NOT EXISTS anime_anilist_id ON anime (anilist_id) WHERE anilist_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS episode_update_anime ON episode_update (anime_id);
+    CREATE INDEX IF NOT EXISTS episode_update_episode ON episode_update (episode_id);
+    CREATE INDEX IF NOT EXISTS anime_season ON anime (season) WHERE season IS NOT NULL;`
 ];
 
 export const MAX_HISTORY_ENTRIES = 50;

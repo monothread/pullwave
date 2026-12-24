@@ -1647,7 +1647,7 @@ describe('MangaDownloadQueue pause, resume and cancel by manga', () => {
             queue.resumeAll();
 
             expect(state.libraryChanges).toBe(libraryBefore);
-            expect(state.entryChanges.slice(entriesBefore)).toEqual([onePiece, onePiece, onePiece, bleach, bleach]);
+            expect(state.entryChanges.slice(entriesBefore)).toEqual([onePiece, bleach, onePiece, bleach]);
             expect(statuses(queue)).toEqual([['One Piece Chapter 1', 'running'], ['One Piece Chapter 2', 'queued'], ['Bleach Chapter 5', 'running']]);
             expect(downloads.map((item) => {
                 return item.options.chapterRemoteId;
@@ -1671,7 +1671,7 @@ describe('MangaDownloadQueue pause, resume and cancel by manga', () => {
             queue.resumeMangas([onePiece]);
 
             expect(state.libraryChanges).toBe(libraryBefore);
-            expect(state.entryChanges.slice(entriesBefore)).toEqual([onePiece, onePiece, onePiece]);
+            expect(state.entryChanges.slice(entriesBefore)).toEqual([onePiece, onePiece]);
             expect(statuses(queue)).toEqual([['One Piece Chapter 1', 'running'], ['One Piece Chapter 2', 'queued'], ['Bleach Chapter 5', 'paused']]);
             expect(downloads).toHaveLength(3);
             expect(downloads[2]?.options.chapterRemoteId).toBe(1);

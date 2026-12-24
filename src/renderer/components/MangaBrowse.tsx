@@ -1,5 +1,5 @@
 import { WindowedList } from './WindowedList';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { MangaListKind, MangaSummary } from '@shared/manga';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useTranslator } from '../i18n/useTranslator';
@@ -9,7 +9,7 @@ import { MangaDetail } from './MangaDetail';
 import { MangaFilters } from './MangaFilters';
 import { MangaSources } from './MangaSources';
 import { MangaSourceSettings } from './MangaSourceSettings';
-import { isCloudflareError } from './mangaText';
+import { buildLibraryIndex, isCloudflareError } from './mangaText';
 import { MangaErrorNotice } from './MangaErrorNotice';
 import { MangaResultCard } from './MangaResultCard';
 import { SETTINGS_ICON } from './TabButton';
@@ -24,6 +24,12 @@ const MODES: ReadonlyArray<{ id: MangaListKind; label: 'manga.browse.mode.popula
 
 export function MangaBrowse() {
     const t = useTranslator();
+    const library = useMangaStore((state) => {
+        return state.library;
+    });
+    const libraryIndex = useMemo(() => {
+        return buildLibraryIndex(library);
+    }, [library]);
     const browse = useMangaStore((state) => {
         return state.browse;
     });
@@ -32,9 +38,6 @@ export function MangaBrowse() {
     });
     const selectionFrom = useMangaStore((state) => {
         return state.selectionFrom;
-    });
-    const library = useMangaStore((state) => {
-        return state.library;
     });
     const loadSources = useMangaStore((state) => {
         return state.loadSources;
@@ -211,7 +214,7 @@ export function MangaBrowse() {
                         items={items}
                         listKey={`manga-browse:${String(sourceId)}:${mode}`}
                         renderItem={(item) => {
-                            return <MangaResultCard key={item.remoteId} item={item} library={library} onOpen={openFound} />;
+                            return <MangaResultCard key={item.remoteId} item={item} library={library} index={libraryIndex} onOpen={openFound} />;
                         }}
                     />
                     {hasNextPage && (

@@ -2906,12 +2906,12 @@ describe('AnimeDownloadQueue pause all and resume all', () => {
         expect(queue.isHeld()).toBe(false);
         expect(queue.list().map((job) => {
             return job.status;
-        })).toEqual(['running', 'queued', 'running']);
+        })).toEqual(['running', 'running', 'queued']);
         expect(status(db, '1')).toBe('downloading');
-        expect(status(db, '2')).toBe('queued');
+        expect(status(db, '2')).toBe('downloading');
         expect(downloads.map((item) => {
             return item.options.episode;
-        })).toEqual(['1', '2', '1', '3']);
+        })).toEqual(['1', '2', '1', '2']);
     });
 
     it('does not start an episode paused by itself again when a held episode resumed by itself fails and is tried again', async () => {

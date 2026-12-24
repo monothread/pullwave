@@ -25,7 +25,7 @@ export function dayNumber(moment: number, timeZone: string = machineTimeZone()):
     return zonedDayNumber(moment, timeZone);
 }
 
-function finishedDownloads(history: readonly HistoryEntry[]): number[] {
+export function finishedDownloads(history: readonly HistoryEntry[]): number[] {
     return history
         .filter((entry) => {
             return entry.status === 'done';
@@ -35,7 +35,7 @@ function finishedDownloads(history: readonly HistoryEntry[]): number[] {
         });
 }
 
-function watchedEpisodes(history: readonly AnimeHistoryEntry[]): number[] {
+export function watchedEpisodes(history: readonly AnimeHistoryEntry[]): number[] {
     return history
         .filter((entry) => {
             return entry.episode !== null;
@@ -45,25 +45,24 @@ function watchedEpisodes(history: readonly AnimeHistoryEntry[]): number[] {
         });
 }
 
-function chaptersRead(history: readonly ReadingEntry[]): number[] {
+export function chaptersRead(history: readonly ReadingEntry[]): number[] {
     return history.map((entry) => {
         return entry.readAt;
     });
 }
 
-function inLastWeek(moments: readonly number[], now: number): number {
+export function inLastWeek(moments: readonly number[], now: number): number {
     return moments.filter((moment) => {
         return moment <= now && now - moment < WEEK_DAYS * DAY_MS;
     }).length;
 }
 
-export function streakDays(moments: readonly number[], now: number, timeZone: string = machineTimeZone()): number {
+export function streakFromDayNumber(moments: readonly number[], today: number, timeZone: string = machineTimeZone()): number {
     const days = new Set(
         moments.map((moment) => {
             return dayNumber(moment, timeZone);
         })
     );
-    const today = dayNumber(now, timeZone);
     let cursor = days.has(today) ? today : today - 1;
     let streak = 0;
     while (days.has(cursor)) {
@@ -71,6 +70,10 @@ export function streakDays(moments: readonly number[], now: number, timeZone: st
         cursor -= 1;
     }
     return streak;
+}
+
+export function streakDays(moments: readonly number[], now: number, timeZone: string = machineTimeZone()): number {
+    return streakFromDayNumber(moments, dayNumber(now, timeZone), timeZone);
 }
 
 export function weekStats({ history, animeHistory, readingHistory, now, timeZone = machineTimeZone() }: StatsInput): WeekStats {

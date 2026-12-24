@@ -190,8 +190,8 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
     const animeSupported = useAnimeStore((state) => {
         return state.status.supported;
     });
-    const library = useAnimeStore((state) => {
-        return state.library;
+    const animeLibraryCount = useAnimeStore((state) => {
+        return state.library.length;
     });
     const openAnimeStorage = useAnimeStore((state) => {
         return state.openStorage;
@@ -284,7 +284,7 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
         }
     }
 
-    const animeFolderLocked = library.length > 0;
+    const animeFolderLocked = animeLibraryCount > 0;
     const mangaFolderLocked = mangaLibraryCount > 0;
     const migrating = migration !== null || storageMigrateProgress.anime !== null;
     const mangaMigrating = mangaMigration !== null || storageMigrateProgress.manga !== null;
@@ -934,7 +934,7 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
             {scope === 'manga' && (
                 <DiskUsageChart
                     section="manga"
-                    refreshKey={`${stored.mangaDirectory}|${mangaLibraryCount}|${stored.animeDownloadDir}|${library.length}`}
+                    refreshKey={`${stored.mangaDirectory}|${mangaLibraryCount}|${stored.animeDownloadDir}|${animeLibraryCount}`}
                     busy={mangaMigrating}
                 />
             )}
@@ -942,7 +942,7 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
             {scope === 'anime' && animeSupported && (
                 <DiskUsageChart
                     section="anime"
-                    refreshKey={`${stored.animeDownloadDir}|${library.length}|${stored.mangaDirectory}|${mangaLibraryCount}`}
+                    refreshKey={`${stored.animeDownloadDir}|${animeLibraryCount}|${stored.mangaDirectory}|${mangaLibraryCount}`}
                     busy={migrating}
                 />
             )}

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { MessageKey } from '@shared/i18n';
 import type { CutRun, CutSegmentState, CutSegmentStatus } from '@shared/cut';
 import { useTranslator } from '../i18n/useTranslator';
@@ -108,7 +109,22 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
     const audioFormat = useAppStore((state) => {
         return state.settings.audioFormat;
     });
-    const { media, choosing, chooseError, rows, audioOnly, starting, startError, cancelling, run, thumbnail } = useCutStore();
+    const { media, choosing, chooseError, rows, audioOnly, starting, startError, cancelling, run, thumbnail } = useCutStore(
+        useShallow((state) => {
+            return {
+                media: state.media,
+                choosing: state.choosing,
+                chooseError: state.chooseError,
+                rows: state.rows,
+                audioOnly: state.audioOnly,
+                starting: state.starting,
+                startError: state.startError,
+                cancelling: state.cancelling,
+                run: state.run,
+                thumbnail: state.thumbnail
+            };
+        })
+    );
     const init = useCutStore((state) => {
         return state.init;
     });

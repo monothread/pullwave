@@ -224,8 +224,10 @@ export class AnimeDownloadQueue {
         const queued = pairs.map(({ anime, episode }) => {
             return this.registerQueuedJob(anime, episode);
         });
-        this.emitJobs(queued);
-        this.deps.onLibraryChanged();
+        if (queued.length > 0) {
+            this.emitJobs(queued);
+            this.deps.onLibraryChanged();
+        }
         this.pump();
     }
 
@@ -250,8 +252,10 @@ export class AnimeDownloadQueue {
             this.forgetFailures(episode.id);
             return this.registerQueuedJob(anime, episode);
         });
-        this.emitJobs(queued);
-        this.deps.onLibraryChanged();
+        if (queued.length > 0) {
+            this.emitJobs(queued);
+            this.deps.onLibraryChanged();
+        }
         this.pump();
     }
 
@@ -310,9 +314,65 @@ export class AnimeDownloadQueue {
     }
 
     redownloadEpisodes(episodeIds: readonly number[]): void {
-        episodeIds.forEach((episodeId) => {
-            this.redownload(episodeId);
+        if (this.closed || episodeIds.length === 0) {
+            return;
+        }
+        const pairs: Array<{ anime: AnimeRecord; episode: AnimeEpisodeRecord }> = [];
+        const animeCache = new Map<number, AnimeRecord | null>();
+        this.deps.db.transaction(() => {
+            episodeIds.forEach((episodeId) => {
+                const episode = this.deps.db.getEpisode(episodeId);
+                if (episode === null || episode.status !== 'done' || this.isActiveJob(episodeId) || !this.canQueueReplacement(episode)) {
+                    return;
+                }
+                let anime = animeCache.get(episode.animeId);
+                if (anime === undefined) {
+                    anime = this.deps.db.getAnime(episode.animeId);
+                    animeCache.set(episode.animeId, anime);
+                }
+                if (anime === null) {
+                    return;
+                }
+                if (!this.isFileMissing(episode) && episode.filePath !== null) {
+                    this.pendingReplacements.set(episodeId, {
+                        animeId: anime.id,
+                        episodeNumber: episode.number,
+                        filePath: episode.filePath,
+                        stagingDir: null
+                    });
+                    this.deps.db.markForReplacement(episodeId);
+                } else {
+                    this.deps.db.markForRedownload(episodeId);
+                }
+                const queuedEpisode = this.deps.db.ensureEpisode(anime.id, episode.number);
+                this.deps.db.clearAutoRetrySchedule(queuedEpisode.id);
+                pairs.push({ anime, episode: queuedEpisode });
+            });
         });
+        if (pairs.length === 0) {
+            return;
+        }
+        const queued: AnimeJob[] = [];
+        const touchedAnimeIds = new Set<number>();
+        pairs.forEach(({ anime, episode }) => {
+            this.forgetFailures(episode.id);
+            this.clearFallbackState(episode.id);
+            queued.push(this.registerQueuedJob(anime, episode));
+            touchedAnimeIds.add(anime.id);
+        });
+        if (this.heldByFailure) {
+            this.setHeld(false);
+        }
+        this.emitJobs(queued);
+        if (touchedAnimeIds.size === 1) {
+            const onlyAnimeId = touchedAnimeIds.values().next().value;
+            if (onlyAnimeId !== undefined) {
+                this.deps.onLibraryEntryChanged(onlyAnimeId);
+            }
+        } else {
+            this.deps.onLibraryChanged();
+        }
+        this.pump();
     }
 
     restore(): void {
@@ -349,13 +409,76 @@ export class AnimeDownloadQueue {
     }
 
     resume(episodeId: number): void {
-        if (this.deps.db.getEpisode(episodeId)?.status !== 'paused') {
+        const episode = this.deps.db.getEpisode(episodeId);
+        if (episode?.status !== 'paused') {
+            return;
+        }
+        const anime = this.deps.db.getAnime(episode.animeId);
+        if (anime === null || this.isActiveJob(episodeId)) {
             return;
         }
         if (this.held) {
             this.startsWhileHeld.add(episodeId);
         }
-        this.retry(episodeId);
+        this.forgetFailures(episodeId);
+        this.clearFallbackState(episodeId);
+        if (this.heldByFailure) {
+            this.setHeld(false);
+        }
+        this.queueEpisode(anime, this.deps.db.ensureEpisode(anime.id, episode.number));
+        this.deps.onLibraryEntryChanged(anime.id);
+        this.pump();
+    }
+
+    private resumeJobs(targets: readonly AnimeJob[]): void {
+        const pausedTargets = targets.filter((job) => {
+            return job.status === 'paused';
+        });
+        if (pausedTargets.length === 0) {
+            return;
+        }
+        const pairs: Array<{ anime: AnimeRecord; episode: AnimeEpisodeRecord }> = [];
+        const animeCache = new Map<number, AnimeRecord | null>();
+        this.deps.db.transaction(() => {
+            pausedTargets.forEach((job) => {
+                const episode = this.deps.db.getEpisode(job.episodeId);
+                if (episode === null || episode.status !== 'paused' || this.isActiveJob(job.episodeId)) {
+                    return;
+                }
+                let anime = animeCache.get(episode.animeId);
+                if (anime === undefined) {
+                    anime = this.deps.db.getAnime(episode.animeId);
+                    animeCache.set(episode.animeId, anime);
+                }
+                if (anime === null) {
+                    return;
+                }
+                const queuedEpisode = this.deps.db.ensureEpisode(anime.id, episode.number);
+                this.deps.db.clearAutoRetrySchedule(queuedEpisode.id);
+                pairs.push({ anime, episode: queuedEpisode });
+            });
+        });
+        if (pairs.length === 0) {
+            return;
+        }
+        if (this.heldByFailure) {
+            this.setHeld(false);
+        }
+        const queued: AnimeJob[] = [];
+        const touchedAnimeIds = new Set<number>();
+        pairs.forEach(({ anime, episode }) => {
+            if (this.held) {
+                this.startsWhileHeld.add(episode.id);
+            }
+            this.forgetFailures(episode.id);
+            this.clearFallbackState(episode.id);
+            queued.push(this.registerQueuedJob(anime, episode));
+            touchedAnimeIds.add(anime.id);
+        });
+        this.emitJobs(queued);
+        touchedAnimeIds.forEach((animeId) => {
+            this.deps.onLibraryEntryChanged(animeId);
+        });
     }
 
     pauseAll(): void {
@@ -373,11 +496,7 @@ export class AnimeDownloadQueue {
     resumeAll(): void {
         this.setHeld(false);
         this.startsWhileHeld.clear();
-        this.list().forEach((job) => {
-            if (job.status === 'paused') {
-                this.resume(job.episodeId);
-            }
-        });
+        this.resumeJobs(this.list());
         const deferred = [...this.deferredRetries];
         this.deferredRetries.clear();
         deferred.forEach((episodeId) => {
@@ -412,25 +531,82 @@ export class AnimeDownloadQueue {
             Object.assign(job, { status: 'paused' });
             return { ...job };
         });
-        this.emitJobs(paused);
-        this.deps.onLibraryChanged();
+        if (paused.length > 0 || runningIds.length > 0) {
+            this.emitJobs(paused);
+            this.deps.onLibraryChanged();
+        }
     }
 
     resumeAnimes(animeIds: readonly number[]): void {
-        this.jobsOfAnimes(animeIds).forEach((job) => {
-            if (job.status === 'paused') {
-                this.resume(job.episodeId);
-            }
-        });
+        this.resumeJobs(this.jobsOfAnimes(animeIds));
         this.pump();
     }
 
     cancelAnimes(animeIds: readonly number[]): void {
-        this.jobsOfAnimes(animeIds).forEach((job) => {
-            if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') {
-                this.cancel(job.episodeId);
+        const targets = this.jobsOfAnimes(animeIds).filter((job) => {
+            return job.status === 'queued' || job.status === 'running' || job.status === 'paused';
+        });
+        if (targets.length === 0) {
+            return;
+        }
+        const runningIds: number[] = [];
+        const replacementJobs: AnimeJob[] = [];
+        const regularJobs: AnimeJob[] = [];
+        targets.forEach((job) => {
+            if (this.handles.has(job.episodeId)) {
+                runningIds.push(job.episodeId);
+            } else if (this.pendingReplacements.has(job.episodeId)) {
+                replacementJobs.push(job);
+            } else {
+                regularJobs.push(job);
             }
         });
+        runningIds.forEach((episodeId) => {
+            const handle = this.handles.get(episodeId);
+            if (handle !== undefined) {
+                this.pauseRequested.delete(episodeId);
+                handle.cancel();
+            }
+        });
+        const cancelled: AnimeJob[] = [];
+        const touchedAnimeIds = new Set<number>();
+        if (regularJobs.length > 0) {
+            this.deps.db.transaction(() => {
+                regularJobs.forEach((job) => {
+                    this.deps.db.removeAutoRetry(job.episodeId);
+                    this.deps.db.markFailed(job.episodeId, 'cancelled', null);
+                });
+            });
+        }
+        replacementJobs.forEach((job) => {
+            const replacement = this.pendingReplacements.get(job.episodeId);
+            if (replacement !== undefined) {
+                this.abandonReplacement(job.episodeId, replacement);
+            }
+            this.startsWhileHeld.delete(job.episodeId);
+            this.forgetFailures(job.episodeId);
+            Object.assign(job, { status: 'cancelled' });
+            cancelled.push({ ...job });
+            touchedAnimeIds.add(job.animeId);
+        });
+        regularJobs.forEach((job) => {
+            this.removePartial(job.animeId, job.episode, job.episodeId);
+            this.startsWhileHeld.delete(job.episodeId);
+            this.forgetFailures(job.episodeId);
+            this.clearFallbackState(job.episodeId);
+            this.clearRetryTimer(job.episodeId);
+            this.deferredRetries.delete(job.episodeId);
+            delete job.autoRetry;
+            Object.assign(job, { status: 'cancelled' });
+            cancelled.push({ ...job });
+            touchedAnimeIds.add(job.animeId);
+        });
+        if (cancelled.length > 0) {
+            this.emitJobs(cancelled);
+            touchedAnimeIds.forEach((animeId) => {
+                this.deps.onLibraryEntryChanged(animeId);
+            });
+        }
     }
 
     cancel(episodeId: number): void {

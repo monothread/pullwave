@@ -1,7 +1,7 @@
 import type { MessageKey, Translator } from '@shared/i18n';
 import { foldSeries } from '@shared/series';
 import { hasChapterFile } from '@shared/manga';
-import { groupByZonedDay, isSameZonedDay, machineTimeZone } from '@shared/timezone';
+import { groupByZonedDay, isSameZonedDay, machineTimeZone, zonedDayLimits } from '@shared/timezone';
 import type { LibraryManga, MangaChapter, MangaChapterMove, MangaCloudflareActivity, MangaChapterRecord, MangaDetailsWithChapters, MangaChapterStatus, MangaError, MangaErrorCode, MangaExtension, MangaJob, MangaSource, MangaStatus, MangaUpdateEntry } from '@shared/manga';
 import type { ToolError, ToolErrorCode } from '@shared/tools';
 import type { MangaReaderState, ReaderChapter } from '../store/mangaStore';
@@ -172,6 +172,45 @@ export function libraryEntry(library: readonly LibraryManga[], sourceId: string,
 
 function foldTitle(title: string): string {
     return title.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+export interface MangaLibraryIndex {
+    keys: Set<string>;
+    sourcesByTitle: Map<string, Set<string>>;
+}
+
+export function buildLibraryIndex(library: readonly LibraryManga[]): MangaLibraryIndex {
+    const keys = new Set<string>();
+    const sourcesByTitle = new Map<string, Set<string>>();
+    library.forEach((manga) => {
+        keys.add(`${manga.sourceId}:${String(manga.remoteId)}`);
+        const folded = foldTitle(manga.title);
+        if (folded.length === 0) {
+            return;
+        }
+        const existing = sourcesByTitle.get(folded);
+        if (existing === undefined) {
+            sourcesByTitle.set(folded, new Set([manga.sourceId]));
+        } else {
+            existing.add(manga.sourceId);
+        }
+    });
+    return { keys, sourcesByTitle };
+}
+
+export function hasOtherSourceTitle(index: MangaLibraryIndex, title: string, sourceId: string): boolean {
+    const wanted = foldTitle(title);
+    if (wanted.length === 0) {
+        return false;
+    }
+    const sources = index.sourcesByTitle.get(wanted);
+    if (sources === undefined) {
+        return false;
+    }
+    if (sources.size > 1) {
+        return true;
+    }
+    return !sources.has(sourceId);
 }
 
 export function libraryEntriesByTitle(library: readonly LibraryManga[], title: string, sourceId: string): LibraryManga[] {
@@ -643,14 +682,19 @@ export function isNewChapter(chapter: Pick<MangaChapterRecord, 'addedAt' | 'date
 }
 
 export function newChapterCount(mangas: readonly LibraryManga[], now: number = Date.now(), timeZone: string = machineTimeZone()): number {
-    return mangas.reduce((total, manga) => {
-        return (
-            total +
-            manga.chapters.filter((chapter) => {
-                return isNewChapter(chapter, now, timeZone);
-            }).length
-        );
-    }, 0);
+    const [startSec, endSec] = zonedDayLimits(now, timeZone, 1);
+    const startMs = (startSec as number) * 1000;
+    const endMs = (endSec as number) * 1000;
+    let total = 0;
+    for (const manga of mangas) {
+        for (const chapter of manga.chapters) {
+            const day = chapter.dateUploaded ?? chapter.addedAt;
+            if (day !== null && day >= startMs && day < endMs) {
+                total += 1;
+            }
+        }
+    }
+    return total;
 }
 
 function siteOf(host: string): string {

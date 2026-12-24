@@ -64,6 +64,8 @@ function byFolder(chapters: readonly ChapterLocation[]): Map<string, Map<string,
     return folders;
 }
 
+const MAX_CACHED_MANIFESTS = 200;
+
 export class MangaTranslationStore {
     private readonly files = new Map<string, KnownFile>();
     private readonly moves = new SerialTasks();
@@ -265,10 +267,19 @@ export class MangaTranslationStore {
             const { mtimeMs } = await stat(path);
             const known = this.files.get(path);
             if (known?.modified === mtimeMs) {
+                this.files.delete(path);
+                this.files.set(path, known);
                 return known.manifest;
             }
             const manifest = parseManifest((await readCbzEntry(path, TRANSLATION_MANIFEST_FILE)).toString('utf-8'));
+            this.files.delete(path);
             this.files.set(path, { modified: mtimeMs, manifest });
+            if (this.files.size > MAX_CACHED_MANIFESTS) {
+                const oldestKey = this.files.keys().next().value;
+                if (oldestKey !== undefined) {
+                    this.files.delete(oldestKey);
+                }
+            }
             return manifest;
         } catch (error) {
             this.files.delete(path);
@@ -330,6 +341,7 @@ export class MangaTranslationStore {
             this.work.removeChapter(chapterId);
         });
         (path === null ? [] : translationFilePaths(path)).forEach((file) => {
+            this.files.delete(file);
             quietly(() => {
                 rmSync(file, { force: true });
             });

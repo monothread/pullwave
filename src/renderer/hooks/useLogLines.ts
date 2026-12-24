@@ -30,7 +30,7 @@ export function useLogLines(source: LogSource): LogLines {
         let early: LogLine[] = [];
         const stop = window.api.logs.watch(source, (batch) => {
             if (!snapshotArrived) {
-                early = [...early, ...batch];
+                early.push(...batch);
                 return;
             }
             setState((previous) => {

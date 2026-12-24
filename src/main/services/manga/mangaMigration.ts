@@ -1,4 +1,5 @@
-import { copyFileSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
 import { hasChapterFile } from '@shared/manga';
 import type { LibraryManga, MangaChapterRecord, MangaMigrationFailure, MangaMigrationProgress } from '@shared/manga';
@@ -54,16 +55,7 @@ export const defaultMangaMigrationFileSystem: MangaMigrationFileSystem = {
         mkdirSync(path, { recursive: true });
     },
     copy: (from, to) => {
-        return new Promise((resolve, reject) => {
-            setImmediate(() => {
-                try {
-                    copyFileSync(from, to, constants.COPYFILE_EXCL);
-                    resolve();
-                } catch (error) {
-                    reject(error instanceof Error ? error : new Error(String(error)));
-                }
-            });
-        });
+        return copyFile(from, to, constants.COPYFILE_EXCL);
     },
     removeFile: (path) => {
         rmSync(path, { force: true });

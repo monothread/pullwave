@@ -280,8 +280,10 @@ export function groupLibrary(library: readonly LibraryAnime[]): LibraryGroup[] {
     });
 }
 
+const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
 export function compareNames(first: string, second: string): number {
-    return first.localeCompare(second, undefined, { sensitivity: 'base', numeric: true });
+    return NAME_COLLATOR.compare(first, second);
 }
 
 export function libraryEntry(library: readonly LibraryAnime[], title: string): LibraryAnime | null {
@@ -299,7 +301,7 @@ export function downloadedAnime(library: readonly LibraryAnime[], title: string)
     return found && downloadedCount(found) > 0 ? found : null;
 }
 
-function foldText(text: string): string {
+export function foldText(text: string): string {
     return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 

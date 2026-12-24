@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { openActiveDownload, openMangaTranslations, openSubtitleJobs } from '../home/homeActions';
 import { activeTotal, type ActiveDownloadKind } from '../home/homeData';
-import { isMangaTranslationActive } from '@shared/mangaTranslation';
 import { useActiveCounts } from '../hooks/useActiveCounts';
-import { useShownTranslations } from '../hooks/useShownTranslations';
+import { useTranslationSummary } from '../hooks/useShownTranslations';
 import { useTranslator } from '../i18n/useTranslator';
 import { useAnimeStore } from '../store/animeStore';
 import { useMangaStore } from '../store/mangaStore';
@@ -50,10 +49,7 @@ export function DownloadsIndicator() {
         return state.status.supported;
     });
     const active = useActiveCounts();
-    const translations = useShownTranslations();
-    const translating = translations.filter(({ job }) => {
-        return isMangaTranslationActive(job);
-    }).length;
+    const { active: translating, hasAny: hasTranslations } = useTranslationSummary();
     const counts = useMemo(() => {
         return { video: activeTotal(active.video), anime: activeTotal(active.anime), manga: activeTotal(active.manga) };
     }, [active]);
@@ -126,7 +122,7 @@ export function DownloadsIndicator() {
                             count={subtitleJobs + translating}
                             onOpen={() => {
                                 setOpen(false);
-                                if (animeActivities === 0 && (translations.length > 0 || !animeSupported)) {
+                                if (animeActivities === 0 && (hasTranslations || !animeSupported)) {
                                     openMangaTranslations();
                                 } else {
                                     openSubtitleJobs();
