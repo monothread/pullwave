@@ -2374,13 +2374,17 @@ describe('createAnimeRuntime', () => {
         await flush();
 
         expect(existsSync(join(root, 'Downloads', 'Pullwave Anime', 'Naruto'))).toBe(true);
-        const jobs = send.mock.calls
-            .filter(([channel]) => {
-                return channel === IPC.eventAnimeJob;
-            })
-            .map(([, job]) => {
-                return (job as AnimeJob).status;
-            });
+        const jobs = send.mock.calls.flatMap(([channel, payload]) => {
+            if (channel === IPC.eventAnimeJobs) {
+                return (payload as AnimeJob[]).map((job) => {
+                    return job.status;
+                });
+            }
+            if (channel === IPC.eventAnimeJob) {
+                return [(payload as AnimeJob).status];
+            }
+            return [];
+        });
         expect(jobs).toEqual(['queued', 'running', 'queued', 'running', 'queued', 'running', 'error']);
         expect(runtime?.db.getEpisode(1)).toMatchObject({
             status: 'error',

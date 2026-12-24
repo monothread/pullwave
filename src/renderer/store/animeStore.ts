@@ -3,7 +3,7 @@ import { useFxStore } from '../fx/fxStore';
 import { batchNavigation } from '../navigation/navigationBatch';
 import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeStreamRequest, AnimeUpdateEntry, LibraryAnime, SubtitleGenerationJob, SubtitleTranslationJob } from '@shared/anime';
 import { IDLE_CHECK_STATE } from '@shared/anime';
-import { cleanSeasonName, cleanSeriesName, isValidSeason, type SeriesChoice } from '@shared/series';
+import { cleanSeasonName, cleanSeriesName, isValidSeason, sameSeries, type SeriesChoice } from '@shared/series';
 import { resolveTimeZone, zonedDayLimits } from '@shared/timezone';
 import type { MessageKey, MessageParams } from '@shared/i18n/core';
 import { createTranslator } from '../i18n/catalogs';
@@ -944,9 +944,13 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
             if (response.ok) {
                 const targetIds = new Set(animeIds);
                 set((state) => {
+                    const canonical =
+                        state.library.find((anime) => {
+                            return !targetIds.has(anime.id) && anime.series !== null && sameSeries(anime.series, name);
+                        })?.series ?? name;
                     return {
                         library: state.library.map((anime) => {
-                            return targetIds.has(anime.id) ? { ...anime, series: name, season: anime.season ?? 1 } : anime;
+                            return targetIds.has(anime.id) ? { ...anime, series: canonical, season: anime.season ?? 1 } : anime;
                         })
                     };
                 });
@@ -958,9 +962,15 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
             const response = await window.api.setAnimeSeries(animeId, series, season, seasonName);
             if (response.ok) {
                 set((state) => {
+                    const canonical =
+                        series === null
+                            ? null
+                            : (state.library.find((anime) => {
+                                  return anime.id !== animeId && anime.series !== null && sameSeries(anime.series, series);
+                              })?.series ?? series);
                     return {
                         library: state.library.map((anime) => {
-                            return anime.id === animeId ? { ...anime, series, season, seasonName } : anime;
+                            return anime.id === animeId ? { ...anime, series: canonical, season, seasonName } : anime;
                         })
                     };
                 });

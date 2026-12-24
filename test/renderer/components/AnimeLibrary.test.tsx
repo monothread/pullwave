@@ -1899,12 +1899,16 @@ describe('AnimeLibrary renaming a series', () => {
     });
 
     it('goes on with the series that the new name joined when it is the name of another one, written in another case', async () => {
-        const joined = LIBRARY_OF_SERIES.map((anime) => {
-            return { ...anime, series: 'Journeys' };
-        });
+        const other = makeAnime([makeEpisode({ id: 9 })], { id: 99, title: 'Journey Side', series: 'Journeys', season: 3 });
+        const joined = [
+            ...LIBRARY_OF_SERIES.map((anime) => {
+                return { ...anime, series: 'Journeys' };
+            }),
+            other
+        ];
         mock.api.renameAnimeSeries.mockResolvedValue({ ok: true });
         mock.api.listAnimeLibrary.mockResolvedValue(joined);
-        const { user, editor } = await openEditor();
+        const { user, editor } = await openEditor([...LIBRARY_OF_SERIES, other]);
 
         await user.clear(within(editor).getByRole('textbox', { name: 'Series name' }));
         await user.type(within(editor).getByRole('textbox', { name: 'Series name' }), 'JOURNEYS');
@@ -1994,7 +1998,7 @@ describe('AnimeLibrary downloading the episodes of a series', () => {
         expect(within(card).getAllByRole('button')).toHaveLength(2);
     });
 
-    it('queues what is missing in every season of the series, and reads the library again', async () => {
+    it('queues what is missing in every season of the series without an extra library read', async () => {
         const user = await openSeries(MISSING);
         mock.api.listAnimeLibrary.mockClear();
 
@@ -2002,7 +2006,7 @@ describe('AnimeLibrary downloading the episodes of a series', () => {
 
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledTimes(1);
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledWith([41, 40]);
-        expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
     });
 
     it.each(['idle', 'error', 'cancelled', 'paused'] as const)('is there when the only episode that is not downloaded is %s, so it is tried again', async (status) => {
@@ -2088,7 +2092,7 @@ describe('AnimeLibrary downloading the episodes of one season', () => {
         })).toEqual(['Frieren Season 3', 'GO TO SOURCE']);
     });
 
-    it('queues only the episodes of that season, by the id of the anime, and reads the library again', async () => {
+    it('queues only the episodes of that season, by the id of the anime, without an extra library read', async () => {
         const user = await openSeries();
         mock.api.listAnimeLibrary.mockClear();
 
@@ -2096,7 +2100,7 @@ describe('AnimeLibrary downloading the episodes of one season', () => {
 
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledTimes(1);
         expect(mock.api.downloadMissingAnime).toHaveBeenCalledWith([40]);
-        expect(mock.api.listAnimeLibrary).toHaveBeenCalledTimes(1);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
     });
 
     it('does not open or close the season, and works with the season closed', async () => {

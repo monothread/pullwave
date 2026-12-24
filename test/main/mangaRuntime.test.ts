@@ -348,10 +348,16 @@ describe('createMangaRuntime downloading a chapter', () => {
             `${EXTERNAL}/api/v1/manga/7/chapter/1/page/0`,
             `${EXTERNAL}/api/v1/manga/7/chapter/1/page/1`
         ]);
-        const jobs = sent.filter((item) => {
-            return item.channel === IPC.eventMangaJob;
-        }).map((item) => {
-            return (item.payload as MangaJob).status;
+        const jobs = sent.flatMap((item) => {
+            if (item.channel === IPC.eventMangaJobs) {
+                return (item.payload as MangaJob[]).map((job) => {
+                    return job.status;
+                });
+            }
+            if (item.channel === IPC.eventMangaJob) {
+                return [(item.payload as MangaJob).status];
+            }
+            return [];
         });
         expect(jobs[0]).toBe('queued');
         expect(jobs).toContain('running');
