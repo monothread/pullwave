@@ -2,10 +2,10 @@ import { useEffect, useRef } from 'react';
 import type { CutPreviewFailure } from '@shared/cut';
 import type { MessageKey } from '@shared/i18n';
 import { useTranslator } from '../i18n/useTranslator';
-import { useCutStore, type CutPreviewState } from '../store/cutStore';
+import { isModalPreview, useCutStore, type CutPreviewState } from '../store/cutStore';
 import { formatClock } from './cutText';
 import { LoadingMark } from './LoadingMark';
-import { VideoControls } from './VideoControls';
+import { useRangeLimits, VideoControls } from './VideoControls';
 
 export const PREVIEW_FAILURE_KEYS: Record<Exclude<CutPreviewFailure, 'cancelled'>, MessageKey> = {
     'no-file': 'cut.preview.error.no-file',
@@ -14,10 +14,52 @@ export const PREVIEW_FAILURE_KEYS: Record<Exclude<CutPreviewFailure, 'cancelled'
     failed: 'cut.preview.error.failed'
 };
 
+export function previewFailureKey(error: CutPreviewFailure | null): MessageKey {
+    return error === null || error === 'cancelled' ? 'cut.preview.error.failed' : PREVIEW_FAILURE_KEYS[error];
+}
+
 const NO_SUBTITLES: readonly never[] = [];
 
 function ignoreSubtitle(): void {
     return undefined;
+}
+
+interface AudioPreviewProps {
+    url: string;
+    start: number;
+    end: number;
+    converted: boolean;
+}
+
+function AudioPreview({ url, start, end, converted }: AudioPreviewProps) {
+    const audio = useRef<HTMLAudioElement | null>(null);
+    const convertPreview = useCutStore((state) => {
+        return state.convertPreview;
+    });
+    const failPreview = useCutStore((state) => {
+        return state.failPreview;
+    });
+    const closePreview = useCutStore((state) => {
+        return state.closePreview;
+    });
+    useRangeLimits(audio, { start, end }, closePreview);
+    return (
+        <audio
+            ref={audio}
+            src={url}
+            autoPlay
+            hidden
+            data-testid="cut-preview-audio"
+            onEnded={closePreview}
+            onError={() => {
+                if (converted) {
+                    failPreview('failed');
+                    return;
+                }
+                void convertPreview();
+            }}
+        />
+    );
 }
 
 interface PreviewStageProps {
@@ -32,10 +74,9 @@ function PreviewStage({ preview, poster }: PreviewStageProps) {
     });
     const video = useRef<HTMLVideoElement | null>(null);
     if (preview.status === 'failed') {
-        const key = preview.error === null || preview.error === 'cancelled' ? 'cut.preview.error.failed' : PREVIEW_FAILURE_KEYS[preview.error];
         return (
             <p className="field__warning" role="alert">
-                {t(key)}
+                {t(previewFailureKey(preview.error))}
             </p>
         );
     }
@@ -76,10 +117,10 @@ export function CutPreviewPlayer() {
     const closePreview = useCutStore((state) => {
         return state.closePreview;
     });
-    const open = preview !== null;
+    const modalOpen = isModalPreview(preview);
 
     useEffect(() => {
-        if (!open) {
+        if (!modalOpen) {
             return undefined;
         }
         const onKeyDown = (event: KeyboardEvent): void => {
@@ -91,10 +132,16 @@ export function CutPreviewPlayer() {
         return () => {
             window.removeEventListener('keydown', onKeyDown);
         };
-    }, [open, closePreview]);
+    }, [modalOpen, closePreview]);
 
     if (preview === null) {
         return null;
+    }
+    if (preview.mode === 'audio') {
+        if (preview.status !== 'ready' || preview.url === null) {
+            return null;
+        }
+        return <AudioPreview key={`${preview.url}:${String(preview.rowId)}`} url={preview.url} start={preview.start} end={preview.end} converted={preview.converted} />;
     }
     const title = t('cut.preview.title', { number: preview.number, start: formatClock(preview.segment.start), end: formatClock(preview.segment.end) });
     const poster = thumbnail?.status === 'ready' ? thumbnail.url : undefined;

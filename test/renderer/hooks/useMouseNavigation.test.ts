@@ -19,7 +19,7 @@ const initialAnime = useAnimeStore.getState();
 const initialManga = useMangaStore.getState();
 const initialCut = useCutStore.getInitialState();
 const initialExplorer = useExplorerStore.getInitialState();
-const PREVIEW: CutPreviewState = { rowId: 1, number: 1, segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false, error: null };
+const PREVIEW: CutPreviewState = { rowId: 1, number: 1, mode: 'player', segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false, error: null };
 const RESULT: AnimeSearchResult = { index: 2, title: 'Naruto' };
 const SELECTION: AnimeSelection = { result: RESULT, query: 'naruto', status: 'ready', episodes: ['1', '2'], error: null };
 
@@ -514,6 +514,26 @@ describe('useMouseNavigation', () => {
         expect(event.defaultPrevented).toBe(true);
         expect(useAppStore.getState().downloadsView).toBe('queue');
         expect(useCutStore.getState().preview).toEqual(PREVIEW);
+    });
+
+    it('does not block back or forward navigation while an inline audio preview is playing', () => {
+        const audioPreview: CutPreviewState = { ...PREVIEW, mode: 'audio' };
+        mount();
+        setDownloadsView('history');
+        act(() => {
+            useAppStore.getState().openTools('cut');
+            useCutStore.setState({ preview: audioPreview });
+        });
+
+        const backEvent = press(MOUSE_BACK_BUTTON);
+        expect(backEvent.defaultPrevented).toBe(true);
+        expect(useAppStore.getState()).toMatchObject({ tab: 'downloads', downloadsView: 'history' });
+        expect(useCutStore.getState().preview).toEqual(audioPreview);
+
+        const forwardEvent = press(MOUSE_FORWARD_BUTTON);
+        expect(forwardEvent.defaultPrevented).toBe(true);
+        expect(useAppStore.getState()).toMatchObject({ tab: 'downloads', downloadsView: 'tools', toolsMode: 'cut' });
+        expect(useCutStore.getState().preview).toEqual(audioPreview);
     });
 
     it('only closes the internal player of the explorer, without leaving the page', () => {

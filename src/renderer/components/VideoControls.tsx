@@ -105,7 +105,7 @@ function readState(element: HTMLVideoElement): PlaybackState {
     };
 }
 
-function setCurrentTime(element: HTMLVideoElement, seconds: number): void {
+function setCurrentTime(element: HTMLMediaElement, seconds: number): void {
     element.currentTime = seconds;
 }
 
@@ -178,11 +178,15 @@ function progressStyle(percent: number): CSSProperties {
     return { '--progress': `${percent}%` } as CSSProperties;
 }
 
-function useRangeLimits(video: RefObject<HTMLVideoElement | null>, range: PlaybackRange | undefined): void {
+export function useRangeLimits(media: RefObject<HTMLMediaElement | null>, range: PlaybackRange | undefined, onRangeEnd?: () => void): void {
     const start = range?.start;
     const end = range?.end;
+    const onRangeEndRef = useRef(onRangeEnd);
     useEffect(() => {
-        const element = video.current;
+        onRangeEndRef.current = onRangeEnd;
+    }, [onRangeEnd]);
+    useEffect(() => {
+        const element = media.current;
         if (!element || start === undefined || end === undefined) {
             return undefined;
         }
@@ -194,6 +198,7 @@ function useRangeLimits(video: RefObject<HTMLVideoElement | null>, range: Playba
             if (!element.paused && atRangeEnd(element.currentTime, part)) {
                 element.pause();
                 setCurrentTime(element, end);
+                onRangeEndRef.current?.();
             }
         };
         const onPlay = (): void => {
@@ -212,7 +217,7 @@ function useRangeLimits(video: RefObject<HTMLVideoElement | null>, range: Playba
             element.removeEventListener('timeupdate', onTimeUpdate);
             element.removeEventListener('play', onPlay);
         };
-    }, [video, start, end]);
+    }, [media, start, end]);
 }
 
 export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, range, precision = 'seconds', autoNext, subtitleManager, preview }: VideoControlsProps) {

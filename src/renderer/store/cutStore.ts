@@ -4,9 +4,12 @@ import { checkRow, segmentsToCut, type SegmentRow } from '../components/cutText'
 
 export type CutThumbnail = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'none' };
 
+export type CutPreviewMode = 'player' | 'audio';
+
 export interface CutPreviewState {
     rowId: number;
     number: number;
+    mode: CutPreviewMode;
     segment: CutSegment;
     status: 'loading' | 'converting' | 'ready' | 'failed';
     url: string | null;
@@ -14,6 +17,10 @@ export interface CutPreviewState {
     end: number;
     converted: boolean;
     error: CutPreviewFailure | null;
+}
+
+export function isModalPreview(preview: CutPreviewState | null): boolean {
+    return preview !== null && preview.mode === 'player';
 }
 
 export interface CutState {
@@ -40,6 +47,7 @@ export interface CutState {
     cancel: () => Promise<void>;
     openPreview: (rowId: number) => Promise<void>;
     convertPreview: () => Promise<void>;
+    failPreview: (error: CutPreviewFailure) => void;
     closePreview: () => void;
     clear: () => Promise<void>;
 }
@@ -82,7 +90,7 @@ export const useCutStore = create<CutState>((set, get) => {
 
     async function loadPreview(preview: CutPreviewState, convert: boolean): Promise<void> {
         const response = await window.api.cut.preview({ segment: preview.segment, convert });
-        if (get().preview?.rowId !== preview.rowId || get().preview?.status === 'ready') {
+        if (get().preview !== preview) {
             return;
         }
         if (response.ok) {
@@ -149,8 +157,10 @@ export const useCutStore = create<CutState>((set, get) => {
 
         updateRow: (id, changes) => {
             set((state) => {
+                const stopPreview = state.preview?.rowId === id && state.preview.mode === 'audio';
                 return {
                     startError: null,
+                    preview: stopPreview ? null : state.preview,
                     rows: state.rows.map((row) => {
                         return row.id === id ? { ...row, ...changes } : row;
                     })
@@ -163,7 +173,23 @@ export const useCutStore = create<CutState>((set, get) => {
                 const rows = state.rows.filter((row) => {
                     return row.id !== id;
                 });
-                return { rows: rows.length > 0 ? rows : [newRow()] };
+                if (state.preview?.rowId === id) {
+                    return {
+                        rows: rows.length > 0 ? rows : [newRow()],
+                        preview: null
+                    };
+                }
+                const nextIndex =
+                    state.preview === null
+                        ? -1
+                        : rows.findIndex((row) => {
+                            return row.id === state.preview?.rowId;
+                        });
+                const preview = state.preview !== null && nextIndex >= 0 ? { ...state.preview, number: nextIndex + 1 } : state.preview;
+                return {
+                    rows: rows.length > 0 ? rows : [newRow()],
+                    preview
+                };
             });
         },
 
@@ -204,10 +230,11 @@ export const useCutStore = create<CutState>((set, get) => {
             });
             const row = rows[index];
             const segment = media === null || row === undefined ? null : checkRow(row, media.durationSeconds).segment;
-            if (segment === null) {
+            if (media === null || segment === null) {
                 return;
             }
-            const preview: CutPreviewState = { rowId, number: index + 1, segment, status: 'loading', url: null, start: segment.start, end: segment.end, converted: false, error: null };
+            const mode: CutPreviewMode = media.kind === 'audio' ? 'audio' : 'player';
+            const preview: CutPreviewState = { rowId, number: index + 1, mode, segment, status: 'loading', url: null, start: segment.start, end: segment.end, converted: false, error: null };
             set({ preview });
             await loadPreview(preview, false);
         },
@@ -220,6 +247,14 @@ export const useCutStore = create<CutState>((set, get) => {
             const converting: CutPreviewState = { ...preview, status: 'converting', url: null };
             set({ preview: converting });
             await loadPreview(converting, true);
+        },
+
+        failPreview: (error) => {
+            const preview = get().preview;
+            if (preview === null) {
+                return;
+            }
+            set({ preview: { ...preview, status: 'failed', url: null, error } });
         },
 
         closePreview: () => {

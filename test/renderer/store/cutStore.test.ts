@@ -426,7 +426,7 @@ describe('cutStore thumbnail', () => {
     });
 
     it('closes the preview of the file before when another one is taken', async () => {
-        useCutStore.setState({ media: VIDEO, preview: { rowId: 1, number: 1, segment: { start: 1, end: 2 }, status: 'ready', url: 'pullwave-cut://media/1', start: 1, end: 2, converted: false, error: null } });
+        useCutStore.setState({ media: VIDEO, preview: { rowId: 1, number: 1, mode: 'player', segment: { start: 1, end: 2 }, status: 'ready', url: 'pullwave-cut://media/1', start: 1, end: 2, converted: false, error: null } });
         mock.api.cut.choose.mockResolvedValueOnce({ ok: true, media: AUDIO });
         await state().choose();
         expect(state().preview).toBeNull();
@@ -434,8 +434,8 @@ describe('cutStore thumbnail', () => {
 });
 
 describe('cutStore preview', () => {
-    async function withFile(start: string, end: string): Promise<number> {
-        mock.api.cut.choose.mockResolvedValueOnce({ ok: true, media: VIDEO });
+    async function withFile(start: string, end: string, media: CutMedia = VIDEO): Promise<number> {
+        mock.api.cut.choose.mockResolvedValueOnce({ ok: true, media });
         await state().choose();
         fillFirstRow(start, end);
         return state().rows[0]!.id;
@@ -476,11 +476,130 @@ describe('cutStore preview', () => {
             })
         );
         const opening = state().openPreview(id);
-        expect(state().preview).toEqual({ rowId: id, number: 1, segment: { start: 10, end: 20 }, status: 'loading', url: null, start: 10, end: 20, converted: false, error: null });
+        expect(state().preview).toEqual({ rowId: id, number: 1, mode: 'player', segment: { start: 10, end: 20 }, status: 'loading', url: null, start: 10, end: 20, converted: false, error: null });
         expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 10, end: 20 }, convert: false });
         answer({ ok: true, url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false });
         await opening;
-        expect(state().preview).toEqual({ rowId: id, number: 1, segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false, error: null });
+        expect(state().preview).toEqual({ rowId: id, number: 1, mode: 'player', segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false, error: null });
+    });
+
+    it('uses audio mode for audio files including loading state and conversion', async () => {
+        const audioRowId = await withFile('0:05', '0:10', AUDIO);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 10, converted: false });
+        const opening = state().openPreview(audioRowId);
+        expect(state().preview).toEqual({ rowId: audioRowId, number: 1, mode: 'audio', segment: { start: 5, end: 10 }, status: 'loading', url: null, start: 5, end: 10, converted: false, error: null });
+        await opening;
+        expect(mock.api.cut.preview).toHaveBeenCalledTimes(1);
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 5, end: 10 }, convert: false });
+        expect(state().preview).toEqual({ rowId: audioRowId, number: 1, mode: 'audio', segment: { start: 5, end: 10 }, status: 'ready', url: 'pullwave-cut://media/1', start: 5, end: 10, converted: false, error: null });
+
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 5, converted: true });
+        await state().convertPreview();
+        expect(mock.api.cut.preview).toHaveBeenCalledTimes(2);
+        expect(mock.api.cut.preview).toHaveBeenLastCalledWith({ segment: { start: 5, end: 10 }, convert: true });
+        expect(state().preview).toEqual({ rowId: audioRowId, number: 1, mode: 'audio', segment: { start: 5, end: 10 }, status: 'ready', url: 'pullwave-cut://preview/2', start: 0, end: 5, converted: true, error: null });
+    });
+
+    it('keeps player mode for videos even when audioOnly is enabled', async () => {
+        const videoRowId = await withFile('0:05', '0:10', VIDEO);
+        state().setAudioOnly(true);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 5, end: 10, converted: false });
+        await state().openPreview(videoRowId);
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 5, end: 10 }, convert: false });
+        expect(state().preview).toEqual({ rowId: videoRowId, number: 1, mode: 'player', segment: { start: 5, end: 10 }, status: 'ready', url: 'pullwave-cut://media/2', start: 5, end: 10, converted: false, error: null });
+    });
+
+    it('stops an audio preview when its row is edited, and ignores edits to other rows or player previews', async () => {
+        const firstId = await withFile('0:05', '0:10', AUDIO);
+        state().addRow();
+        const secondId = state().rows[1]!.id;
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 10, converted: false });
+        await state().openPreview(firstId);
+        const playing = { rowId: firstId, number: 1, mode: 'audio' as const, segment: { start: 5, end: 10 }, status: 'ready' as const, url: 'pullwave-cut://media/1', start: 5, end: 10, converted: false, error: null };
+        expect(state().preview).toEqual(playing);
+
+        state().updateRow(secondId, { start: '0:20' });
+        expect(state().preview).toEqual(playing);
+
+        state().updateRow(firstId, { end: '0:12' });
+        expect(state().preview).toBeNull();
+
+        const videoRowId = await withFile('0:05', '0:10', VIDEO);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 5, end: 10, converted: false });
+        await state().openPreview(videoRowId);
+        state().updateRow(videoRowId, { end: '0:12' });
+        expect(state().preview).toEqual({ rowId: videoRowId, number: 1, mode: 'player', segment: { start: 5, end: 10 }, status: 'ready', url: 'pullwave-cut://media/2', start: 5, end: 10, converted: false, error: null });
+    });
+
+    it('stops preview when its row is removed and updates preview number when an earlier row is removed', async () => {
+        const firstId = await withFile('0:05', '0:10', AUDIO);
+        state().addRow();
+        const secondId = state().rows[1]!.id;
+        state().updateRow(secondId, { start: '0:15', end: '0:20' });
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 15, end: 20, converted: false });
+        await state().openPreview(secondId);
+        expect(state().preview?.number).toBe(2);
+
+        state().removeRow(firstId);
+        expect(state().preview).toEqual({ rowId: secondId, number: 1, mode: 'audio', segment: { start: 15, end: 20 }, status: 'ready', url: 'pullwave-cut://media/1', start: 15, end: 20, converted: false, error: null });
+
+        state().removeRow(secondId);
+        expect(state().preview).toBeNull();
+
+        const videoRowId = await withFile('0:05', '0:10', VIDEO);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 5, end: 10, converted: false });
+        await state().openPreview(videoRowId);
+        state().removeRow(videoRowId);
+        expect(state().preview).toBeNull();
+    });
+
+    it('marks the active preview as failed with failPreview and ignores it when closed', async () => {
+        state().failPreview('failed');
+        expect(state().preview).toBeNull();
+
+        const rowId = await withFile('0:05', '0:10', AUDIO);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 5, converted: true });
+        await state().openPreview(rowId);
+        state().failPreview('failed');
+        expect(state().preview).toEqual({ rowId, number: 1, mode: 'audio', segment: { start: 5, end: 10 }, status: 'failed', url: null, start: 0, end: 5, converted: true, error: 'failed' });
+    });
+
+    it('ignores stale success and failure responses when the same row is restarted or replaced', async () => {
+        const id = await withFile('0:10', '0:20');
+        let answerFirst: (value: { ok: true; url: string; start: number; end: number; converted: boolean } | { ok: false; reason: 'failed' }) => void = () => {
+            return undefined;
+        };
+        mock.api.cut.preview
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answerFirst = resolve;
+                })
+            )
+            .mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 10, end: 20, converted: false });
+        const first = state().openPreview(id);
+        await state().openPreview(id);
+        answerFirst({ ok: false, reason: 'failed' });
+        await first;
+        expect(state().preview).toEqual({ rowId: id, number: 1, mode: 'player', segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://media/2', start: 10, end: 20, converted: false, error: null });
+    });
+
+    it('ignores a stale response during convertPreview after closing', async () => {
+        const id = await withFile('0:10', '0:20', AUDIO);
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 10, end: 20, converted: false });
+        await state().openPreview(id);
+        let answerConvert: (value: { ok: true; url: string; start: number; end: number; converted: boolean }) => void = () => {
+            return undefined;
+        };
+        mock.api.cut.preview.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answerConvert = resolve;
+            })
+        );
+        const converting = state().convertPreview();
+        state().closePreview();
+        answerConvert({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 10, converted: true });
+        await converting;
+        expect(state().preview).toBeNull();
     });
 
     it('gives the part the number it has on the screen', async () => {
@@ -547,7 +666,7 @@ describe('cutStore preview', () => {
             expect(mock.api.cut.preview).toHaveBeenLastCalledWith({ segment: { start: 10, end: 20 }, convert: true });
             answer({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 10, converted: true });
             await converting;
-            expect(state().preview).toEqual({ rowId: id, number: 1, segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://preview/2', start: 0, end: 10, converted: true, error: null });
+            expect(state().preview).toEqual({ rowId: id, number: 1, mode: 'player', segment: { start: 10, end: 20 }, status: 'ready', url: 'pullwave-cut://preview/2', start: 0, end: 10, converted: true, error: null });
         });
 
         it('converts once: a part already converted that fails is not converted again', async () => {
@@ -599,7 +718,7 @@ describe('cutStore clear', () => {
             startError: 'busy',
             run: runOf('done'),
             thumbnail: { status: 'ready', url: 'pullwave-cut://thumbnail/2' },
-            preview: { rowId: 1, number: 1, segment: { start: 1, end: 2 }, status: 'ready', url: 'pullwave-cut://media/1', start: 1, end: 2, converted: false, error: null }
+            preview: { rowId: 1, number: 1, mode: 'player', segment: { start: 1, end: 2 }, status: 'ready', url: 'pullwave-cut://media/1', start: 1, end: 2, converted: false, error: null }
         });
         fillFirstRow('0:10', '0:20');
         state().addRow();

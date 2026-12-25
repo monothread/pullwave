@@ -13,7 +13,7 @@ const initialApp = useAppStore.getState();
 const initialCut = useCutStore.getInitialState();
 
 const VIDEO: CutMedia = { path: '/media/Talk.mp4', name: 'Talk', extension: '.mp4', kind: 'video', durationSeconds: 150 };
-const READY: CutPreviewState = { rowId: 1, number: 2, segment: { start: 94, end: 103 }, status: 'ready', url: 'pullwave-cut://media/1', start: 94, end: 103, converted: false, error: null };
+const READY: CutPreviewState = { rowId: 1, number: 2, mode: 'player', segment: { start: 94, end: 103 }, status: 'ready', url: 'pullwave-cut://media/1', start: 94, end: 103, converted: false, error: null };
 
 function open(preview: Partial<CutPreviewState> = {}): void {
     useCutStore.setState({ media: VIDEO, preview: { ...READY, ...preview } });
@@ -199,5 +199,141 @@ describe('CutPreviewPlayer', () => {
         const dialog = screen.getByRole('dialog', { name: 'Parte 2: 1:34 – 1:43' });
         expect(within(dialog).getByRole('button', { name: 'FECHAR' })).toBeInTheDocument();
         expect(within(dialog).getByText('PRÉVIA')).toBeInTheDocument();
+    });
+});
+
+describe('CutPreviewPlayer audio mode', () => {
+    const AUDIO_MEDIA: CutMedia = { path: '/media/Song.mp3', name: 'Song', extension: '.mp3', kind: 'audio', durationSeconds: 200 };
+    const AUDIO_READY: CutPreviewState = { rowId: 1, number: 1, mode: 'audio', segment: { start: 5, end: 7.5 }, status: 'ready', url: 'pullwave-cut://media/1', start: 5, end: 7.5, converted: false, error: null };
+
+    it('plays a hidden audio element without opening the modal dialog', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: AUDIO_READY });
+        render(<CutPreviewPlayer />);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        const audio = screen.getByTestId('cut-preview-audio');
+        expect(audio.tagName).toBe('AUDIO');
+        expect(audio).toHaveAttribute('src', 'pullwave-cut://media/1');
+        expect(audio).toHaveAttribute('autoplay');
+        expect(audio).toHaveAttribute('hidden');
+    });
+
+    it('renders nothing while audio preview is loading, converting, or failed', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: { ...AUDIO_READY, status: 'loading', url: null } });
+        const { container, rerender } = render(<CutPreviewPlayer />);
+        expect(container).toBeEmptyDOMElement();
+        act(() => {
+            useCutStore.setState({ preview: { ...AUDIO_READY, status: 'converting', url: null } });
+        });
+        rerender(<CutPreviewPlayer />);
+        expect(container).toBeEmptyDOMElement();
+        act(() => {
+            useCutStore.setState({ preview: { ...AUDIO_READY, status: 'failed', url: null, error: 'failed' } });
+        });
+        rerender(<CutPreviewPlayer />);
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('attaches range limits when transitioning from loading to ready with unchanged start and end', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: { ...AUDIO_READY, status: 'loading', url: null } });
+        render(<CutPreviewPlayer />);
+        expect(screen.queryByTestId('cut-preview-audio')).not.toBeInTheDocument();
+
+        act(() => {
+            useCutStore.setState({ preview: AUDIO_READY });
+        });
+        const audio = screen.getByTestId('cut-preview-audio') as HTMLAudioElement;
+        Object.defineProperty(audio, 'currentTime', { value: 0, configurable: true, writable: true });
+        Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+        const pause = vi.spyOn(audio, 'pause').mockImplementation(() => {
+            return undefined;
+        });
+
+        fireEvent.loadedMetadata(audio);
+        expect(audio.currentTime).toBe(5);
+
+        audio.currentTime = 7.49;
+        act(() => {
+            fireEvent.timeUpdate(audio);
+        });
+        expect(pause).toHaveBeenCalledTimes(1);
+        expect(audio.currentTime).toBe(7.5);
+        expect(useCutStore.getState().preview).toBeNull();
+    });
+
+    it('reattaches range limits when the audio url changes with unchanged start and end', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: AUDIO_READY });
+        render(<CutPreviewPlayer />);
+        act(() => {
+            useCutStore.setState({ preview: { ...AUDIO_READY, url: 'pullwave-cut://media/2' } });
+        });
+        const audio = screen.getByTestId('cut-preview-audio') as HTMLAudioElement;
+        Object.defineProperty(audio, 'currentTime', { value: 0, configurable: true, writable: true });
+        fireEvent.loadedMetadata(audio);
+        expect(audio.currentTime).toBe(5);
+    });
+
+    it('stops and closes the audio preview when reaching the range end or ending naturally', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: AUDIO_READY });
+        render(<CutPreviewPlayer />);
+        const audio = screen.getByTestId('cut-preview-audio') as HTMLAudioElement;
+        Object.defineProperty(audio, 'paused', { value: false, configurable: true });
+        Object.defineProperty(audio, 'currentTime', { value: 6, configurable: true, writable: true });
+        const pause = vi.spyOn(audio, 'pause').mockImplementation(() => {
+            return undefined;
+        });
+        act(() => {
+            fireEvent.timeUpdate(audio);
+        });
+        expect(pause).not.toHaveBeenCalled();
+        expect(useCutStore.getState().preview).toEqual(AUDIO_READY);
+
+        audio.currentTime = 7.5;
+        act(() => {
+            fireEvent.timeUpdate(audio);
+        });
+        expect(pause).toHaveBeenCalledTimes(1);
+        expect(audio.currentTime).toBe(7.5);
+        expect(useCutStore.getState().preview).toBeNull();
+
+        act(() => {
+            useCutStore.setState({ preview: AUDIO_READY });
+        });
+        act(() => {
+            fireEvent.ended(screen.getByTestId('cut-preview-audio'));
+        });
+        expect(useCutStore.getState().preview).toBeNull();
+    });
+
+    it('ignores Escape while audio preview is active', () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: AUDIO_READY });
+        render(<CutPreviewPlayer />);
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(useCutStore.getState().preview).toEqual(AUDIO_READY);
+    });
+
+    it('converts audio when native playback errors and marks converted audio failure instead of staying stuck', async () => {
+        useCutStore.setState({ media: AUDIO_MEDIA, preview: AUDIO_READY });
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 2.5, converted: true });
+        render(<CutPreviewPlayer />);
+        await act(async () => {
+            fireEvent.error(screen.getByTestId('cut-preview-audio'));
+        });
+        expect(mock.api.cut.preview).toHaveBeenCalledTimes(1);
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 5, end: 7.5 }, convert: true });
+        expect(screen.getByTestId('cut-preview-audio')).toHaveAttribute('src', 'pullwave-cut://preview/2');
+
+        await act(async () => {
+            fireEvent.error(screen.getByTestId('cut-preview-audio'));
+        });
+        expect(mock.api.cut.preview).toHaveBeenCalledTimes(1);
+        expect(useCutStore.getState().preview).toEqual({
+            ...AUDIO_READY,
+            status: 'failed',
+            url: null,
+            start: 0,
+            end: 2.5,
+            converted: true,
+            error: 'failed'
+        });
     });
 });

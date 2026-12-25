@@ -6,7 +6,7 @@ import { useTranslator } from '../i18n/useTranslator';
 import { useAppStore } from '../store/appStore';
 import { useCutStore, type CutThumbnail } from '../store/cutStore';
 import { ConfirmButton } from './ConfirmButton';
-import { CutPreviewPlayer } from './CutPreviewPlayer';
+import { CutPreviewPlayer, previewFailureKey } from './CutPreviewPlayer';
 import { checkRow, formatClock, problemKey, segmentsToCut } from './cutText';
 import { TextField, ToggleField } from './fields';
 import { LoadingMark } from './LoadingMark';
@@ -109,7 +109,7 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
     const audioFormat = useAppStore((state) => {
         return state.settings.audioFormat;
     });
-    const { media, choosing, chooseError, rows, audioOnly, starting, startError, cancelling, run, thumbnail } = useCutStore(
+    const { media, choosing, chooseError, rows, audioOnly, starting, startError, cancelling, run, thumbnail, audioPreview } = useCutStore(
         useShallow((state) => {
             return {
                 media: state.media,
@@ -121,7 +121,8 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
                 startError: state.startError,
                 cancelling: state.cancelling,
                 run: state.run,
-                thumbnail: state.thumbnail
+                thumbnail: state.thumbnail,
+                audioPreview: state.preview?.mode === 'audio' ? state.preview : null
             };
         })
     );
@@ -158,9 +159,20 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
     const openPreview = useCutStore((state) => {
         return state.openPreview;
     });
+    const closePreview = useCutStore((state) => {
+        return state.closePreview;
+    });
     const clear = useCutStore((state) => {
         return state.clear;
     });
+
+    useEffect(() => {
+        return () => {
+            if (useCutStore.getState().preview?.mode === 'audio') {
+                useCutStore.getState().closePreview();
+            }
+        };
+    }, []);
 
     useEffect(() => {
         if (skipInit) {
@@ -256,6 +268,10 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
                         {rows.map((row, index) => {
                             const checked = checkRow(row, media.durationSeconds);
                             const number = index + 1;
+                            const rowPreview = audioPreview?.rowId === row.id ? audioPreview : null;
+                            const audioActive = rowPreview !== null && rowPreview.status !== 'failed';
+                            const audioBusy = rowPreview !== null && (rowPreview.status === 'loading' || rowPreview.status === 'converting');
+                            const previewLabel = t(audioActive ? 'cut.segment.stop' : 'cut.segment.play', { number });
                             return (
                                 <li key={row.id} className="cut__segment" data-testid="cut-segment">
                                     <TextField
@@ -279,14 +295,19 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
                                     <button
                                         type="button"
                                         className="btn btn--small cut__play"
-                                        disabled={checked.segment === null}
-                                        aria-label={t('cut.segment.play', { number })}
-                                        title={t('cut.segment.play', { number })}
+                                        disabled={!audioActive && checked.segment === null}
+                                        aria-label={previewLabel}
+                                        title={previewLabel}
+                                        aria-busy={audioBusy || undefined}
                                         onClick={() => {
+                                            if (audioActive) {
+                                                closePreview();
+                                                return;
+                                            }
                                             void openPreview(row.id);
                                         }}
                                     >
-                                        ▶
+                                        {audioActive ? '■' : '▶'}
                                     </button>
                                     <span className="cut__length">{checked.segment === null ? '' : t('cut.segment.length', { length: formatClock(checked.segment.end - checked.segment.start) })}</span>
                                     <button
@@ -303,6 +324,16 @@ export function CutPanel({ skipInit = false }: CutPanelProps) {
                                     {checked.problem !== null && (
                                         <p className="field__warning cut__problem" role="alert">
                                             {t(problemKey(checked.problem), { duration: formatClock(media.durationSeconds) })}
+                                        </p>
+                                    )}
+                                    {rowPreview?.status === 'converting' && (
+                                        <div className="cut__problem">
+                                            <LoadingMark label={t('cut.preview.converting')} />
+                                        </div>
+                                    )}
+                                    {rowPreview?.status === 'failed' && (
+                                        <p className="field__warning cut__problem" role="alert">
+                                            {t(previewFailureKey(rowPreview.error))}
                                         </p>
                                     )}
                                 </li>

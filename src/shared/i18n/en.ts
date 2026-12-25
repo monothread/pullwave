@@ -25,6 +25,7 @@ export const en = {
     'cut.clear.message': 'The file is taken out of the cutter and the parts and the options are cleared. The file itself stays where it is.',
     'cut.clear.confirm': 'CLEAR',
     'cut.segment.play': 'Play part {number}',
+    'cut.segment.stop': 'Stop part {number}',
     'cut.preview.title': 'Part {number}: {start} – {end}',
     'cut.preview.loading': 'Opening the part…',
     'cut.preview.converting': 'The player cannot play this format: preparing the part…',

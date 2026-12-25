@@ -427,18 +427,32 @@ test('plays only the part of a video in the player of the app, from its start to
     await expect(page.getByLabel('Start of part 1')).toHaveValue('0:02');
 });
 
-test('plays a part of an audio with its picture over the player', async () => {
+test('plays a part of an audio inline without opening the player modal and stops at the end', async () => {
     await launch(coverSong);
     await choose();
     await expect(page.getByRole('img', { name: 'Picture of the file' })).toBeVisible({ timeout: 20000 });
     await fill(1, '0:05', '0:07');
     await page.getByRole('button', { name: 'Play part 1' }).click();
-    const player = page.getByRole('dialog', { name: 'Part 1: 0:05 – 0:07' });
-    await expect(player).toBeVisible();
-    await expect.poll(async () => { return (await previewState()).poster; }).toMatch(/^pullwave-cut:\/\/thumbnail\/\d+$/);
-    await expect.poll(async () => { return (await previewState()).currentTime; }, { timeout: 10000 }).toBeGreaterThanOrEqual(5);
-    await player.getByRole('button', { name: 'CLOSE' }).click();
-    await expect(player).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const audio = page.getByTestId('cut-preview-audio');
+    await expect(audio).toHaveAttribute('src', /^pullwave-cut:\/\/media\/\d+$/);
+    await expect(audio).toHaveAttribute('hidden', '');
+    await expect(page.getByRole('button', { name: 'Stop part 1' })).toHaveText('■');
+    await expect.poll(async () => {
+        return audio.evaluate((element) => {
+            const media = element as HTMLAudioElement;
+            return media.error === null && media.currentTime >= 5 && media.currentTime < 6.5;
+        });
+    }, { timeout: 2500 }).toBe(true);
+    await expect(audio).toHaveCount(0, { timeout: 6000 });
+    await expect(page.getByRole('button', { name: 'Play part 1' })).toHaveText('▶');
+    expect(existsSync(join(downloads, 'Cover - cuts'))).toBe(false);
+
+    await page.getByRole('button', { name: 'Play part 1' }).click();
+    await expect(page.getByRole('button', { name: 'Stop part 1' })).toBeVisible();
+    await page.getByRole('button', { name: 'Stop part 1' }).click();
+    await expect(audio).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Play part 1' })).toHaveText('▶');
 });
 
 test('makes a part the player cannot play into one it plays, and plays it', async () => {

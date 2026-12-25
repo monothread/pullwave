@@ -27,6 +27,7 @@ export const es: Messages = {
     'cut.clear.message': 'El archivo sale del cortador y se limpian las partes y las opciones. El archivo sigue donde está.',
     'cut.clear.confirm': 'LIMPIAR',
     'cut.segment.play': 'Reproducir la parte {number}',
+    'cut.segment.stop': 'Detener la parte {number}',
     'cut.preview.title': 'Parte {number}: {start} – {end}',
     'cut.preview.loading': 'Abriendo la parte…',
     'cut.preview.converting': 'El reproductor no reproduce este formato: preparando la parte…',

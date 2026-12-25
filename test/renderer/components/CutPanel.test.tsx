@@ -754,6 +754,15 @@ describe('CutPanel clear', () => {
         await user.click(screen.getByRole('button', { name: 'LIMPAR' }));
         expect(screen.getByRole('dialog', { name: 'Limpar o cortador?' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Tocar a parte 1' })).toBeInTheDocument();
+        mock.api.cut.choose.mockResolvedValueOnce({ ok: true, media: AUDIO });
+        await user.click(within(screen.getByRole('dialog', { name: 'Limpar o cortador?' })).getByRole('button', { name: 'LIMPAR' }));
+        await user.click(screen.getByRole('button', { name: 'ESCOLHER ARQUIVO' }));
+        await screen.findByText('Song.mp3');
+        await user.type(screen.getByLabelText('Início do trecho 1'), '0:05');
+        await user.type(screen.getByLabelText('Fim do trecho 1'), '0:07');
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 7, converted: false });
+        await user.click(screen.getByRole('button', { name: 'Tocar a parte 1' }));
+        expect(await screen.findByRole('button', { name: 'Parar a parte 1' })).toHaveAttribute('title', 'Parar a parte 1');
     });
 });
 
@@ -796,5 +805,141 @@ describe('CutPanel play of a part', () => {
         await user.click(screen.getByRole('button', { name: 'Play part 2' }));
         expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 94, end: 103 }, convert: false });
         expect(await screen.findByRole('dialog', { name: 'Part 2: 1:34 – 1:43' })).toBeInTheDocument();
+    });
+
+    it('plays an audio file inline without opening the modal, toggling the button to stop', async () => {
+        const user = userEvent.setup();
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 7, converted: false });
+        render(<CutPanel />);
+        await chooseVideo(user, AUDIO);
+        await fill(user, 1, '0:05', '0:07');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        expect(mock.api.cut.preview).toHaveBeenCalledTimes(1);
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 5, end: 7 }, convert: false });
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        const audio = await screen.findByTestId('cut-preview-audio');
+        expect(audio).toHaveAttribute('src', 'pullwave-cut://media/1');
+        expect(audio).toHaveAttribute('hidden');
+        expect(audio).toHaveAttribute('autoplay');
+        const stop = screen.getByRole('button', { name: 'Stop part 1' });
+        expect(stop).toHaveTextContent('■');
+        expect(stop).toHaveAttribute('title', 'Stop part 1');
+        expect(stop).not.toHaveAttribute('aria-busy');
+        await user.click(stop);
+        expect(screen.queryByTestId('cut-preview-audio')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Play part 1' })).toHaveTextContent('▶');
+    });
+
+    it('shows busy stop button while loading or converting audio and lets the user stop', async () => {
+        const user = userEvent.setup();
+        mock.api.cut.preview.mockReturnValueOnce(
+            new Promise(() => {
+                return undefined;
+            })
+        );
+        render(<CutPanel />);
+        await chooseVideo(user, AUDIO);
+        await fill(user, 1, '0:05', '0:07');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        const loadingStop = screen.getByRole('button', { name: 'Stop part 1' });
+        expect(loadingStop).toHaveAttribute('aria-busy', 'true');
+        expect(loadingStop).toHaveTextContent('■');
+        await user.click(loadingStop);
+        expect(useCutStore.getState().preview).toBeNull();
+
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 7, converted: false });
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        const audio = await screen.findByTestId('cut-preview-audio');
+        mock.api.cut.preview.mockReturnValueOnce(
+            new Promise(() => {
+                return undefined;
+            })
+        );
+        fireEvent.error(audio);
+        expect(await screen.findByRole('status')).toHaveTextContent('The player cannot play this format: preparing the part…');
+        const convertingStop = screen.getByRole('button', { name: 'Stop part 1' });
+        expect(convertingStop).toHaveAttribute('aria-busy', 'true');
+        await user.click(convertingStop);
+        expect(useCutStore.getState().preview).toBeNull();
+    });
+
+    it.each([
+        ['no-file', 'The file is not in the cutter any more.'],
+        ['invalid', 'Check the part: it needs a start and an end inside the file.'],
+        ['no-ffmpeg', 'ffmpeg could not be started to prepare the part.'],
+        ['failed', 'This part could not be played.']
+    ] as const)('shows inline playback failure (%s) for audio files', async (reason, message) => {
+        const user = userEvent.setup();
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: false, reason });
+        render(<CutPanel />);
+        await chooseVideo(user, AUDIO);
+        await fill(user, 1, '0:05', '0:07');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 5, end: 7 }, convert: false });
+        expect(await screen.findByRole('alert')).toHaveTextContent(message);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        const play = screen.getByRole('button', { name: 'Play part 1' });
+        expect(play).toBeEnabled();
+        expect(play).toHaveAttribute('title', 'Play part 1');
+        expect(play).not.toHaveAttribute('aria-busy');
+    });
+
+    it('isolates inline audio state per row and switches cleanly to another row', async () => {
+        const user = userEvent.setup();
+        mock.api.cut.preview
+            .mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 7, converted: false })
+            .mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 10, end: 12, converted: false });
+        render(<CutPanel />);
+        await chooseVideo(user, AUDIO);
+        await user.click(screen.getByRole('button', { name: '+ ADD PART' }));
+        await fill(user, 1, '0:05', '0:07');
+        await fill(user, 2, '0:10', '0:12');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        expect(await screen.findByRole('button', { name: 'Stop part 1' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Play part 2' })).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Play part 2' }));
+        expect(await screen.findByRole('button', { name: 'Stop part 2' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Play part 1' })).toBeInTheDocument();
+        expect(screen.getByTestId('cut-preview-audio')).toHaveAttribute('src', 'pullwave-cut://media/2');
+    });
+
+    it('stops inline audio preview when the panel unmounts without closing modal previews', async () => {
+        const user = userEvent.setup();
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 5, end: 7, converted: false });
+        const audioView = render(<CutPanel />);
+        await chooseVideo(user, AUDIO);
+        await fill(user, 1, '0:05', '0:07');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        await screen.findByTestId('cut-preview-audio');
+        audioView.unmount();
+        expect(useCutStore.getState().preview).toBeNull();
+
+        act(() => {
+            useCutStore.setState(initialCut, true);
+        });
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/2', start: 10, end: 14, converted: false });
+        const videoView = render(<CutPanel />);
+        await chooseVideo(user, VIDEO);
+        await fill(user, 1, '0:10', '0:14');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        await screen.findByRole('dialog', { name: 'Part 1: 0:10 – 0:14' });
+        videoView.unmount();
+        expect(useCutStore.getState().preview?.mode).toBe('player');
+    });
+
+    it('still opens the modal player for a video when only the audio toggle is on', async () => {
+        const user = userEvent.setup();
+        mock.api.cut.preview.mockResolvedValueOnce({ ok: true, url: 'pullwave-cut://media/1', start: 10, end: 14, converted: false });
+        render(<CutPanel />);
+        await chooseVideo(user);
+        await user.click(screen.getByRole('switch', { name: 'Only the audio' }));
+        await fill(user, 1, '0:10', '0:14');
+        await user.click(screen.getByRole('button', { name: 'Play part 1' }));
+        expect(mock.api.cut.preview).toHaveBeenCalledWith({ segment: { start: 10, end: 14 }, convert: false });
+        const dialog = await screen.findByRole('dialog', { name: 'Part 1: 0:10 – 0:14' });
+        expect(within(dialog).getByTestId('cut-preview-video')).toHaveAttribute('src', 'pullwave-cut://media/1');
+        expect(screen.getByRole('button', { name: 'Play part 1' })).toHaveTextContent('▶');
+        expect(screen.queryByTestId('cut-preview-audio')).not.toBeInTheDocument();
     });
 });

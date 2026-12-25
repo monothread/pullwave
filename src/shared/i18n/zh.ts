@@ -27,6 +27,7 @@ export const zh: Messages = {
     'cut.clear.message': '文件将从剪切器中移除，片段和选项会被清空。文件本身保留在原处。',
     'cut.clear.confirm': '清除',
     'cut.segment.play': '播放片段 {number}',
+    'cut.segment.stop': '停止片段 {number}',
     'cut.preview.title': '片段 {number}：{start} – {end}',
     'cut.preview.loading': '正在打开片段…',
     'cut.preview.converting': '播放器无法播放此格式：正在准备片段…',

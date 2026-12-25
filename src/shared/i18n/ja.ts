@@ -27,6 +27,7 @@ export const ja: Messages = {
     'cut.clear.message': 'ファイルをカッターから外し、パートとオプションをクリアします。ファイル自体はそのまま残ります。',
     'cut.clear.confirm': 'クリア',
     'cut.segment.play': 'パート {number} を再生',
+    'cut.segment.stop': 'パート {number} を停止',
     'cut.preview.title': 'パート {number}：{start} – {end}',
     'cut.preview.loading': 'パートを開いています…',
     'cut.preview.converting': 'プレーヤーはこの形式を再生できません：パートを準備しています…',

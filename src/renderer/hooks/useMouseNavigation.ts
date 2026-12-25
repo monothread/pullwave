@@ -3,7 +3,7 @@ import type { MangaListKind } from '@shared/manga';
 import { useAnimeStore, type AnimeBrowseView, type AnimeSelection, type AnimeView } from '../store/animeStore';
 import { useAppStore, type DownloadsView, type Tab, type ToolsMode } from '../store/appStore';
 import { useMangaStore, type MangaBrowseView, type MangaReaderState, type MangaSelection, type MangaView } from '../store/mangaStore';
-import { useCutStore } from '../store/cutStore';
+import { isModalPreview, useCutStore } from '../store/cutStore';
 import { useExplorerStore } from '../store/explorerStore';
 import { activeGroup } from '../components/mangaText';
 import { isBatchingNavigation, onNavigationBatchEnd } from '../navigation/navigationBatch';
@@ -146,7 +146,7 @@ function closePlayers(): boolean {
         return true;
     }
     const { preview, closePreview } = useCutStore.getState();
-    if (preview !== null) {
+    if (isModalPreview(preview)) {
         closePreview();
         return true;
     }
@@ -163,7 +163,7 @@ function isPlayerOpen(): boolean {
     return (
         playing !== null ||
         streaming !== null ||
-        useCutStore.getState().preview !== null ||
+        isModalPreview(useCutStore.getState().preview) ||
         useExplorerStore.getState().playing !== null
     );
 }
