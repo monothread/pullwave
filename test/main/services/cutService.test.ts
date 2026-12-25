@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { CutRun } from '@shared/cut';
 import { LogHub, processLogs } from '@main/services/logHub';
 import { createFakeLogWriter } from '../../helpers/fakeLogWriter';
-import { createFfmpegRunner, CutService, PROGRESS_INTERVAL_MS, type CutServiceDependencies, type FfmpegOutcome, type FfmpegRun, type RunFfmpeg } from '@main/services/cutService';
+import { createFfmpegRunner, createFfprobeRunner, CutService, MAX_PROBE_OUTPUT, PROGRESS_INTERVAL_MS, type CutServiceDependencies, type FfmpegOutcome, type FfmpegRun, type RunFfmpeg, type RunFfprobe } from '@main/services/cutService';
 
 const VIDEO_PROBE = `  Duration: 00:02:30.00, start: 0.000000, bitrate: 1200 kb/s
   Stream #0:0: Video: h264 (High), yuv420p, 1280x720, 30 fps
@@ -128,6 +128,75 @@ describe('CutService probe and choose', () => {
         expect(calls).toHaveLength(1);
     });
 
+    it('uses ffprobe when available to preserve millisecond duration without calling ffmpeg', async () => {
+        const ffprobeCalls: string[][] = [];
+        const ffprobe: RunFfprobe = async (args) => {
+            ffprobeCalls.push(args);
+            return {
+                code: 0,
+                stdout: JSON.stringify({
+                    streams: [{ codec_type: 'audio', disposition: { attached_pic: 0 } }],
+                    format: { duration: '1.234012' }
+                })
+            };
+        };
+        const { service, calls } = setup({ deps: { runFfprobe: () => { return ffprobe; } } });
+        await expect(service.probe('/media/tone.wav')).resolves.toEqual({
+            ok: true,
+            media: { path: '/media/tone.wav', name: 'tone', extension: '.wav', kind: 'audio', durationSeconds: 1.234012 }
+        });
+        expect(ffprobeCalls).toEqual([['-v', 'error', '-show_entries', 'format=duration:stream=codec_type:stream_disposition=attached_pic', '-of', 'json', '-i', '/media/tone.wav']]);
+        expect(calls).toEqual([]);
+    });
+
+    it('uses ffprobe even when ffmpeg is unavailable', async () => {
+        const ffprobe: RunFfprobe = async () => {
+            return {
+                code: 0,
+                stdout: JSON.stringify({
+                    streams: [{ codec_type: 'video', disposition: { attached_pic: 0 } }],
+                    format: { duration: '2.500' }
+                })
+            };
+        };
+        const { service } = setup({ runner: null, deps: { runFfprobe: () => { return ffprobe; } } });
+        await expect(service.probe('/media/clip.mp4')).resolves.toEqual({
+            ok: true,
+            media: { path: '/media/clip.mp4', name: 'clip', extension: '.mp4', kind: 'video', durationSeconds: 2.5 }
+        });
+    });
+
+    it.each([
+        ['non-zero exit code', { code: 1, stdout: '' }],
+        ['spawn failure', { code: null, stdout: '' }],
+        ['unreadable json on exit code 0', { code: 0, stdout: 'not valid json' }]
+    ])('falls back to ffmpeg when ffprobe returns %s', async (_what, result) => {
+        const failingProbe: RunFfprobe = async () => {
+            return result;
+        };
+        const { service, calls } = setup({ probe: AUDIO_PROBE, deps: { runFfprobe: () => { return failingProbe; } } });
+        await expect(service.probe('/media/a.mp3')).resolves.toEqual({
+            ok: true,
+            media: { path: '/media/a.mp3', name: 'a', extension: '.mp3', kind: 'audio', durationSeconds: 60 }
+        });
+        expect(calls).toHaveLength(1);
+    });
+
+    it('falls back to ffmpeg when runFfprobe returns null, and reports no-ffmpeg when both fail', async () => {
+        const { service, calls } = setup({ probe: AUDIO_PROBE, deps: { runFfprobe: () => { return null; } } });
+        await expect(service.probe('/media/a.mp3')).resolves.toEqual({
+            ok: true,
+            media: { path: '/media/a.mp3', name: 'a', extension: '.mp3', kind: 'audio', durationSeconds: 60 }
+        });
+        expect(calls).toHaveLength(1);
+
+        const failingProbe: RunFfprobe = async () => {
+            return { code: 1, stdout: '' };
+        };
+        const noFfmpeg = setup({ runner: null, deps: { runFfprobe: () => { return failingProbe; } } });
+        await expect(noFfmpeg.service.probe('/media/a.mp3')).resolves.toEqual({ ok: false, reason: 'no-ffmpeg' });
+    });
+
     it('does not read anything when the window of the files is closed', async () => {
         const { service, calls } = setup({ chosen: null });
         await expect(service.choose()).resolves.toEqual({ ok: false, reason: 'cancelled' });
@@ -165,6 +234,7 @@ describe('CutService start: what it refuses', () => {
         ['a start before the beginning', [{ start: -1, end: 5 }]],
         ['an end that is not after the start', [{ start: 5, end: 5 }]],
         ['an end before the start', [{ start: 9, end: 5 }]],
+        ['a sub-millisecond duration that rounds to 0 ms', [{ start: 1.0001, end: 1.0004 }]],
         ['an end after the end of the file', [{ start: 140, end: 151 }]],
         ['a start that is not a number', [{ start: '1', end: 5 }]],
         ['a time that is not finite', [{ start: 0, end: Number.POSITIVE_INFINITY }]],
@@ -298,12 +368,21 @@ describe('CutService start: the cut', () => {
         ]);
     });
 
+    it('normalizes sub-millisecond segment bounds before naming output files and invoking ffmpeg', async () => {
+        const { service, cuts } = setup({ probe: AUDIO_PROBE });
+        await service.start({ path: '/music/Song.flac', segments: [{ start: 1.2344, end: 2.3456 }], audioOnly: false });
+        const run = await untilOver(service);
+        expect(run.segments[0]?.segment).toEqual({ start: 1.234, end: 2.346 });
+        expect(run.segments[0]?.outputPath).toBe(join('/downloads', 'Song - cuts', 'Song - 01 (0m01s234ms-0m02s346ms).flac'));
+        expect(cuts()[0]?.args.slice(6, 12)).toEqual(['-ss', '1.234', '-i', '/music/Song.flac', '-t', '1.112']);
+    });
+
     it('keeps the format of an audio file, and does not take the audio-only choice for anything', async () => {
         const { service, cuts } = setup({ probe: AUDIO_PROBE });
         await service.start({ path: '/music/Song.flac', segments: [{ start: 1.5, end: 3 }], audioOnly: true });
         const run = await untilOver(service);
         expect(run.audioOnly).toBe(false);
-        expect(run.segments[0]?.outputPath).toBe(join('/downloads', 'Song - cuts', 'Song - 01 (0m01s-0m03s).flac'));
+        expect(run.segments[0]?.outputPath).toBe(join('/downloads', 'Song - cuts', 'Song - 01 (0m01s500ms-0m03s).flac'));
         expect(cuts()[0]?.args.slice(6, 12)).toEqual(['-ss', '1.5', '-i', '/music/Song.flac', '-t', '1.5']);
         expect(cuts()[0]?.args).toContain('-vn');
     });
@@ -623,5 +702,90 @@ describe('createFfmpegRunner', () => {
         controller.abort();
         const outcome = await createFfmpegRunner(NODE)({ args: ['-e', 'setInterval(() => undefined, 1000)'], signal: controller.signal });
         expect(outcome.code).toBeNull();
+    });
+});
+
+describe('createFfprobeRunner', () => {
+    const NODE = process.execPath;
+
+    it('collects stdout, logs stderr and exit code, and returns the exit code', async () => {
+        const { writer, calls } = createFakeLogWriter();
+        const args = ['-e', "process.stdout.write('{\"ok\":true}'); process.stderr.write('warn\\n'); process.exit(0)"];
+        const outcome = await createFfprobeRunner(NODE, () => { return writer; })(args, new AbortController().signal);
+        expect(outcome).toEqual({ code: 0, stdout: '{"ok":true}' });
+        expect(calls).toEqual([
+            { method: 'command', program: NODE, args },
+            { method: 'line', stream: 'stderr', text: 'warn' },
+            { method: 'exit', code: 0, signal: null }
+        ]);
+    });
+
+    it('preserves json stdout larger than 20 KB without truncating the opening bytes', async () => {
+        const args = ['-e', "process.stdout.write(JSON.stringify({ pad: 'a'.repeat(30000), ok: true }))"];
+        const outcome = await createFfprobeRunner(NODE, () => { return createFakeLogWriter().writer; })(args, new AbortController().signal);
+        expect(outcome.code).toBe(0);
+        expect(JSON.parse(outcome.stdout)).toEqual({ pad: 'a'.repeat(30000), ok: true });
+    });
+
+    it('discards stdout when output exceeds MAX_PROBE_OUTPUT', async () => {
+        const args = ['-e', `process.stdout.write('x'.repeat(${String(MAX_PROBE_OUTPUT + 1024)}))`];
+        const outcome = await createFfprobeRunner(NODE, () => { return createFakeLogWriter().writer; })(args, new AbortController().signal);
+        expect(outcome).toEqual({ code: 0, stdout: '' });
+    });
+
+    it('returns non-zero exit code together with stdout', async () => {
+        const args = ['-e', "process.stdout.write('partial'); process.exit(2)"];
+        const outcome = await createFfprobeRunner(NODE, () => { return createFakeLogWriter().writer; })(args, new AbortController().signal);
+        expect(outcome).toEqual({ code: 2, stdout: 'partial' });
+    });
+
+    it('writes to the ffmpeg app log by default', async () => {
+        const hub = new LogHub({
+            now: () => {
+                return 1;
+            }
+        });
+        const open = vi.spyOn(processLogs, 'open').mockImplementation((source) => {
+            return hub.open(source);
+        });
+        const outcome = await createFfprobeRunner(NODE)(['-e', "process.stderr.write('probe')"], new AbortController().signal);
+        expect(outcome).toEqual({ code: 0, stdout: '' });
+        expect(open).toHaveBeenCalledWith('ffmpeg');
+        expect(hub.snapshot('ffmpeg')).toEqual([
+            { id: 1, at: 1, stream: 'command', text: `${NODE} -e process.stderr.write('probe')` },
+            { id: 2, at: 1, stream: 'stderr', text: 'probe' },
+            { id: 3, at: 1, stream: 'event', text: 'exited with code 0' }
+        ]);
+        open.mockRestore();
+    });
+
+    it('returns null code and logs failure when ffprobe cannot be started', async () => {
+        const { writer, calls } = createFakeLogWriter();
+        const missing = '/nowhere/ffprobe-not-here';
+        const outcome = await createFfprobeRunner(missing, () => { return writer; })(['-version'], new AbortController().signal);
+        expect(outcome).toEqual({ code: null, stdout: '' });
+        expect(calls).toEqual([
+            { method: 'command', program: missing, args: ['-version'] },
+            { method: 'failure', message: `could not start: spawn ${missing} ENOENT` }
+        ]);
+    });
+
+    it('aborts the running ffprobe process when signalled and logs the termination', async () => {
+        const { writer, calls } = createFakeLogWriter();
+        const controller = new AbortController();
+        const running = createFfprobeRunner(NODE, () => { return writer; })(['-e', 'setInterval(() => undefined, 1000)'], controller.signal);
+        setTimeout(() => {
+            controller.abort();
+        }, 100);
+        const outcome = await running;
+        expect(outcome).toEqual({ code: null, stdout: '' });
+        expect(calls.at(-1)).toEqual(process.platform === 'win32' ? { method: 'exit', code: 1, signal: null } : { method: 'exit', code: null, signal: 'SIGTERM' });
+    });
+
+    it('aborts immediately when the signal is already aborted', async () => {
+        const controller = new AbortController();
+        controller.abort();
+        const outcome = await createFfprobeRunner(NODE, () => { return createFakeLogWriter().writer; })(['-e', 'setInterval(() => undefined, 1000)'], controller.signal);
+        expect(outcome).toEqual({ code: null, stdout: '' });
     });
 });

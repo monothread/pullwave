@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { buildCutArgs, clockForName, freePath, mediaOf, outputFormat, parseMediaProbe, parseProgressSeconds, partFileName, safeName } from '@main/services/cutArgs';
+import { buildCutArgs, buildFfprobeArgs, clockForName, freePath, mediaOf, outputFormat, parseFfprobeProbe, parseMediaProbe, parseProgressSeconds, partFileName, safeName } from '@main/services/cutArgs';
 
 const VIDEO_PROBE = `Input #0, matroska,webm, from 'a.mkv':
   Duration: 00:02:30.04, start: 0.000000, bitrate: 1200 kb/s
@@ -36,11 +36,68 @@ describe('parseMediaProbe', () => {
         expect(parseMediaProbe(silent)).toEqual({ durationSeconds: 10, kind: 'video' });
     });
 
-    it('is nothing when ffmpeg did not say how long the file is, or found nothing to play', () => {
+    it('is nothing when ffmpeg did not say how long the file is, gave zero duration, or found nothing to play', () => {
         expect(parseMediaProbe('x.txt: Invalid data found when processing input')).toBeNull();
         expect(parseMediaProbe('  Duration: N/A, bitrate: N/A\n  Stream #0:0: Video: h264')).toBeNull();
+        expect(parseMediaProbe('  Duration: 00:00:00.00, start: 0\n  Stream #0:0: Video: h264')).toBeNull();
         expect(parseMediaProbe('  Duration: 00:00:05.00, start: 0\n  Stream #0:0: Data: bin_data')).toBeNull();
         expect(parseMediaProbe('')).toBeNull();
+    });
+});
+
+describe('buildFfprobeArgs and parseFfprobeProbe', () => {
+    it('asks ffprobe for format duration and stream types with attached_pic disposition as json using -i', () => {
+        expect(buildFfprobeArgs('/media/clip.mp4')).toEqual(['-v', 'error', '-show_entries', 'format=duration:stream=codec_type:stream_disposition=attached_pic', '-of', 'json', '-i', '/media/clip.mp4']);
+    });
+
+    it('reads millisecond precision duration and detects video streams', () => {
+        const json = JSON.stringify({
+            streams: [
+                { codec_type: 'video', disposition: { attached_pic: 0 } },
+                { codec_type: 'audio', disposition: { attached_pic: 0 } }
+            ],
+            format: { duration: '1.567007' }
+        });
+        expect(parseFfprobeProbe(json)).toEqual({ durationSeconds: 1.567007, kind: 'video' });
+    });
+
+    it('ignores attached cover art and null stream entries when deciding whether a file is audio or video', () => {
+        const json = JSON.stringify({
+            streams: [
+                null,
+                { codec_type: 'audio', disposition: { attached_pic: 0 } },
+                { codec_type: 'video', disposition: { attached_pic: 1 } }
+            ],
+            format: { duration: '2.345011' }
+        });
+        expect(parseFfprobeProbe(json)).toEqual({ durationSeconds: 2.345011, kind: 'audio' });
+    });
+
+    it('accepts audio-only streams, numeric duration, and video-only streams', () => {
+        expect(parseFfprobeProbe(JSON.stringify({ streams: [{ codec_type: 'video' }], format: { duration: 4.125 } }))).toEqual({ durationSeconds: 4.125, kind: 'video' });
+        expect(parseFfprobeProbe(JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: '0.001' } }))).toEqual({ durationSeconds: 0.001, kind: 'audio' });
+    });
+
+    it.each([
+        ['invalid json', 'not json'],
+        ['null json', 'null'],
+        ['primitive json', '123'],
+        ['array json', '[]'],
+        ['missing format', JSON.stringify({ streams: [{ codec_type: 'audio' }] })],
+        ['N/A duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: 'N/A' } })],
+        ['Infinity duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: 'Infinity' } })],
+        ['null duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: null } })],
+        ['boolean duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: true } })],
+        ['zero duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: '0' } })],
+        ['sub-millisecond duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: '0.0004' } })],
+        ['negative duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: -1 } })],
+        ['object duration', JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: {} } })],
+        ['non-array streams', JSON.stringify({ streams: 'bad', format: { duration: '5.0' } })],
+        ['only attached picture', JSON.stringify({ streams: [{ codec_type: 'video', disposition: { attached_pic: 1 } }], format: { duration: '5.0' } })],
+        ['no playable streams', JSON.stringify({ streams: [{ codec_type: 'data' }], format: { duration: '5.0' } })],
+        ['missing streams', JSON.stringify({ format: { duration: '5.0' } })]
+    ])('returns null for %s', (_what, stdout) => {
+        expect(parseFfprobeProbe(stdout)).toBeNull();
     });
 });
 
@@ -151,6 +208,29 @@ describe('buildCutArgs', () => {
         expect(buildCutArgs({ ...base, threads: 0 }).at(-2)).toBe('1');
         expect(buildCutArgs({ ...base, threads: 2.9 }).at(-2)).toBe('2');
     });
+
+    it('formats millisecond start and duration without scientific notation', () => {
+        expect(
+            buildCutArgs({
+                input: '/in/a.wav',
+                output: '/out/a.wav',
+                start: 0.0001,
+                end: 0.0011,
+                format: { extension: '.wav', dropVideo: true, codecArgs: ['-c:a', 'pcm_s16le'] },
+                threads: 2
+            })
+        ).toEqual(['-hide_banner', '-nostdin', '-n', '-v', 'error', '-stats', '-ss', '0', '-i', '/in/a.wav', '-t', '0.001', '-vn', '-c:a', 'pcm_s16le', '-threads', '2', '/out/a.wav']);
+        expect(
+            buildCutArgs({
+                input: '/in/a.wav',
+                output: '/out/a.wav',
+                start: 0.0006,
+                end: 0.0026,
+                format: { extension: '.wav', dropVideo: true, codecArgs: ['-c:a', 'pcm_s16le'] },
+                threads: 2
+            })
+        ).toEqual(['-hide_banner', '-nostdin', '-n', '-v', 'error', '-stats', '-ss', '0.001', '-i', '/in/a.wav', '-t', '0.002', '-vn', '-c:a', 'pcm_s16le', '-threads', '2', '/out/a.wav']);
+    });
 });
 
 describe('clockForName', () => {
@@ -158,9 +238,13 @@ describe('clockForName', () => {
         [0, '0m00s'],
         [5, '0m05s'],
         [65, '1m05s'],
-        [599.9, '9m59s'],
+        [8.5, '0m08s500ms'],
+        [1.005, '0m01s005ms'],
+        [599.9, '9m59s900ms'],
+        [59.9996, '1m00s'],
         [3600, '1h00m00s'],
-        [3725, '1h02m05s']
+        [3725, '1h02m05s'],
+        [3725.25, '1h02m05s250ms']
     ])('writes %s seconds as %s', (seconds, expected) => {
         expect(clockForName(seconds)).toBe(expected);
     });
@@ -169,7 +253,7 @@ describe('clockForName', () => {
 describe('partFileName', () => {
     it('writes the number with two digits and the times of the part', () => {
         expect(partFileName('Talk', 0, 3, 10, 14, '.mp4')).toBe('Talk - 01 (0m10s-0m14s).mp4');
-        expect(partFileName('Talk', 1, 3, 94, 103, '.mp4')).toBe('Talk - 02 (1m34s-1m43s).mp4');
+        expect(partFileName('Talk', 1, 3, 94.125, 103.5, '.mp4')).toBe('Talk - 02 (1m34s125ms-1m43s500ms).mp4');
     });
 
     it('widens the number when there are a hundred parts or more', () => {

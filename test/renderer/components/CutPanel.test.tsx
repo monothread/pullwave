@@ -122,8 +122,8 @@ describe('CutPanel with a file', () => {
         expect(screen.getByText('Length: 2:30')).toBeInTheDocument();
         expect(screen.getByText('Parts to keep')).toBeInTheDocument();
         expect(screen.getAllByTestId('cut-segment')).toHaveLength(1);
-        expect(screen.getByLabelText('Start of part 1')).toHaveAttribute('placeholder', 'm:ss');
-        expect(screen.getByLabelText('End of part 1')).toHaveAttribute('placeholder', 'm:ss');
+        expect(screen.getByLabelText('Start of part 1')).toHaveAttribute('placeholder', 'm:ss.mmm');
+        expect(screen.getByLabelText('End of part 1')).toHaveAttribute('placeholder', 'm:ss.mmm');
         expect(screen.getByText('Saved in /downloads/Talk - cuts')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'CUT' })).toBeDisabled();
     });
@@ -176,9 +176,10 @@ describe('CutPanel with a file', () => {
     });
 
     it.each([
-        ['abc', '0:14', 'The start of the part is not a time (write it as m:ss or h:mm:ss).'],
-        ['0:10', 'x', 'The end of the part is not a time (write it as m:ss or h:mm:ss).'],
+        ['abc', '0:14', 'The start of the part is not a time (write it as m:ss, m:ss.mmm, h:mm:ss or h:mm:ss.mmm).'],
+        ['0:10', 'x', 'The end of the part is not a time (write it as m:ss, m:ss.mmm, h:mm:ss or h:mm:ss.mmm).'],
         ['0:20', '0:10', 'The end has to be after the start.'],
+        ['0:01.0001', '0:01.0004', 'The end has to be after the start.'],
         ['0:10', '2:31', 'The end is after the end of the file (2:30).']
     ])('says what is wrong with a part (%s to %s), and does not let it be cut', async (start, end, text) => {
         const user = userEvent.setup();
@@ -213,9 +214,21 @@ describe('CutPanel with a file', () => {
         await chooseVideo(user);
         await user.click(screen.getByRole('button', { name: '+ ADD PART' }));
         await fill(user, 1, '0:10', '0:14');
+        expect(screen.getByText('Length 0:04')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'CUT' })).toBeEnabled();
         await user.click(screen.getByRole('button', { name: 'CUT' }));
         expect(mock.api.cut.start).toHaveBeenCalledWith({ path: '/media/Talk.mp4', segments: [{ start: 10, end: 14 }], audioOnly: false });
+    });
+
+    it('lets a millisecond cut be made and shows its millisecond length', async () => {
+        const user = userEvent.setup();
+        render(<CutPanel />);
+        await chooseVideo(user);
+        await fill(user, 1, '0:10.125', '0:14.500');
+        expect(screen.getByText('Length 0:04.375')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'CUT' })).toBeEnabled();
+        await user.click(screen.getByRole('button', { name: 'CUT' }));
+        expect(mock.api.cut.start).toHaveBeenCalledWith({ path: '/media/Talk.mp4', segments: [{ start: 10.125, end: 14.5 }], audioOnly: false });
     });
 
     it('asks for audio only when the choice is on', async () => {

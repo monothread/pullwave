@@ -1,12 +1,11 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { CUT_MEDIA_SCHEME, type CutMedia, type CutMediaRoute, type CutPreviewRequest, type CutPreviewResponse, type CutSegment } from '@shared/cut';
+import { CUT_MEDIA_SCHEME, formatMillisecondsArg, isValidCutSegment, normalizeCutSegment, segmentDurationMs, toMilliseconds, type CutMedia, type CutMediaRoute, type CutPreviewRequest, type CutPreviewResponse, type CutSegment } from '@shared/cut';
 import type { RunFfmpeg } from './cutService';
 import { serveFile, type MediaFileSystem } from './mediaProtocol';
 
 export const THUMBNAIL_WIDTH = 320;
 export const THUMBNAIL_AT = 0.1;
-const END_MARGIN_SECONDS = 0.5;
 
 export interface CutPreviewDependencies {
     runFfmpeg: () => RunFfmpeg | null;
@@ -47,17 +46,13 @@ export function buildThumbnailArgs(media: CutMedia, output: string): string[] {
 }
 
 export function buildPreviewArgs(media: CutMedia, segment: CutSegment, output: string): string[] {
-    const length = String(Number((segment.end - segment.start).toFixed(3)));
+    const startMs = toMilliseconds(segment.start);
+    const durationMs = segmentDurationMs(segment);
     const codecs =
         media.kind === 'video'
             ? ['-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart']
             : ['-vn', '-map', '0:a:0', '-c:a', 'aac', '-b:a', '192k'];
-    return ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-ss', String(segment.start), '-i', media.path, '-t', length, ...codecs, output];
-}
-
-function validSegment(segment: unknown, duration: number): segment is CutSegment {
-    const { start, end } = (segment ?? {}) as Partial<CutSegment>;
-    return typeof start === 'number' && typeof end === 'number' && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start && end <= duration + END_MARGIN_SECONDS;
+    return ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-ss', formatMillisecondsArg(startMs), '-i', media.path, '-t', formatMillisecondsArg(durationMs), ...codecs, output];
 }
 
 export class CutPreview {
@@ -102,13 +97,14 @@ export class CutPreview {
             return { ok: false, reason: 'no-file' };
         }
         const segment = request?.segment;
-        if (!validSegment(segment, chosen.media.durationSeconds)) {
+        if (!isValidCutSegment(segment, chosen.media.durationSeconds)) {
             return { ok: false, reason: 'invalid' };
         }
+        const normalized = normalizeCutSegment(segment);
         if (request.convert !== true) {
-            return { ok: true, url: cutMediaUrl('media', chosen.token), start: segment.start, end: segment.end, converted: false };
+            return { ok: true, url: cutMediaUrl('media', chosen.token), start: normalized.start, end: normalized.end, converted: false };
         }
-        return this.convert(chosen, segment);
+        return this.convert(chosen, normalized);
     }
 
     dispose(): void {
@@ -155,8 +151,9 @@ export class CutPreview {
         if (outcome.code !== 0) {
             return { ok: false, reason: 'failed' };
         }
+        const durationMs = segmentDurationMs(segment);
         this.files.set(`preview/${String(id)}`, output);
-        return { ok: true, url: cutMediaUrl('preview', id), start: 0, end: Number((segment.end - segment.start).toFixed(3)), converted: true };
+        return { ok: true, url: cutMediaUrl('preview', id), start: 0, end: durationMs / 1000, converted: true };
     }
 
     private take(): number {

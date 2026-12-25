@@ -17,10 +17,15 @@ export function mediaTimeOf(rangeTime: number, range: PlaybackRange): number {
     return range.start + Math.min(rangeLength(range), Math.max(0, rangeTime));
 }
 
+export function rangeEndMargin(range: PlaybackRange): number {
+    return Math.min(RANGE_END_MARGIN, rangeLength(range) / 10);
+}
+
 export function atRangeEnd(currentTime: number, range: PlaybackRange): boolean {
-    return currentTime >= range.end - RANGE_END_MARGIN;
+    return currentTime >= range.end - rangeEndMargin(range);
 }
 
 export function outsideRange(currentTime: number, range: PlaybackRange): boolean {
-    return currentTime < range.start - RANGE_END_MARGIN || atRangeEnd(currentTime, range);
+    const margin = rangeEndMargin(range);
+    return currentTime < range.start - margin || currentTime >= range.end - margin;
 }

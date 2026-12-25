@@ -21,7 +21,7 @@ import { registerExplorerHandlers } from './ipc/registerExplorerHandlers';
 import { registerProgramHandlers } from './ipc/registerProgramHandlers';
 import { ConvertService } from './services/convertService';
 import { CutPreview, createCutMediaHandler } from './services/cutPreview';
-import { CutService, createFfmpegRunner } from './services/cutService';
+import { CutService, createFfmpegRunner, createFfprobeRunner } from './services/cutService';
 import { MergeService } from './services/mergeService';
 import { ExplorerService, createExplorerMediaHandler } from './services/explorerService';
 import { ExplorerThumbnails } from './services/explorerThumbnails';
@@ -744,6 +744,10 @@ function bootstrap(): BootstrapResult {
     const cutter = new CutService({
         runFfmpeg: () => {
             return createFfmpegRunner(resolver.ffmpeg(settingsStore.get()).path);
+        },
+        runFfprobe: () => {
+            const path = resolver.ffprobe(settingsStore.get()).path;
+            return path.length > 0 ? createFfprobeRunner(path) : null;
         },
         chooseFile: async () => {
             if (process.env.PULLWAVE_CUT_FILE) {

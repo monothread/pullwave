@@ -2,12 +2,12 @@ import { spawn } from 'node:child_process';
 import { constants as osConstants, cpus, setPriority } from 'node:os';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAX_CUT_SEGMENTS, type CutChooseResponse, type CutMedia, type CutRequest, type CutRun, type CutSegment, type CutSegmentState, type CutStartResponse } from '@shared/cut';
+import { MAX_CUT_SEGMENTS, isValidCutSegment, normalizeCutSegment, segmentDurationMs, type CutChooseResponse, type CutMedia, type CutRequest, type CutRun, type CutSegment, type CutSegmentState, type CutStartResponse } from '@shared/cut';
 import type { AudioFormat } from '@shared/types';
 import { openFfmpegLog } from './ffmpegExec';
 import type { LogWriter } from './logHub';
 import { createLogFeed, isFfmpegStatsLine } from './logFeed';
-import { buildCutArgs, freePath, mediaOf, outputFormat, parseMediaProbe, parseProgressSeconds, partFileName, safeName } from './cutArgs';
+import { buildCutArgs, buildFfprobeArgs, freePath, mediaOf, outputFormat, parseFfprobeProbe, parseMediaProbe, parseProgressSeconds, partFileName, safeName } from './cutArgs';
 
 export interface FfmpegOutcome {
     code: number | null;
@@ -23,6 +23,7 @@ export interface FfmpegRun {
 export type RunFfmpeg = (run: FfmpegRun) => Promise<FfmpegOutcome>;
 
 const MAX_OUTPUT = 20_000;
+export const MAX_PROBE_OUTPUT = 2 * 1024 * 1024;
 export const PROGRESS_INTERVAL_MS = 250;
 
 export function createFfmpegRunner(binary: string, openLog: () => LogWriter = openFfmpegLog): RunFfmpeg {
@@ -75,8 +76,70 @@ export function createFfmpegRunner(binary: string, openLog: () => LogWriter = op
     };
 }
 
+export interface FfprobeOutcome {
+    code: number | null;
+    stdout: string;
+}
+
+export type RunFfprobe = (args: string[], signal: AbortSignal) => Promise<FfprobeOutcome>;
+
+export function createFfprobeRunner(binary: string, openLog: () => LogWriter = openFfmpegLog): RunFfprobe {
+    return (args, signal) => {
+        return new Promise((resolve) => {
+            const log = openLog();
+            log.command(binary, args);
+            const child = spawn(binary, args, { windowsHide: true });
+            const feed = createLogFeed(log, 'stderr', isFfmpegStatsLine);
+            const stdoutChunks: Buffer[] = [];
+            let stdoutBytes = 0;
+            let stdoutOverflow = false;
+            let ended = false;
+            const onAbort = (): void => {
+                child.kill();
+            };
+            if (signal.aborted) {
+                onAbort();
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+            child.stdout.on('data', (chunk: Buffer) => {
+                if (stdoutOverflow) {
+                    return;
+                }
+                stdoutBytes += chunk.length;
+                if (stdoutBytes > MAX_PROBE_OUTPUT) {
+                    stdoutOverflow = true;
+                    stdoutChunks.length = 0;
+                    return;
+                }
+                stdoutChunks.push(chunk);
+            });
+            child.stderr.on('data', (chunk: Buffer) => {
+                feed.push(chunk.toString('utf-8'));
+            });
+            child.on('error', (error) => {
+                signal.removeEventListener('abort', onAbort);
+                if (!ended) {
+                    ended = true;
+                    log.failure(`could not start: ${error.message}`);
+                }
+                resolve({ code: null, stdout: '' });
+            });
+            child.on('close', (code, closeSignal) => {
+                signal.removeEventListener('abort', onAbort);
+                if (!ended) {
+                    ended = true;
+                    feed.flush();
+                    log.exit(code, closeSignal);
+                }
+                resolve({ code, stdout: stdoutOverflow ? '' : Buffer.concat(stdoutChunks).toString('utf-8') });
+            });
+        });
+    };
+}
+
 export interface CutServiceDependencies {
     runFfmpeg: () => RunFfmpeg | null;
+    runFfprobe?: () => RunFfprobe | null;
     chooseFile: () => Promise<string | null>;
     outputRoot: () => string;
     audioFormat: () => AudioFormat;
@@ -109,8 +172,7 @@ function validSegments(segments: unknown, durationSeconds: number): segments is 
         segments.length > 0 &&
         segments.length <= MAX_CUT_SEGMENTS &&
         segments.every((segment: unknown) => {
-            const { start, end } = (segment ?? {}) as Partial<CutSegment>;
-            return typeof start === 'number' && typeof end === 'number' && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start && end <= durationSeconds + 0.5;
+            return isValidCutSegment(segment, durationSeconds);
         })
     );
 }
@@ -126,7 +188,24 @@ export class CutService {
         return this.run;
     }
 
+    private async probeWithFfprobe(path: string): Promise<CutMedia | null> {
+        const runFfprobe = this.deps.runFfprobe?.() ?? null;
+        if (runFfprobe === null) {
+            return null;
+        }
+        const probeOutcome = await runFfprobe(buildFfprobeArgs(path), new AbortController().signal);
+        if (probeOutcome.code !== 0) {
+            return null;
+        }
+        const probed = parseFfprobeProbe(probeOutcome.stdout);
+        return probed === null ? null : mediaOf(path, probed);
+    }
+
     async probe(path: string): Promise<CutChooseResponse> {
+        const probed = await this.probeWithFfprobe(path);
+        if (probed !== null) {
+            return { ok: true, media: probed };
+        }
         const runFfmpeg = this.deps.runFfmpeg();
         if (runFfmpeg === null) {
             return { ok: false, reason: 'no-ffmpeg' };
@@ -180,7 +259,7 @@ export class CutService {
             audioOnly,
             status: 'running',
             segments: request.segments.map((segment): CutSegmentState => {
-                return { segment: { start: segment.start, end: segment.end }, status: 'waiting', percent: 0, outputPath: null, error: null };
+                return { segment: normalizeCutSegment(segment), status: 'waiting', percent: 0, outputPath: null, error: null };
             })
         };
         this.nextId += 1;
@@ -232,7 +311,7 @@ export class CutService {
     }
 
     private async cutOne(state: CutSegmentState, command: Parameters<typeof buildCutArgs>[0], signal: AbortSignal, runFfmpeg: RunFfmpeg): Promise<void> {
-        const length = command.end - command.start;
+        const length = segmentDurationMs(command) / 1000;
         const now = this.deps.now ?? Date.now;
         let lastSent = 0;
         const outcome = await runFfmpeg({

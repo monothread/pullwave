@@ -66,9 +66,17 @@ describe('CutPreviewPlayer', () => {
         expect(video).not.toHaveAttribute('poster');
         const seek = within(player()).getByRole('slider', { name: 'Seek' });
         expect(seek).toHaveAttribute('max', '9');
-        expect(within(player()).getByText('0:09')).toBeInTheDocument();
+        expect(within(player()).getByText('0:09.000')).toBeInTheDocument();
         expect(within(player()).getByRole('button', { name: 'Play' })).toBeInTheDocument();
         expect(within(player()).queryByText('PREVIEW')).not.toBeInTheDocument();
+    });
+
+    it('shows non-zero millisecond bounds and duration in the preview player', () => {
+        open({ number: 1, segment: { start: 1.25, end: 2.875 }, start: 1.25, end: 2.875 });
+        render(<CutPreviewPlayer />);
+        const dialog = screen.getByRole('dialog', { name: 'Part 1: 0:01.25 – 0:02.875' });
+        expect(within(dialog).getByRole('slider', { name: 'Seek' })).toHaveAttribute('max', '1.625');
+        expect(within(dialog).getByText('0:01.625')).toBeInTheDocument();
     });
 
     it('shows the picture of the file over the player while an audio plays', () => {

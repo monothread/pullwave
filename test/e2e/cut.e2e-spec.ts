@@ -12,7 +12,8 @@ const ROOT = resolve(__dirname, '../..');
 const ELECTRON_PATH = createRequire(__filename)('electron') as unknown as string;
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const FFMPEG = join(ROOT, 'resources', 'bin', `ffmpeg${EXE}`);
-const HAS_FFMPEG = existsSync(FFMPEG);
+const FFPROBE = join(ROOT, 'resources', 'bin', `ffprobe${EXE}`);
+const HAS_FFMPEG = existsSync(FFMPEG) && existsSync(FFPROBE);
 
 let workDir: string;
 let app: ElectronApplication;
@@ -79,7 +80,7 @@ async function fill(number: number, start: string, end: string): Promise<void> {
     await page.getByLabel(`End of part ${number}`).fill(end);
 }
 
-test.skip(!HAS_FFMPEG, 'needs the real ffmpeg of resources/bin (node scripts/fetch-binaries.mjs)');
+test.skip(!HAS_FFMPEG, 'needs the real ffmpeg and ffprobe of resources/bin (node scripts/fetch-binaries.mjs)');
 
 test.beforeAll(() => {
     workDir = mkdtempSync(join(tmpdir(), 'pullwave-cut-e2e-'));
@@ -129,9 +130,9 @@ test('cuts a video into the parts that were marked, each one a video of the same
     await expect(page.getByText('Done: 2 file(s) saved.')).toBeVisible({ timeout: 60000 });
     await expect(page.getByTestId('cut-part').getByText('DONE')).toHaveCount(2);
     const folder = join(downloads, 'Talk - cuts');
-    expect(readdirSync(folder).sort()).toEqual(['Talk - 01 (0m01s-0m03s).mp4', 'Talk - 02 (0m05s-0m08s).mp4']);
+    expect(readdirSync(folder).sort()).toEqual(['Talk - 01 (0m01s-0m03s).mp4', 'Talk - 02 (0m05s-0m08s500ms).mp4']);
     const first = probe(join(folder, 'Talk - 01 (0m01s-0m03s).mp4'));
-    const second = probe(join(folder, 'Talk - 02 (0m05s-0m08s).mp4'));
+    const second = probe(join(folder, 'Talk - 02 (0m05s-0m08s500ms).mp4'));
     expect(first.hasVideo && first.hasAudio).toBe(true);
     expect(second.hasVideo && second.hasAudio).toBe(true);
     expect(first.seconds).toBeGreaterThan(1.8);
@@ -177,6 +178,27 @@ test('cuts an audio file into audio files of the same format, without the choice
     expect(probe(join(folder, 'Song - 02 (0m10s-0m12s).mp3')).seconds).toBeLessThan(2.4);
 });
 
+test('cuts an audio file to millisecond precision and includes milliseconds in the output name', async () => {
+    await launch(song);
+    await choose();
+    await fill(1, '0:01.250', '0:01.750');
+    await expect(page.getByText('Length 0:00.5')).toBeVisible();
+    await cutButton().click();
+
+    await expect(page.getByText('Done: 1 file(s) saved.')).toBeVisible({ timeout: 60000 });
+    await expect(page.getByTestId('cut-part').getByText('Part 1: 0:01.25 – 0:01.75')).toBeVisible();
+    await expect(page.getByTestId('cut-part').getByText('DONE')).toHaveCount(1);
+    const folder = join(downloads, 'Song - cuts');
+    const outputFile = join(folder, 'Song - 01 (0m01s250ms-0m01s750ms).mp3');
+    expect(readdirSync(folder)).toEqual(['Song - 01 (0m01s250ms-0m01s750ms).mp3']);
+    const info = probe(outputFile);
+    expect(info.hasAudio).toBe(true);
+    expect(info.hasVideo).toBe(false);
+    const duration = execFileSync(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', outputFile]).toString().trim();
+    expect(Number(duration)).toBeGreaterThan(0.45);
+    expect(Number(duration)).toBeLessThan(0.58);
+});
+
 test('does not write over the files of an earlier cut: the next free name is used', async () => {
     await launch(video);
     await choose();
@@ -198,7 +220,7 @@ test('says what is wrong with a part before the cut, and does not make it', asyn
     await fill(1, '0:08', '0:30');
     await expect(page.getByRole('alert')).toHaveText('The end is after the end of the file (0:12).');
     await fill(1, 'abc', '0:03');
-    await expect(page.getByRole('alert')).toHaveText('The start of the part is not a time (write it as m:ss or h:mm:ss).');
+    await expect(page.getByRole('alert')).toHaveText('The start of the part is not a time (write it as m:ss, m:ss.mmm, h:mm:ss or h:mm:ss.mmm).');
     expect(existsSync(join(downloads, 'Talk - cuts'))).toBe(false);
 });
 
@@ -386,9 +408,13 @@ test('plays only the part of a video in the player of the app, from its start to
     await expect(player).toBeVisible();
     await expect(player.getByRole('button', { name: 'CLOSE' })).toBeFocused();
     await expect(player.getByRole('slider', { name: 'Seek' })).toHaveAttribute('max', '2');
+    await expect(player.getByText('0:02.000')).toBeVisible();
     await expect.poll(async () => { return (await previewState()).src; }).toMatch(/^pullwave-cut:\/\/media\/\d+$/);
     await expect.poll(async () => { return (await previewState()).currentTime; }, { timeout: 10000 }).toBeGreaterThanOrEqual(2);
-    await expect.poll(async () => { return previewState(); }, { timeout: 15000 }).toMatchObject({ paused: true, error: false });
+    await expect.poll(async () => {
+        const state = await previewState();
+        return state.paused && !state.error && state.currentTime >= 3.9;
+    }, { timeout: 15000 }).toBe(true);
     const ended = await previewState();
     expect(ended.currentTime).toBeGreaterThanOrEqual(3.9);
     expect(ended.currentTime).toBeLessThanOrEqual(4.1);

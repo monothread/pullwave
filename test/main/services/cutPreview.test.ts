@@ -126,6 +126,15 @@ describe('buildPreviewArgs', () => {
             '/out/p.m4a'
         ]);
     });
+
+    it('rounds sub-millisecond start and end before formatting preview args', () => {
+        expect(buildPreviewArgs(AUDIO, { start: 0.0001, end: 0.0011 }, '/out/p.m4a')).toEqual([
+            '-hide_banner', '-nostdin', '-y', '-v', 'error',
+            '-ss', '0', '-i', '/music/song.flac', '-t', '0.001',
+            '-vn', '-map', '0:a:0', '-c:a', 'aac', '-b:a', '192k',
+            '/out/p.m4a'
+        ]);
+    });
 });
 
 describe('CutPreview', () => {
@@ -246,6 +255,7 @@ describe('CutPreview', () => {
             ['an end that is not finite', { segment: { start: 1, end: Infinity }, convert: false }],
             ['a start before the file', { segment: { start: -1, end: 5 }, convert: false }],
             ['an end before the start', { segment: { start: 5, end: 5 }, convert: false }],
+            ['a sub-millisecond duration that rounds to 0 ms', { segment: { start: 1.0001, end: 1.0004 }, convert: false }],
             ['an end after the file', { segment: { start: 5, end: 120.6 }, convert: false }]
         ])('rejects %s', async (_what, request) => {
             const { preview, runFfmpeg } = setup();
@@ -267,6 +277,13 @@ describe('CutPreview', () => {
             expect(runFfmpeg).not.toHaveBeenCalled();
         });
 
+        it('normalizes millisecond precision when previewing directly', async () => {
+            const { preview, runFfmpeg } = setup();
+            preview.select(VIDEO);
+            await expect(preview.preview({ segment: { start: 1.2344, end: 2.3456 }, convert: false })).resolves.toEqual({ ok: true, url: 'pullwave-cut://media/1', start: 1.234, end: 2.346, converted: false });
+            expect(runFfmpeg).not.toHaveBeenCalled();
+        });
+
         it('makes the part of a video into a file the player plays, which plays from its start', async () => {
             const { preview, runs, makeDirectory } = setup();
             preview.select(VIDEO);
@@ -281,6 +298,13 @@ describe('CutPreview', () => {
             preview.select(AUDIO);
             await expect(preview.preview(CONVERT)).resolves.toEqual({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 15.5, converted: true });
             expect(runs[0]?.args).toEqual(buildPreviewArgs(AUDIO, SEGMENT, join(DIRECTORY, 'preview-2.m4a')));
+        });
+
+        it('normalizes sub-millisecond bounds when converting a preview', async () => {
+            const { preview, runs } = setup();
+            preview.select(VIDEO);
+            await expect(preview.preview({ segment: { start: 1.2344, end: 2.3456 }, convert: true })).resolves.toEqual({ ok: true, url: 'pullwave-cut://preview/2', start: 0, end: 1.112, converted: true });
+            expect(runs[0]?.args.slice(5, 11)).toEqual(['-ss', '1.234', '-i', '/videos/clip.mkv', '-t', '1.112']);
         });
 
         it('says ffmpeg is missing when it cannot be found', async () => {

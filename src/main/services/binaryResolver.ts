@@ -1,4 +1,4 @@
-import { delimiter, dirname } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import type { ProgramId } from '@shared/tools';
 import type { BinarySource, Settings } from '@shared/types';
 
@@ -22,8 +22,8 @@ export interface ResolvedBinary {
 export class BinaryResolver {
     constructor(private readonly programs: InstalledPrograms) {}
 
-    private installed(id: ProgramId): ResolvedBinary {
-        return { path: this.programs.pathOf(id) ?? this.programs.expectedPathOf(id) ?? '', source: 'installed' };
+    private installed(id: ProgramId, relativePath?: string): ResolvedBinary {
+        return { path: this.programs.pathOf(id, relativePath) ?? this.programs.expectedPathOf(id, relativePath) ?? '', source: 'installed' };
     }
 
     ytdlp(settings: Settings): ResolvedBinary {
@@ -32,6 +32,14 @@ export class BinaryResolver {
 
     ffmpeg(settings: Settings): ResolvedBinary {
         return settings.ffmpegPath.length > 0 ? { path: settings.ffmpegPath, source: 'custom' } : this.installed('ffmpeg');
+    }
+
+    ffprobe(settings: Settings): ResolvedBinary {
+        const probeName = executableName('ffprobe');
+        if (settings.ffmpegPath.length > 0) {
+            return { path: join(dirname(settings.ffmpegPath), probeName), source: 'custom' };
+        }
+        return this.installed('ffmpeg', join('bin', probeName));
     }
 
     ffmpegLocation(settings: Settings): string | null {

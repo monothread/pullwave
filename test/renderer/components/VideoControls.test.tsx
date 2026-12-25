@@ -6,7 +6,7 @@ import { openedPlayerSettings } from '../../helpers/playerSettings';
 import { fakeCue, fakeTextTrackList, type FakeTextTrack } from '../../helpers/textTracks';
 import type { PlaybackRange } from '@renderer/components/playbackRange';
 import type { SubtitleManagerSetting } from '@renderer/components/PlayerSettings';
-import { VideoControls, formatClock, type SubtitleOption } from '@renderer/components/VideoControls';
+import { VideoControls, formatClock, formatClockWithMilliseconds, type SubtitleOption } from '@renderer/components/VideoControls';
 import type { SeekPreviewSource } from '@renderer/components/seekPreview';
 
 const seekPreview = vi.hoisted(() => {
@@ -109,6 +109,58 @@ describe('formatClock', () => {
         [-4, '0:00']
     ])('formats %s as %s', (seconds, expected) => {
         expect(formatClock(seconds)).toBe(expected);
+    });
+});
+
+describe('formatClockWithMilliseconds', () => {
+    it.each([
+        [0, '0:00.000'],
+        [0.005, '0:00.005'],
+        [5.25, '0:05.250'],
+        [65.123, '1:05.123'],
+        [59.9996, '1:00.000'],
+        [3600, '1:00:00.000'],
+        [3725.9, '1:02:05.900'],
+        [Number.NaN, '0:00.000'],
+        [Number.POSITIVE_INFINITY, '0:00.000'],
+        [Number.NEGATIVE_INFINITY, '0:00.000'],
+        [-0.001, '0:00.000'],
+        [-4, '0:00.000']
+    ])('formats %s as %s', (seconds, expected) => {
+        expect(formatClockWithMilliseconds(seconds)).toBe(expected);
+    });
+});
+
+describe('VideoControls millisecond precision', () => {
+    it('shows milliseconds on current time, duration and hover tooltip when precision is milliseconds', () => {
+        const video = document.createElement('video');
+        Object.defineProperty(video, 'duration', { value: 120, configurable: true });
+        Object.defineProperty(video, 'currentTime', { value: 1.234, configurable: true, writable: true });
+        const ref = { current: video };
+        render(<VideoControls video={ref} subtitles={[]} selectedSubtitle={null} onSelectSubtitle={vi.fn()} range={{ start: 1, end: 2.5 }} precision="milliseconds" />);
+        expect(screen.getByText('0:00.234')).toBeInTheDocument();
+        expect(screen.getByText('0:01.500')).toBeInTheDocument();
+        const slider = screen.getByRole('slider', { name: 'Seek' });
+        slider.getBoundingClientRect = () => {
+            return { left: 0, right: 100, width: 100, top: 0, bottom: 10, height: 10, x: 0, y: 0, toJSON: () => { return {}; } };
+        };
+        fireEvent.mouseMove(slider, { clientX: 50 });
+        expect(screen.getByRole('tooltip')).toHaveTextContent('0:00.750');
+        act(() => {
+            video.currentTime = 1.875;
+            fireEvent.timeUpdate(video);
+        });
+        expect(screen.getByText('0:00.875')).toBeInTheDocument();
+    });
+
+    it('shows milliseconds without a range when precision is milliseconds', () => {
+        const video = document.createElement('video');
+        Object.defineProperty(video, 'duration', { value: 4.5, configurable: true });
+        Object.defineProperty(video, 'currentTime', { value: 0.25, configurable: true, writable: true });
+        const ref = { current: video };
+        render(<VideoControls video={ref} subtitles={[]} selectedSubtitle={null} onSelectSubtitle={vi.fn()} precision="milliseconds" />);
+        expect(screen.getByText('0:00.250')).toBeInTheDocument();
+        expect(screen.getByText('0:04.500')).toBeInTheDocument();
     });
 });
 

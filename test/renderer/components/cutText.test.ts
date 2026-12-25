@@ -89,6 +89,21 @@ describe('checkRow', () => {
     it('says the start is after the end of the file by the order or the end, never by a part that begins past it', () => {
         expect(checkRow(row('5:00', '6:00'), 150)).toEqual({ segment: null, problem: 'cut.problem.beyond' });
     });
+
+    it('accepts a 1 ms cut, comma decimals with milliseconds, and normalizes sub-millisecond inputs', () => {
+        expect(checkRow(row('0:01.000', '0:01.001'), 150)).toEqual({ segment: { start: 1, end: 1.001 }, problem: null });
+        expect(checkRow(row('0:01,250', '0:02,500'), 150)).toEqual({ segment: { start: 1.25, end: 2.5 }, problem: null });
+        expect(checkRow(row('0:01.0001', '0:01.0009'), 150)).toEqual({ segment: { start: 1, end: 1.001 }, problem: null });
+    });
+
+    it('rejects a cut shorter than 1 ms after rounding to milliseconds', () => {
+        expect(checkRow(row('0:01.0001', '0:01.0004'), 150)).toEqual({ segment: null, problem: 'cut.problem.order' });
+    });
+
+    it('rejects a cut that collapses to 0 ms after clamping to the file duration', () => {
+        expect(checkRow(row('2:30', '2:30.2'), 150)).toEqual({ segment: null, problem: 'cut.problem.order' });
+        expect(checkRow(row('2:30.1', '2:30.4'), 150)).toEqual({ segment: null, problem: 'cut.problem.order' });
+    });
 });
 
 describe('problemKey', () => {

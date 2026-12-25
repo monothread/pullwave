@@ -1,5 +1,5 @@
 import type { MessageKey } from '@shared/i18n';
-import type { CutSegment } from '@shared/cut';
+import { CUT_END_TOLERANCE_SECONDS, toMilliseconds, type CutSegment } from '@shared/cut';
 
 export interface SegmentRow {
     id: number;
@@ -7,7 +7,7 @@ export interface SegmentRow {
     end: string;
 }
 
-export const END_TOLERANCE_SECONDS = 0.5;
+export const END_TOLERANCE_SECONDS = CUT_END_TOLERANCE_SECONDS;
 
 const SECONDS = /^\d+(?:\.\d+)?$/;
 const MINUTES = /^(\d+):([0-5]?\d(?:\.\d+)?)$/;
@@ -58,7 +58,13 @@ export function checkRow(row: SegmentRow, durationSeconds: number): CheckedRow {
     if (end > durationSeconds + END_TOLERANCE_SECONDS) {
         return { segment: null, problem: 'cut.problem.beyond' };
     }
-    return { segment: { start, end: Math.min(end, durationSeconds) }, problem: null };
+    const clampedEnd = Math.min(end, durationSeconds);
+    const startMs = toMilliseconds(start);
+    const endMs = toMilliseconds(clampedEnd);
+    if (endMs <= startMs) {
+        return { segment: null, problem: 'cut.problem.order' };
+    }
+    return { segment: { start: startMs / 1000, end: endMs / 1000 }, problem: null };
 }
 
 export function segmentsToCut(rows: readonly SegmentRow[], durationSeconds: number): CutSegment[] | null {

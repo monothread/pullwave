@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 import type { AudioFormat } from '@shared/types';
-import type { CutMedia, CutMediaKind } from '@shared/cut';
+import { formatMillisecondsArg, segmentDurationMs, toMilliseconds, type CutMedia, type CutMediaKind } from '@shared/cut';
 
 const DURATION = /Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/;
 const VIDEO_STREAM = /Stream #\d+:\d+[^\n]*: Video:[^\n]*/g;
@@ -17,9 +17,77 @@ export interface MediaProbe {
     kind: CutMediaKind;
 }
 
+interface FfprobeStream {
+    codec_type?: unknown;
+    disposition?: {
+        attached_pic?: unknown;
+    };
+}
+
+interface FfprobeOutput {
+    format?: {
+        duration?: unknown;
+    };
+    streams?: unknown;
+}
+
+export function buildFfprobeArgs(path: string): string[] {
+    return ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type:stream_disposition=attached_pic', '-of', 'json', '-i', path];
+}
+
+function isFfprobeStream(value: unknown): value is FfprobeStream {
+    return value !== null && typeof value === 'object';
+}
+
+export function parseFfprobeProbe(stdout: string): MediaProbe | null {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(stdout);
+    } catch {
+        return null;
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+    }
+    const output = parsed as FfprobeOutput;
+    const rawDuration = output.format?.duration;
+    if (typeof rawDuration !== 'string' && typeof rawDuration !== 'number') {
+        return null;
+    }
+    const durationSeconds = Number(rawDuration);
+    if (!Number.isFinite(durationSeconds) || toMilliseconds(durationSeconds) <= 0) {
+        return null;
+    }
+    if (!Array.isArray(output.streams)) {
+        return null;
+    }
+    let hasVideo = false;
+    let hasAudio = false;
+    for (const entry of output.streams) {
+        if (!isFfprobeStream(entry)) {
+            continue;
+        }
+        if (entry.codec_type === 'video' && entry.disposition?.attached_pic !== 1) {
+            hasVideo = true;
+            break;
+        }
+        if (entry.codec_type === 'audio') {
+            hasAudio = true;
+        }
+    }
+    if (!hasVideo && !hasAudio) {
+        return null;
+    }
+    return { durationSeconds, kind: hasVideo ? 'video' : 'audio' };
+}
+
 export function parseMediaProbe(stderr: string): MediaProbe | null {
     const duration = DURATION.exec(stderr);
     if (!duration) {
+        return null;
+    }
+    const durationSeconds = seconds(duration[1], duration[2], duration[3]);
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
         return null;
     }
     const videos = (stderr.match(VIDEO_STREAM) ?? []).filter((stream) => {
@@ -29,7 +97,7 @@ export function parseMediaProbe(stderr: string): MediaProbe | null {
     if (videos.length === 0 && !hasAudio) {
         return null;
     }
-    return { durationSeconds: seconds(duration[1], duration[2], duration[3]), kind: videos.length > 0 ? 'video' : 'audio' };
+    return { durationSeconds, kind: videos.length > 0 ? 'video' : 'audio' };
 }
 
 export function parseProgressSeconds(output: string): number | null {
@@ -89,6 +157,8 @@ export interface CutCommand {
 }
 
 export function buildCutArgs(command: CutCommand): string[] {
+    const startMs = toMilliseconds(command.start);
+    const durationMs = segmentDurationMs(command);
     return [
         '-hide_banner',
         '-nostdin',
@@ -97,11 +167,11 @@ export function buildCutArgs(command: CutCommand): string[] {
         'error',
         '-stats',
         '-ss',
-        String(command.start),
+        formatMillisecondsArg(startMs),
         '-i',
         command.input,
         '-t',
-        String(Number((command.end - command.start).toFixed(3))),
+        formatMillisecondsArg(durationMs),
         ...(command.format.dropVideo ? ['-vn'] : []),
         ...command.format.codecArgs,
         '-threads',
@@ -111,11 +181,14 @@ export function buildCutArgs(command: CutCommand): string[] {
 }
 
 export function clockForName(totalSeconds: number): string {
-    const whole = Math.floor(totalSeconds);
+    const totalMs = toMilliseconds(totalSeconds);
+    const ms = totalMs % 1000;
+    const whole = Math.floor(totalMs / 1000);
     const hours = Math.floor(whole / 3600);
     const minutes = Math.floor((whole % 3600) / 60);
     const rest = String(whole % 60).padStart(2, '0');
-    return hours > 0 ? `${hours}h${String(minutes).padStart(2, '0')}m${rest}s` : `${minutes}m${rest}s`;
+    const base = hours > 0 ? `${hours}h${String(minutes).padStart(2, '0')}m${rest}s` : `${minutes}m${rest}s`;
+    return ms > 0 ? `${base}${String(ms).padStart(3, '0')}ms` : base;
 }
 
 export function partFileName(name: string, index: number, total: number, start: number, end: number, extension: string): string {

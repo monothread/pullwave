@@ -24,6 +24,7 @@ interface VideoControlsProps {
     selectedSubtitle: string | null;
     onSelectSubtitle: (id: string | null) => void;
     range?: PlaybackRange;
+    precision?: 'seconds' | 'milliseconds';
     autoNext?: AutoNextSetting;
     subtitleManager?: SubtitleManagerSetting;
     preview?: SeekPreviewSource;
@@ -41,18 +42,30 @@ const INITIAL_STATE: PlaybackState = { paused: true, currentTime: 0, duration: 0
 const DOUBLE_CLICK_WAIT_MS = 250;
 const SYNC_EVENTS = ['play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked', 'ended'];
 
-export function formatClock(seconds: number): string {
-    if (!Number.isFinite(seconds) || seconds < 0) {
-        return '0:00';
-    }
-    const total = Math.floor(seconds);
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const rest = String(total % 60).padStart(2, '0');
+function formatHms(totalSeconds: number): string {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const rest = String(totalSeconds % 60).padStart(2, '0');
     if (hours > 0) {
         return `${hours}:${String(minutes).padStart(2, '0')}:${rest}`;
     }
     return `${minutes}:${rest}`;
+}
+
+export function formatClock(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 0) {
+        return '0:00';
+    }
+    return formatHms(Math.floor(seconds));
+}
+
+export function formatClockWithMilliseconds(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 0) {
+        return '0:00.000';
+    }
+    const totalMs = Math.round(seconds * 1000);
+    const ms = String(totalMs % 1000).padStart(3, '0');
+    return `${formatHms(Math.floor(totalMs / 1000))}.${ms}`;
 }
 
 interface CenterFlash {
@@ -202,7 +215,7 @@ function useRangeLimits(video: RefObject<HTMLVideoElement | null>, range: Playba
     }, [video, start, end]);
 }
 
-export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, range, autoNext, subtitleManager, preview }: VideoControlsProps) {
+export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, range, precision = 'seconds', autoNext, subtitleManager, preview }: VideoControlsProps) {
     const t = useTranslator();
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
@@ -428,6 +441,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const currentTime = range === undefined ? state.currentTime : timeInRange(state.currentTime, range);
     const seekPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
     const volumePercent = silent ? 0 : state.volume * 100;
+    const showClock = precision === 'milliseconds' ? formatClockWithMilliseconds : formatClock;
     const previewSecond = hover === null || preview === undefined ? null : previewSecondOf(range === undefined ? hover.time : mediaTimeOf(hover.time, range), state.duration);
     const previewFrame = useSeekPreview(preview, previewSecond);
 
@@ -486,7 +500,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                 >
                     <PlayerIcon name={state.paused ? 'play' : 'pause'} />
                 </button>
-                <span className="player__time">{formatClock(currentTime)}</span>
+                <span className="player__time">{showClock(currentTime)}</span>
                 <div className="player__timeline">
                     <div className="progress" aria-hidden="true">
                         {range === undefined && <div className="player__buffered" style={{ width: `${String(bufferedPercent)}%` }} />}
@@ -513,11 +527,11 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                     {hover !== null && (
                         <span className="player__hover" role="tooltip" style={{ left: `${String(hover.fraction * 100)}%` }}>
                             {previewFrame !== null && <SeekPreviewThumb frame={previewFrame} />}
-                            {formatClock(hover.time)}
+                            {showClock(hover.time)}
                         </span>
                     )}
                 </div>
-                <span className="player__time">{formatClock(duration)}</span>
+                <span className="player__time">{showClock(duration)}</span>
                 <button
                     type="button"
                     className="player__button"

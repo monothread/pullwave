@@ -1,10 +1,21 @@
-import { RANGE_END_MARGIN, atRangeEnd, mediaTimeOf, outsideRange, rangeLength, timeInRange, type PlaybackRange } from '@renderer/components/playbackRange';
+import { RANGE_END_MARGIN, atRangeEnd, mediaTimeOf, outsideRange, rangeEndMargin, rangeLength, timeInRange, type PlaybackRange } from '@renderer/components/playbackRange';
 
 const PART: PlaybackRange = { start: 20, end: 50 };
+const SHORT_PART: PlaybackRange = { start: 1.0, end: 1.02 };
 
 describe('RANGE_END_MARGIN', () => {
     it('counts the last twentieth of a second as the end', () => {
         expect(RANGE_END_MARGIN).toBe(0.05);
+    });
+});
+
+describe('rangeEndMargin', () => {
+    it('caps the margin at a tenth of the length for millisecond cuts', () => {
+        expect(rangeEndMargin(PART)).toBe(0.05);
+        expect(rangeEndMargin({ start: 1, end: 1.5 })).toBe(0.05);
+        expect(rangeEndMargin(SHORT_PART)).toBeCloseTo(0.002, 6);
+        expect(rangeEndMargin({ start: 1, end: 1 })).toBe(0);
+        expect(rangeEndMargin({ start: 2, end: 1 })).toBe(0);
     });
 });
 
@@ -53,6 +64,13 @@ describe('atRangeEnd', () => {
     ])('says whether %s is at the end of the part: %s', (time, end) => {
         expect(atRangeEnd(time, PART)).toBe(end);
     });
+
+    it('keeps a short millisecond part playable until its proportional end margin', () => {
+        expect(atRangeEnd(1.0, SHORT_PART)).toBe(false);
+        expect(atRangeEnd(1.015, SHORT_PART)).toBe(false);
+        expect(atRangeEnd(1.017, SHORT_PART)).toBe(false);
+        expect(atRangeEnd(1.019, SHORT_PART)).toBe(true);
+    });
 });
 
 describe('outsideRange', () => {
@@ -66,5 +84,13 @@ describe('outsideRange', () => {
         [60, true]
     ])('says whether %s is outside the part: %s', (time, outside) => {
         expect(outsideRange(time, PART)).toBe(outside);
+    });
+
+    it('does not treat the start of a short millisecond part as outside the range', () => {
+        expect(outsideRange(1.0, SHORT_PART)).toBe(false);
+        expect(outsideRange(1.01, SHORT_PART)).toBe(false);
+        expect(outsideRange(0.997, SHORT_PART)).toBe(true);
+        expect(outsideRange(0.999, SHORT_PART)).toBe(false);
+        expect(outsideRange(1.019, SHORT_PART)).toBe(true);
     });
 });

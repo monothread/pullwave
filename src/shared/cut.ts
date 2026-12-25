@@ -25,6 +25,56 @@ export interface CutRequest {
 
 export const MAX_CUT_SEGMENTS = 200;
 
+export const CUT_END_TOLERANCE_SECONDS = 0.5;
+
+export function toMilliseconds(seconds: number): number {
+    return Math.round(seconds * 1000);
+}
+
+export function formatMillisecondsArg(milliseconds: number): string {
+    if (!Number.isFinite(milliseconds)) {
+        return '0';
+    }
+    const rounded = Math.round(milliseconds);
+    if (rounded === 0) {
+        return '0';
+    }
+    const sign = rounded < 0 ? '-' : '';
+    const abs = Math.abs(rounded);
+    const whole = Math.floor(abs / 1000);
+    const fraction = abs % 1000;
+    if (fraction === 0) {
+        return `${sign}${String(whole)}`;
+    }
+    return `${sign}${String(whole)}.${String(fraction).padStart(3, '0').replace(/0+$/, '')}`;
+}
+
+export function segmentDurationMs(segment: CutSegment): number {
+    return toMilliseconds(segment.end) - toMilliseconds(segment.start);
+}
+
+export function normalizeCutSegment(segment: CutSegment): CutSegment {
+    return {
+        start: toMilliseconds(segment.start) / 1000,
+        end: toMilliseconds(segment.end) / 1000
+    };
+}
+
+export function isValidCutSegment(segment: unknown, durationSeconds: number): segment is CutSegment {
+    if (segment === null || typeof segment !== 'object') {
+        return false;
+    }
+    const { start, end } = segment as Partial<CutSegment>;
+    if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) {
+        return false;
+    }
+    if (start < 0 || end > durationSeconds + CUT_END_TOLERANCE_SECONDS) {
+        return false;
+    }
+    const clampedEnd = Math.min(end, durationSeconds);
+    return toMilliseconds(clampedEnd) > toMilliseconds(start);
+}
+
 export type CutSegmentStatus = 'waiting' | 'cutting' | 'done' | 'error' | 'cancelled';
 
 export interface CutSegmentState {

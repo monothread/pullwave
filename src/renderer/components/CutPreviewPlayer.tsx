@@ -60,7 +60,7 @@ function PreviewStage({ preview, poster }: PreviewStageProps) {
                     void convertPreview();
                 }}
             />
-            <VideoControls video={video} subtitles={NO_SUBTITLES} selectedSubtitle={null} onSelectSubtitle={ignoreSubtitle} range={{ start: preview.start, end: preview.end }} />
+            <VideoControls video={video} subtitles={NO_SUBTITLES} selectedSubtitle={null} onSelectSubtitle={ignoreSubtitle} range={{ start: preview.start, end: preview.end }} precision="milliseconds" />
         </div>
     );
 }

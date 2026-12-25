@@ -63,6 +63,62 @@ describe('BinaryResolver.ffmpeg / ffmpegLocation', () => {
     });
 });
 
+describe('BinaryResolver.ffprobe', () => {
+    const FFPROBE = join(TOOLS, 'ffmpeg', 'latest-abc', 'bin', 'ffprobe');
+    const PROBE_NAME = executableName('ffprobe');
+
+    it('resolves ffprobe next to a custom ffmpeg path without checking installed programs', () => {
+        const pathOf = vi.fn(() => {
+            return FFPROBE;
+        });
+        const expectedPathOf = vi.fn(() => {
+            return FFPROBE;
+        });
+        const resolver = new BinaryResolver({ pathOf, expectedPathOf });
+        const settings = { ...DEFAULT_SETTINGS, ffmpegPath: join('/opt', 'custom', 'ffmpeg') };
+        expect(resolver.ffprobe(settings)).toEqual({ path: join('/opt', 'custom', PROBE_NAME), source: 'custom' });
+        expect(pathOf).not.toHaveBeenCalled();
+        expect(expectedPathOf).not.toHaveBeenCalled();
+    });
+
+    it('resolves the installed ffprobe inside the ffmpeg package without checking expectedPathOf', () => {
+        const expectedPathOf = vi.fn(() => {
+            return null;
+        });
+        const resolver = new BinaryResolver({
+            pathOf: (id, relativePath) => {
+                if (id === 'ffmpeg' && relativePath === join('bin', PROBE_NAME)) {
+                    return FFPROBE;
+                }
+                return null;
+            },
+            expectedPathOf
+        });
+        expect(resolver.ffprobe(DEFAULT_SETTINGS)).toEqual({ path: FFPROBE, source: 'installed' });
+        expect(expectedPathOf).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the expected ffprobe path when not yet installed', () => {
+        const resolver = new BinaryResolver({
+            pathOf: () => {
+                return null;
+            },
+            expectedPathOf: (id, relativePath) => {
+                if (id === 'ffmpeg' && relativePath === join('bin', PROBE_NAME)) {
+                    return FFPROBE;
+                }
+                return null;
+            }
+        });
+        expect(resolver.ffprobe(DEFAULT_SETTINGS)).toEqual({ path: FFPROBE, source: 'installed' });
+    });
+
+    it('returns an empty path when ffprobe is neither installed nor expected', () => {
+        const resolver = new BinaryResolver(makePrograms({}));
+        expect(resolver.ffprobe(DEFAULT_SETTINGS)).toEqual({ path: '', source: 'installed' });
+    });
+});
+
 describe('BinaryResolver.spawnEnv', () => {
     it('puts the folders of deno and ffmpeg in front of PATH', () => {
         const resolver = new BinaryResolver(makePrograms({ deno: DENO, ffmpeg: FFMPEG }));
