@@ -26,6 +26,9 @@ jobs:
           npm run lint
           npm test
 
+      - name: Build VOICEVOX helper
+        run: ./scripts/build-voicevox-helper.sh linux
+
       - name: Build the AppImage and upload it to the draft Release
         run: npm run release
         env:

@@ -11,6 +11,24 @@ import {
     RESOLUTIONS,
     VIDEO_CONTAINERS
 } from '@shared/constants';
+import { isFullyAbsolutePath } from './ankiWordAudio';
+import {
+    ANKI_AUDIO_FORMATS,
+    ANKI_FIELD_KEYS,
+    ANKI_IMAGE_FORMATS,
+    ANKI_LOOKUP_MODES,
+    ANKI_MAX_AUDIO_PADDING_MS,
+    ANKI_MAX_NAME_LENGTH,
+    ANKI_MAX_VOICEVOX_DIR_LENGTH,
+    ANKI_MAX_VOICEVOX_STYLE_ID,
+    ANKI_MIN_AUDIO_PADDING_MS,
+    ANKI_TARGET_LANGUAGES,
+    ANKI_WORD_AUDIO_SOURCES,
+    DEFAULT_ANKI_SETTINGS,
+    validateAnkiConnectUrl,
+    type AnkiFieldMap,
+    type AnkiSettings
+} from '@shared/anki';
 import { ANIME_SUBTITLE_SETTINGS } from '@shared/anime';
 import { LLM_PROVIDER_IDS, SPEECH_PROVIDER_IDS, THINKING_LEVELS } from '@shared/llm';
 import { MANGA_OUTPUT_FORMATS } from '@shared/manga';
@@ -109,6 +127,44 @@ function pickSpeechAddresses(value: unknown): SpeechAddresses {
     return addresses;
 }
 
+function pickAnkiFieldMap(value: unknown): AnkiFieldMap {
+    const raw = asRecord(value);
+    const map = { ...DEFAULT_ANKI_SETTINGS.fieldMap };
+    ANKI_FIELD_KEYS.forEach((key) => {
+        if (typeof raw[key] === 'string') {
+            map[key] = raw[key].trim().slice(0, ANKI_MAX_NAME_LENGTH);
+        }
+    });
+    if (map.expression.length === 0) {
+        map.expression = DEFAULT_ANKI_SETTINGS.fieldMap.expression;
+    }
+    return map;
+}
+
+function pickAnkiSettings(value: unknown): AnkiSettings {
+    const raw = asRecord(value);
+    const url = validateAnkiConnectUrl(raw.url);
+    return {
+        enabled: pickBoolean(raw.enabled, DEFAULT_ANKI_SETTINGS.enabled),
+        url: url ?? DEFAULT_ANKI_SETTINGS.url,
+        deckName: pickString(raw.deckName, DEFAULT_ANKI_SETTINGS.deckName).slice(0, ANKI_MAX_NAME_LENGTH),
+        modelName: pickString(raw.modelName, DEFAULT_ANKI_SETTINGS.modelName).slice(0, ANKI_MAX_NAME_LENGTH),
+        lookupMode: pickEnum(raw.lookupMode, ANKI_LOOKUP_MODES, DEFAULT_ANKI_SETTINGS.lookupMode),
+        targetLanguage: pickEnum(raw.targetLanguage, ANKI_TARGET_LANGUAGES, DEFAULT_ANKI_SETTINGS.targetLanguage),
+        wordAudioSource: pickEnum(raw.wordAudioSource, ANKI_WORD_AUDIO_SOURCES, DEFAULT_ANKI_SETTINGS.wordAudioSource),
+        voicevoxDir: (() => {
+            const dir = pickString(raw.voicevoxDir, DEFAULT_ANKI_SETTINGS.voicevoxDir).slice(0, ANKI_MAX_VOICEVOX_DIR_LENGTH);
+            return isFullyAbsolutePath(dir) ? dir : '';
+        })(),
+        voicevoxStyleId: pickClampedInteger(raw.voicevoxStyleId, 0, ANKI_MAX_VOICEVOX_STYLE_ID, DEFAULT_ANKI_SETTINGS.voicevoxStyleId),
+        audioPaddingMs: pickClampedInteger(raw.audioPaddingMs, ANKI_MIN_AUDIO_PADDING_MS, ANKI_MAX_AUDIO_PADDING_MS, DEFAULT_ANKI_SETTINGS.audioPaddingMs),
+        audioFormat: pickEnum(raw.audioFormat, ANKI_AUDIO_FORMATS, DEFAULT_ANKI_SETTINGS.audioFormat),
+        imageFormat: pickEnum(raw.imageFormat, ANKI_IMAGE_FORMATS, DEFAULT_ANKI_SETTINGS.imageFormat),
+        allowDuplicate: pickBoolean(raw.allowDuplicate, DEFAULT_ANKI_SETTINGS.allowDuplicate),
+        fieldMap: pickAnkiFieldMap(raw.fieldMap)
+    };
+}
+
 export function sanitizeSettings(input: unknown): Settings {
     const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
     const defaults = DEFAULT_SETTINGS;
@@ -175,7 +231,8 @@ export function sanitizeSettings(input: unknown): Settings {
         transcribeProvider: pickEnum(raw.transcribeProvider, SPEECH_PROVIDER_IDS, defaults.transcribeProvider),
         transcribeModel: pickString(raw.transcribeModel, defaults.transcribeModel),
         transcribeBaseUrl: pickString(raw.transcribeBaseUrl, defaults.transcribeBaseUrl),
-        transcribeBaseUrls: pickSpeechAddresses(raw.transcribeBaseUrls)
+        transcribeBaseUrls: pickSpeechAddresses(raw.transcribeBaseUrls),
+        anki: pickAnkiSettings(raw.anki)
     };
 }
 

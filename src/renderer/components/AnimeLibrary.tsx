@@ -14,6 +14,7 @@ import { NumberField, SelectField, TextField } from './fields';
 import { formatBytes, formatDuration } from './jobStatus';
 import { RowLink } from './RowLink';
 import { SeasonGeneration } from './SeasonGeneration';
+import { SeasonJapaneseGeneration } from './SeasonJapaneseGeneration';
 import { SeasonTranslation } from './SeasonTranslation';
 import { SeriesMenu } from './SeriesMenu';
 import { ErrorNotice } from './ErrorNotice';
@@ -485,6 +486,7 @@ function SeasonView({ anime, seriesName, t, onBack }: { anime: LibraryAnime; ser
                     {edit}
                     <SeasonTranslation anime={anime} />
                     <SeasonGeneration anime={anime} />
+                    <SeasonJapaneseGeneration anime={anime} />
                     <AnimeRemove
                         label={t('anime.remove.anime')}
                         ariaLabel={`${t('anime.remove.anime')}: ${anime.title}`}

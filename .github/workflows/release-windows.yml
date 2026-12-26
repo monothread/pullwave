@@ -26,7 +26,11 @@ jobs:
           npm run lint
 
       - name: Unit tests of the anime section and of the interface
-        run: npx vitest run test/main/services/ani test/main/services/anime mediaProtocol streamProxy registerAnimeHandlers animeRuntime test/shared test/renderer
+        run: npx vitest run test/main/services/ani test/main/services/anime mediaProtocol streamProxy registerAnimeHandlers animeRuntime ankiVoicevoxTool ankiWordAudio registerAnkiHandlers test/shared test/renderer
+
+      - name: Build VOICEVOX helper
+        shell: bash
+        run: ./scripts/build-voicevox-helper.sh windows
 
       - name: Build the installer and upload it to the draft Release
         run: npm run release:win

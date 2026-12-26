@@ -77,9 +77,79 @@ describe('sanitizeSettings', () => {
             transcribeProvider: 'custom',
             transcribeModel: 'whisper-large',
             transcribeBaseUrl: 'https://stt.example/v1',
-            transcribeBaseUrls: { openai: 'https://proxy.example/v1' }
+            transcribeBaseUrls: { openai: 'https://proxy.example/v1' },
+            anki: {
+                enabled: true,
+                url: 'http://127.0.0.1:8766',
+                deckName: 'Anime',
+                modelName: 'CustomMining',
+                lookupMode: 'ai',
+                targetLanguage: 'Portuguese',
+                wordAudioSource: 'voicevox',
+                voicevoxDir: '/opt/tts',
+                voicevoxStyleId: 3,
+                audioPaddingMs: 350,
+                audioFormat: 'opus',
+                imageFormat: 'webp',
+                allowDuplicate: true,
+                fieldMap: {
+                    expression: 'Word',
+                    reading: 'Reading',
+                    meaning: 'Gloss',
+                    sentence: 'Sentence',
+                    sentenceTranslation: 'Translation',
+                    wordAudio: 'WordAudio',
+                    sentenceAudio: 'Audio',
+                    picture: 'Image',
+                    frequency: 'Freq',
+                    pitch: 'Pitch',
+                    source: 'Source'
+                }
+            }
         };
         expect(sanitizeSettings(valid)).toEqual(valid);
+    });
+
+    it('sanitizes invalid anki settings values back to safe defaults', () => {
+        const sanitized = sanitizeSettings({
+            anki: {
+                url: 'ftp://bad',
+                lookupMode: 'invalid',
+                audioPaddingMs: 99999,
+                audioFormat: 'wav',
+                imageFormat: 'png',
+                allowDuplicate: 'yes',
+                fieldMap: { expression: '  Word  ', reading: 42 }
+            }
+        });
+        expect(sanitized.anki).toEqual({
+            enabled: false,
+            url: 'http://127.0.0.1:8765',
+            deckName: 'Default',
+            modelName: 'AnkiMining',
+            lookupMode: 'dictionary',
+            targetLanguage: 'English',
+            wordAudioSource: 'none',
+            voicevoxDir: '',
+            voicevoxStyleId: 8,
+            audioPaddingMs: 2000,
+            audioFormat: 'mp3',
+            imageFormat: 'jpeg',
+            allowDuplicate: false,
+            fieldMap: {
+                expression: 'Word',
+                reading: 'Reading',
+                meaning: 'Meaning',
+                sentence: 'Sentence',
+                sentenceTranslation: 'SentenceTranslation',
+                wordAudio: 'SentenceAudio',
+                sentenceAudio: 'SentenceAudio',
+                picture: 'Picture',
+                frequency: 'Frequency',
+                pitch: 'Pitch',
+                source: 'Source'
+            }
+        });
     });
 
     it('keeps what settings of before had for the provider that was chosen, with nothing remembered for the others', () => {

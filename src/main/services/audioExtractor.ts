@@ -6,6 +6,9 @@ import { SPEECH_PART_SECONDS } from '@shared/anime';
 import { openFfmpegLog } from './ffmpegExec';
 import type { LogWriter } from './logHub';
 import { createLogFeed, isFfmpegStatsLine } from './logFeed';
+import { killProcessTree } from './processTree';
+
+const KILL_GRACE_MS = 2_000;
 
 export interface FfmpegResult {
     code: number | null;
@@ -34,11 +37,35 @@ export function createFfmpegRunner(binary: string, openLog: () => LogWriter = op
             const log = openLog();
             log.command(binary, args);
             const feed = createLogFeed(log, 'stderr', isFfmpegStatsLine);
-            const child = spawn(binary, args, { windowsHide: true });
+            const child = spawn(binary, args, {
+                detached: process.platform !== 'win32',
+                windowsHide: true
+            });
             let stderr = '';
             let ended = false;
+            let killTimer: ReturnType<typeof setTimeout> | null = null;
+            const clearKillTimer = (): void => {
+                if (killTimer !== null) {
+                    clearTimeout(killTimer);
+                    killTimer = null;
+                }
+            };
             const onAbort = (): void => {
-                child.kill();
+                killProcessTree(child, process.platform, undefined, 'SIGTERM');
+                if (killTimer === null) {
+                    killTimer = setTimeout(() => {
+                        if (!ended) {
+                            killProcessTree(child, process.platform, undefined, 'SIGKILL');
+                            killTimer = setTimeout(() => {
+                                if (!ended) {
+                                    ended = true;
+                                    signal?.removeEventListener('abort', onAbort);
+                                    resolve({ code: null, stderr });
+                                }
+                            }, KILL_GRACE_MS);
+                        }
+                    }, KILL_GRACE_MS);
+                }
             };
             signal?.addEventListener('abort', onAbort, { once: true });
             child.stderr.on('data', (chunk: Buffer) => {
@@ -47,6 +74,7 @@ export function createFfmpegRunner(binary: string, openLog: () => LogWriter = op
                 feed.push(text);
             });
             child.on('error', (error) => {
+                clearKillTimer();
                 signal?.removeEventListener('abort', onAbort);
                 if (!ended) {
                     ended = true;
@@ -55,6 +83,7 @@ export function createFfmpegRunner(binary: string, openLog: () => LogWriter = op
                 resolve({ code: null, stderr: error.message });
             });
             child.on('close', (code, closeSignal) => {
+                clearKillTimer();
                 signal?.removeEventListener('abort', onAbort);
                 if (!ended) {
                     ended = true;

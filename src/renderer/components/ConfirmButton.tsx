@@ -13,6 +13,7 @@ interface ConfirmButtonProps {
         message: string;
         confirmLabel: string;
         cancelLabel?: string;
+        destructive?: boolean;
     };
     onConfirm: () => void;
 }
@@ -34,12 +35,13 @@ export function ConfirmButton({ className, children, ariaLabel, title, disabled,
             >
                 {children}
             </button>
-            {asking && (
+            {asking && !disabled && (
                 <ConfirmDialog
                     title={dialog.title}
                     message={dialog.message}
                     confirmLabel={dialog.confirmLabel}
                     cancelLabel={dialog.cancelLabel ?? t('manga.remove.cancel')}
+                    destructive={dialog.destructive}
                     onConfirm={() => {
                         setAsking(false);
                         onConfirm();

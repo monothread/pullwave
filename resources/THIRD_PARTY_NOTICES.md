@@ -33,3 +33,23 @@ Suwayomi is downloaded from the releases of the project, checked against the che
 
 The packages `tar` (ISC), `yauzl` (MIT) and `yazl` (MIT) unpack the download and write the CBZ files; they are part of the application.
 
+## VOICEVOX word audio (core downloaded on demand by the user)
+
+| Component | Purpose | License | Source |
+|---|---|---|---|
+| `voicevox_say` / `voicevox_say.exe` (helper built from `tools/tts/voicevox_say.c`) | Thin local CLI wrapper bundled with Pullwave and run as a separate child process; dynamically loads `voicevox_core` at runtime | MIT | https://github.com/monothread/pullwave |
+| VOICEVOX CORE (`voicevox_core` 0.17.0) | Speech synthesis library downloaded when the user clicks Download VOICEVOX and accepts the terms dialog, via VOICEVOX's official downloader (`download-linux-x64` / `download-windows-x64.exe`) | MIT | https://github.com/VOICEVOX/voicevox_core |
+| VOICEVOX ONNX Runtime (`voicevox_onnxruntime`) | Inference runtime downloaded on demand with `voicevox_core` | VOICEVOX ONNX Runtime Terms of Use (`onnxruntime/TERMS.txt`). Credit indicating VOICEVOX usage is required; reverse engineering and harmful or unlawful uses are prohibited | https://github.com/VOICEVOX/voicevox_core |
+| Open JTalk dictionary (`open_jtalk_dic_utf_8-1.11`) | Japanese dictionary downloaded on demand with `voicevox_core` | Modified BSD (3-clause) — NAIST Japanese Dictionary, UniDic Consortium, and Open JTalk / HTS Working Group (`COPYING` included in the dictionary folder) | https://github.com/VOICEVOX/voicevox_core |
+| VOICEVOX Voice Model (`0.vvm`) | Voice data downloaded on demand with `voicevox_core`, containing 四国めたん, ずんだもん, 春日部つむぎ, and 雨晴はう | VOICEVOX Voice Model Terms (`models/TERMS.txt`) and each character's own terms. Mandatory credit for generated audio when shared or published: `VOICEVOX:四国めたん`, `VOICEVOX:ずんだもん`, `VOICEVOX:春日部つむぎ`, or `VOICEVOX:雨晴はう` | https://github.com/VOICEVOX/voicevox_vvm |
+
+Generated VOICEVOX audio uses the default style ID `8` (`VOICEVOX:春日部つむぎ`). Character terms for `0.vvm`:
+
+- 四国めたん / ずんだもん: https://zunko.jp/con_ongen_kiyaku.html
+- 春日部つむぎ: https://tsumugi-official.studio.site/rule
+- 雨晴はう and general VOICEVOX terms: https://github.com/VOICEVOX/voicevox_vvm/blob/main/TERMS.txt
+
+## External tools and user-imported files
+
+AnkiConnect is an external add-on installed by the user in Anki and is not downloaded, bundled, or redistributed by Pullwave. Offline dictionaries (JMdict-simplified / Yomitan) are imported locally by the user and remain subject to their own licenses.
+

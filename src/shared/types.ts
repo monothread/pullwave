@@ -50,8 +50,10 @@ import type {
     AnimeStreamResponse,
     AnimeUpdateEntry,
     AnimeSubtitleSetting,
-    LibraryAnime
+    LibraryAnime,
+    TranslationLanguage
 } from './anime';
+import type { AnkiApi, AnkiSettings } from './anki';
 import type { ConvertApi } from './convert';
 import type { CutApi } from './cut';
 import type { ExplorerApi } from './explorer';
@@ -238,6 +240,7 @@ export interface Settings {
     transcribeModel: string;
     transcribeBaseUrl: string;
     transcribeBaseUrls: SpeechAddresses;
+    anki: AnkiSettings;
 }
 
 export type ThemeChoice = Pick<Settings, 'themeMode' | 'themeFamily'>;
@@ -428,6 +431,7 @@ export interface ProgramsApi {
 }
 
 export interface CyberApi {
+    anki: AnkiApi;
     manga: MangaApi;
     storage: StorageApi;
     getSettings: () => Promise<Settings>;
@@ -511,7 +515,7 @@ export interface CyberApi {
     estimateAnimeSubtitleGeneration: (episodeId: number) => Promise<SubtitleGenerateEstimateResponse>;
     cancelAnimeSubtitleGeneration: (episodeId: number) => Promise<void>;
     generateAnimeSubtitles: (request: SubtitleGenerateManyRequest) => Promise<SubtitleGenerateManyResponse>;
-    listGeneratableEpisodes: (episodeIds: number[]) => Promise<number[]>;
+    listGeneratableEpisodes: (episodeIds: number[], missingSubtitleLanguage?: TranslationLanguage) => Promise<number[]>;
     checkSubtitleGenerationSetup: (request: SubtitleGenerateSetupRequest) => Promise<SubtitleGenerateSetupResponse>;
     resumeAnimeSubtitleGeneration: (episodeId: number | null) => Promise<void>;
     retryAnimeSubtitleGeneration: (episodeId: number) => Promise<SubtitleGenerateResponse>;

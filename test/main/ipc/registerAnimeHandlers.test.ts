@@ -976,6 +976,36 @@ describe('registerAnimeHandlers', () => {
                 expect(subtitles.generatable).toHaveBeenCalledWith(episodeIds.slice(0, MAX_EPISODES_PER_REQUEST));
             });
 
+            it('forwards a valid missingSubtitleLanguage and rejects invalid values', async () => {
+                const { call, subtitles } = setup();
+                expect(call(IPC.animeSubtitleGeneratable, [4, 5, 7], 'Japanese')).toEqual([4, 7]);
+                expect(subtitles.generatable).toHaveBeenLastCalledWith([4, 5, 7], 'Japanese');
+
+                expect(call(IPC.animeSubtitleGeneratable, [4, 7], 'Klingon')).toEqual([]);
+                expect(call(IPC.animeSubtitleGeneratable, [4, 7], 123)).toEqual([]);
+                expect(subtitles.generatable).toHaveBeenCalledTimes(1);
+
+                expect(
+                    await call(IPC.animeSubtitleGenerateMany, {
+                        episodeIds: [4, 5, 6],
+                        audioLanguage: 'Japanese',
+                        language: 'Japanese',
+                        missingSubtitleLanguage: 'Japanese'
+                    })
+                ).toEqual({ ok: true, count: 2 });
+                expect(subtitles.generatable).toHaveBeenLastCalledWith([4, 5, 6], 'Japanese');
+
+                expect(
+                    await call(IPC.animeSubtitleGenerateMany, {
+                        episodeIds: [4, 5, 6],
+                        audioLanguage: 'Japanese',
+                        language: 'Japanese',
+                        missingSubtitleLanguage: 'Klingon'
+                    })
+                ).toEqual({ ok: false, reason: 'missing' });
+                expect(subtitles.generatable).toHaveBeenCalledTimes(2);
+            });
+
             it('checks the settings for the chosen languages and gives the answer as it is', async () => {
                 const { call, subtitles } = setup();
                 expect(await call(IPC.animeSubtitleGenerateSetup, { audioLanguage: 'Japanese', language: 'Spanish' })).toEqual({ ok: true });

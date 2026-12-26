@@ -37,6 +37,7 @@ import { MangaStoreSettings } from './MangaStoreSettings';
 import { formatResolution } from './settingsFormat';
 import { MangaTranslationSettings } from './MangaTranslationSettings';
 import { TranslationSettings } from './TranslationSettings';
+import { AnkiSettingsSection } from './AnkiSettings';
 import { UpdateActions } from './UpdateActions';
 import { updateSummary } from './updateText';
 
@@ -879,6 +880,8 @@ export function SettingsPanel({ scope }: SettingsPanelProps) {
                     </fieldset>
 
                     <TranslationSettings draft={draft} change={change} edit={edit} changeMany={changeMany} />
+
+                    <AnkiSettingsSection draft={draft} change={change} edit={edit} />
 
                     <ProgramsStatusBlock place="anime" />
 

@@ -13,6 +13,7 @@ import { DEFAULT_THEME_CHOICE } from '@shared/themeChoice';
 import type { ThemeChoice } from '@shared/types';
 import { createAnimeRuntime } from './animeRuntime';
 import { registerAnimeHandlers } from './ipc/registerAnimeHandlers';
+import { registerAnkiHandlers, type AnkiHandlersHandle } from './ipc/registerAnkiHandlers';
 import { registerMangaHandlers } from './ipc/registerMangaHandlers';
 import { registerCutHandlers } from './ipc/registerCutHandlers';
 import { registerConvertHandlers } from './ipc/registerConvertHandlers';
@@ -40,6 +41,11 @@ import { registerLogHandlers, type LogWatchers } from './ipc/registerLogHandlers
 import { processLogs } from './services/logHub';
 import { VideoThumbnails } from './services/videoThumbnails';
 import { JsonStore } from './services/jsonStore';
+import { createLlmAccess } from './services/llmAccess';
+import { AnkiDictionaryDb } from './services/ankiDictionaryDb';
+import { createVoicevoxToolManager, type VoicevoxToolManager } from './services/ankiVoicevoxTool';
+import { createFfmpegRunner as createAudioFfmpegRunner } from './services/audioExtractor';
+import { subtitleModelOf } from '@shared/translationModel';
 import { LlmTokenStore, type SecretCipher } from './services/llmTokenStore';
 import { fetchWithoutTimeLimit } from './services/unlimitedFetch';
 import { createDiagnosticLog, type DiagnosticLog } from './services/diagnosticLog';
@@ -105,6 +111,9 @@ let quitting = false;
 let diagnosticLog: DiagnosticLog | null = null;
 let logWatchers: LogWatchers | null = null;
 let bridgeWarningShown = false;
+let forceAbortActive: () => void = () => {
+    return undefined;
+};
 let readThemeChoice: () => ThemeChoice = () => {
     return DEFAULT_THEME_CHOICE;
 };
@@ -687,6 +696,15 @@ function bootstrap(): BootstrapResult {
     const autostart = createAutostart();
     autostart.sync(settingsStore.get().launchAtLogin);
 
+    let ankiDictionaryDb: AnkiDictionaryDb | null = null;
+    try {
+        ankiDictionaryDb = new AnkiDictionaryDb(join(dataDir, 'anki', 'dictionaries.sqlite'));
+    } catch (error) {
+        diagnosticLog?.write(`Could not open Anki dictionary database: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    let voicevoxTool: VoicevoxToolManager | null = null;
+    let ankiHandlers: AnkiHandlersHandle | null = null;
     let shutdownDone = false;
     let shuttingDown = false;
     app.on('before-quit', (event) => {
@@ -703,6 +721,7 @@ function bootstrap(): BootstrapResult {
             explorerThumbnails.cancelPending();
             explorerThumbnails.cancelPreview();
             anime?.stopBackgroundChecks();
+            ankiDictionaryDb?.beginShutdown();
             return Promise.all([
                 queue.shutdown(),
                 converter.shutdown(),
@@ -710,7 +729,10 @@ function bootstrap(): BootstrapResult {
                 anime?.queue.shutdown(),
                 manga?.shutdown(),
                 operationLocks.anime.waitForIdle(),
-                operationLocks.manga.waitForIdle()
+                operationLocks.manga.waitForIdle(),
+                ankiHandlers?.shutdown(),
+                voicevoxTool?.shutdown?.(),
+                ankiDictionaryDb?.waitForIdle()
             ]);
         };
         if (
@@ -721,7 +743,10 @@ function bootstrap(): BootstrapResult {
             manga?.queue.hasRunsToEnd() ||
             manga?.hasProcessesToEnd() ||
             operationLocks.anime.isBusy() ||
-            operationLocks.manga.isBusy()
+            operationLocks.manga.isBusy() ||
+            ankiHandlers?.hasActive() ||
+            voicevoxTool?.isBusy?.() ||
+            ankiDictionaryDb?.isBusy()
         ) {
             event.preventDefault();
             shuttingDown = true;
@@ -736,6 +761,69 @@ function bootstrap(): BootstrapResult {
     });
 
     registerAnimeHandlers(ipcMain, anime ? { ...anime.handlers, operationLock: operationLocks.anime } : null);
+    const voicevoxHelperName = process.platform === 'win32' ? 'voicevox_say.exe' : 'voicevox_say';
+    const voicevoxHelperPath = join(
+        app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'),
+        'voicevox-helper',
+        voicevoxHelperName
+    );
+    voicevoxTool = createVoicevoxToolManager({
+        rootDirectory: process.env.PULLWAVE_TOOLS_DIR ?? join(dataDir, 'tools'),
+        helperPath: voicevoxHelperPath,
+        onState: (state) => {
+            sendToRenderer(IPC.eventAnkiVoicevoxTool, state);
+        }
+    });
+    forceAbortActive = () => {
+        ankiHandlers?.abortActive();
+        void voicevoxTool?.shutdown();
+    };
+    ankiHandlers = registerAnkiHandlers(ipcMain, {
+        getSettings: () => {
+            return settingsStore.get().anki;
+        },
+        resolveEpisodePath: (episodeId) => {
+            return anime ? anime.media.resolve('episode', episodeId, '') : null;
+        },
+        getFfmpegRunner: () => {
+            const path = resolver.ffmpeg(settingsStore.get()).path;
+            return path.length > 0 ? createAudioFfmpegRunner(path) : null;
+        },
+        getLlmAccess: createLlmAccess({
+            getModel: () => {
+                return subtitleModelOf(settingsStore.get());
+            },
+            getToken: (slot) => {
+                return llmTokens.get(slot);
+            },
+            fetchImpl: fetchWithoutTimeLimit
+        }),
+        getOpenAiToken: () => {
+            return llmTokens.get('openai') ?? llmTokens.get('speech-openai');
+        },
+        voicevoxTool,
+        dictionaryDb: ankiDictionaryDb,
+        chooseDictionaryFile: async () => {
+            const options = {
+                properties: ['openFile'] as Array<'openFile'>,
+                filters: [
+                    { name: 'Dictionaries', extensions: ['zip', 'json'] },
+                    { name: 'All files', extensions: ['*'] }
+                ]
+            };
+            const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+            return result.canceled ? null : (result.filePaths[0] ?? null);
+        }
+    });
+    app.on('will-quit', () => {
+        ankiHandlers?.abortActive();
+        void voicevoxTool?.shutdown();
+        try {
+            ankiDictionaryDb?.close();
+        } catch (error) {
+            diagnosticLog?.write(`Could not close Anki dictionary database: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    });
     registerMangaHandlers(ipcMain, manga ? { ...manga.handlers, operationLock: operationLocks.manga } : null);
     removeLegacyBinaries(dataDir, [settingsStore.get().ytdlpPath, settingsStore.get().ffmpegPath, process.env.PULLWAVE_ANI_CLI ?? ''], (message) => {
         diagnosticLog?.write(message);
@@ -1032,5 +1120,21 @@ if (!app.requestSingleInstanceLock()) {
 
     app.on('window-all-closed', () => {
         app.quit();
+    });
+
+    let forceExitArmed = false;
+    const handleSignal = (exitCode: number): void => {
+        if (forceExitArmed) {
+            forceAbortActive();
+            process.exit(exitCode);
+        }
+        forceExitArmed = true;
+        app.quit();
+    };
+    process.on('SIGINT', () => {
+        handleSignal(130);
+    });
+    process.on('SIGTERM', () => {
+        handleSignal(143);
     });
 }

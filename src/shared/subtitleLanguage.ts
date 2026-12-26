@@ -103,6 +103,36 @@ export function findSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: 
     return partial;
 }
 
+const FROM_OR_AUDIO_HINT = /\b(?:from|audio|dub|dubbed)\b/i;
+const SUFFIX_CODE = /\.([a-z]{2,3})$/;
+
 export function hasSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: TranslationLanguage): boolean {
     return findSubtitleIn(tracks, language) !== undefined;
+}
+
+export function hasFullSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: TranslationLanguage): boolean {
+    for (const track of tracks) {
+        if (PARTIAL_SUBTITLE.test(track.label)) {
+            continue;
+        }
+        const plain = withoutAccents(track.label.trim().toLowerCase());
+        const hasAudioHint = FROM_OR_AUDIO_HINT.test(plain);
+        if (labelIsInLanguage(track.label, language)) {
+            if (hasAudioHint) {
+                const primaryPart = plain.split(/[(\-–—]|\bfrom\b/)[0]?.trim() ?? '';
+                if (!labelIsInLanguage(primaryPart, language)) {
+                    continue;
+                }
+            }
+            return true;
+        }
+        if (hasAudioHint) {
+            continue;
+        }
+        const suffixCode = SUFFIX_CODE.exec(plain)?.[1];
+        if (suffixCode !== undefined && CODES[language].includes(suffixCode)) {
+            return true;
+        }
+    }
+    return false;
 }

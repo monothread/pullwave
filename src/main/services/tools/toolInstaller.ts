@@ -44,9 +44,14 @@ function isDiskError(error: unknown): boolean {
     return code === 'ENOSPC' || code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'EDQUOT';
 }
 
+function isAborted(signal: AbortSignal | undefined): boolean {
+    return signal?.aborted === true;
+}
+
 export class ToolInstaller {
     private readonly states = new Map<ToolId, ToolState>();
     private readonly running = new Map<ToolId, Promise<ToolState>>();
+    private readonly controllers = new Map<ToolId, AbortController>();
 
     constructor(private readonly deps: ToolInstallerDependencies) {}
 
@@ -71,12 +76,37 @@ export class ToolInstaller {
         return this.isReady(spec) ? this.baseState(spec, 'ready', 100) : (current ?? this.baseState(spec, 'missing', 0));
     }
 
+    isBusy(): boolean {
+        return this.running.size > 0;
+    }
+
+    async shutdown(): Promise<void> {
+        for (const controller of this.controllers.values()) {
+            controller.abort();
+        }
+        await Promise.allSettled([...this.running.values()]);
+    }
+
     install(spec: ToolSpec, signal?: AbortSignal, keepOthers = false, verify?: InstallVerifier): Promise<ToolState> {
         const existing = this.running.get(spec.id);
         if (existing !== undefined) {
             return existing;
         }
-        const job = this.run(spec, signal, keepOthers, verify).finally(() => {
+        const controller = new AbortController();
+        const onCallerAbort = (): void => {
+            controller.abort();
+        };
+        if (signal?.aborted === true) {
+            controller.abort();
+        } else {
+            signal?.addEventListener('abort', onCallerAbort, { once: true });
+        }
+        this.controllers.set(spec.id, controller);
+        const job = this.run(spec, controller.signal, keepOthers, verify).finally(() => {
+            signal?.removeEventListener('abort', onCallerAbort);
+            if (this.controllers.get(spec.id) === controller) {
+                this.controllers.delete(spec.id);
+            }
             this.running.delete(spec.id);
         });
         this.running.set(spec.id, job);
@@ -92,12 +122,16 @@ export class ToolInstaller {
         const staging = join(folder, `staging-${spec.version}`);
         try {
             await this.fetchArchive(spec, archive, signal);
-            await this.unpack(spec, archive, staging, verify);
+            await this.unpack(spec, archive, staging, signal, verify);
             await this.complete(spec, staging, folder, keepOthers);
             return this.publish(spec, 'ready', 100);
         } catch (error) {
-            rmSync(staging, { recursive: true, force: true });
-            rmSync(archive, { force: true });
+            try {
+                rmSync(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+                rmSync(archive, { force: true, maxRetries: 3, retryDelay: 50 });
+            } catch {
+                void 0;
+            }
             if (signal?.aborted === true) {
                 return this.publish(spec, 'missing', 0);
             }
@@ -124,7 +158,10 @@ export class ToolInstaller {
         }
     }
 
-    private async unpack(spec: ToolSpec, archive: string, staging: string, verify?: InstallVerifier): Promise<void> {
+    private async unpack(spec: ToolSpec, archive: string, staging: string, signal?: AbortSignal, verify?: InstallVerifier): Promise<void> {
+        if (isAborted(signal)) {
+            throw new InstallFailure('INVALID', 'Installation cancelled');
+        }
         this.publish(spec, 'extracting', EXTRACT_PERCENT);
         rmSync(staging, { recursive: true, force: true });
         if (spec.format === 'raw') {
@@ -133,7 +170,10 @@ export class ToolInstaller {
             copyFileSync(archive, target);
         } else {
             const extract = this.deps.extract ?? extractArchive;
-            await extract(spec.format, archive, { destination: staging, stripComponents: spec.stripComponents, exclude: spec.exclude });
+            await extract(spec.format, archive, { destination: staging, stripComponents: spec.stripComponents, exclude: spec.exclude, signal });
+        }
+        if (isAborted(signal)) {
+            throw new InstallFailure('INVALID', 'Installation cancelled');
         }
         spec.executables.forEach((relativePath) => {
             const path = join(staging, relativePath);

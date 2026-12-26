@@ -1,5 +1,5 @@
 import { TRANSLATION_LANGUAGES, type AnimeSubtitleTrack, type TranslationLanguage } from '@shared/anime';
-import { findSubtitleIn, hasSubtitleIn, labelIsInLanguage } from '@shared/subtitleLanguage';
+import { findSubtitleIn, hasFullSubtitleIn, hasSubtitleIn, labelIsInLanguage } from '@shared/subtitleLanguage';
 import { sourceLabelOf } from '@main/services/subtitleFiles';
 
 const LABELS: Record<TranslationLanguage, readonly string[]> = {
@@ -129,5 +129,16 @@ describe('hasSubtitleIn', () => {
     it('finds none without subtitles, or when all are in other languages', () => {
         expect(hasSubtitleIn([], 'Spanish')).toBe(false);
         expect(hasSubtitleIn([{ id: '', label: 'English', kind: 'default' }], 'Spanish')).toBe(false);
+    });
+});
+
+describe('hasFullSubtitleIn', () => {
+    it('rejects partial subtitles and audio or dub hints without parentheses', () => {
+        expect(hasFullSubtitleIn([{ id: '1', label: 'Japanese (Forced)', kind: 'source' }], 'Japanese')).toBe(false);
+        expect(hasFullSubtitleIn([{ id: '2', label: 'English from Japanese audio', kind: 'source' }], 'Japanese')).toBe(false);
+        expect(hasFullSubtitleIn([{ id: '3', label: 'English - Japanese dub', kind: 'source' }], 'Japanese')).toBe(false);
+        expect(hasFullSubtitleIn([{ id: '4', label: 'English audio.ja', kind: 'source' }], 'Japanese')).toBe(false);
+        expect(hasFullSubtitleIn([{ id: '5', label: 'Japanese (from audio)', kind: 'source' }], 'Japanese')).toBe(true);
+        expect(hasFullSubtitleIn([{ id: '6', label: 'episode.ja', kind: 'generated' }], 'Japanese')).toBe(true);
     });
 });

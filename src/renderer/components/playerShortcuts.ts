@@ -17,8 +17,8 @@ const SHORTCUT_BY_KEY: Readonly<Record<string, PlayerShortcut>> = {
 
 const SEEK_SLIDER_CLASS = 'player__seek';
 
-const BUTTON_PANELS_SELECTOR = '.player__settings, .player__manager, .player__auto-next';
-const SUBTITLE_SHORTCUT_BLOCKED_SELECTOR = '.modal, .player__auto-next';
+const BUTTON_PANELS_SELECTOR = '.player__settings, .player__manager, .player__auto-next, .player__anki-popup';
+const SUBTITLE_SHORTCUT_BLOCKED_SELECTOR = '.modal, .player__auto-next, .player__anki-popup';
 
 function ownsKey(target: EventTarget | null, key: string, shortcut: PlayerShortcut): boolean {
     if (!(target instanceof HTMLElement)) {

@@ -39,7 +39,8 @@ import {
     type SubtitleEstimateResponse,
     type SubtitleTranslateRequest,
     type SubtitleTranslateResponse,
-    asTranslationLanguage
+    asTranslationLanguage,
+    type TranslationLanguage
 } from '@shared/anime';
 import { IPC } from '@shared/constants';
 import { cleanSeasonName, cleanSeriesName, isValidSeason, sameSeries } from '@shared/series';
@@ -97,7 +98,7 @@ export interface AnimeHandlerDependencies {
         estimate: (request: SubtitleEstimateRequest) => Promise<SubtitleEstimateResponse>;
         cancelTranslation: (episodeId: number | null) => void;
         generate: (request: SubtitleGenerateRequest) => Promise<SubtitleGenerateResponse>;
-        generatable: (episodeIds: readonly number[]) => number[];
+        generatable: (episodeIds: readonly number[], missingSubtitleLanguage?: TranslationLanguage) => number[];
         generationSetup: (request: SubtitleGenerateSetupRequest) => Promise<SubtitleGenerateSetupResponse>;
         estimateGeneration: (episodeId: number) => Promise<SubtitleGenerateEstimateResponse>;
         cancelGeneration: (episodeId: number) => void;
@@ -976,8 +977,16 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         const setup = asGenerateSetup((typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>);
         return setup === null ? Promise.resolve({ ok: false, reason: 'missing' }) : deps.subtitles.generationSetup(setup);
     });
-    ipcMain.handle(IPC.animeSubtitleGeneratable, (_event, episodeIds): number[] => {
-        return deps.subtitles.generatable(validIds(episodeIds).slice(0, MAX_EPISODES_PER_REQUEST));
+    ipcMain.handle(IPC.animeSubtitleGeneratable, (_event, episodeIds, missingSubtitleLanguage): number[] => {
+        const ids = validIds(episodeIds).slice(0, MAX_EPISODES_PER_REQUEST);
+        if (missingSubtitleLanguage === undefined || missingSubtitleLanguage === null) {
+            return deps.subtitles.generatable(ids);
+        }
+        const language = asTranslationLanguage(missingSubtitleLanguage);
+        if (language === null) {
+            return [];
+        }
+        return deps.subtitles.generatable(ids, language);
     });
     ipcMain.handle(IPC.animeSubtitleGenerateMany, async (_event, input): Promise<SubtitleGenerateManyResponse> => {
         const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
@@ -985,11 +994,17 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (setup === null) {
             return { ok: false, reason: 'missing' };
         }
+        const hasLanguageFilter = raw.missingSubtitleLanguage !== undefined && raw.missingSubtitleLanguage !== null;
+        const missingSubtitleLanguage = hasLanguageFilter ? asTranslationLanguage(raw.missingSubtitleLanguage) : null;
+        if (hasLanguageFilter && missingSubtitleLanguage === null) {
+            return { ok: false, reason: 'missing' };
+        }
         const checked = await deps.subtitles.generationSetup(setup);
         if (!checked.ok) {
             return checked;
         }
-        const ids = deps.subtitles.generatable(validIds(raw.episodeIds).slice(0, MAX_EPISODES_PER_REQUEST));
+        const idsInput = validIds(raw.episodeIds).slice(0, MAX_EPISODES_PER_REQUEST);
+        const ids = missingSubtitleLanguage === null ? deps.subtitles.generatable(idsInput) : deps.subtitles.generatable(idsInput, missingSubtitleLanguage);
         ids.forEach((episodeId) => {
             void refreshWhenGenerated(episodeId, deps.subtitles.generate({ episodeId, ...setup }));
         });

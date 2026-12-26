@@ -35,8 +35,10 @@ function goodDownload(overrides: Partial<DownloadResult> = {}): { download: Down
     return { download, calls };
 }
 
-function goodExtract(files: string[] = ['jre/bin/java', 'bin/server.jar']): { extract: Extract; calls: unknown[] } {
-    const calls: unknown[] = [];
+type ExtractCall = { format: Parameters<Extract>[0]; file: Parameters<Extract>[1]; options: Parameters<Extract>[2] };
+
+function goodExtract(files: string[] = ['jre/bin/java', 'bin/server.jar']): { extract: Extract; calls: ExtractCall[] } {
+    const calls: ExtractCall[] = [];
     const extract: Extract = (format, file, options) => {
         calls.push({ format, file, options });
         files.forEach((path) => {
@@ -82,9 +84,14 @@ describe('ToolInstaller', () => {
         expect(result).toEqual({ id: 'suwayomi', status: 'ready', version: 'v1', bytesDone: 0, bytesTotal: 0, percent: 100, error: null });
         expect(downloads).toHaveLength(1);
         expect(downloads[0]).toMatchObject({ url: SPEC.url, destination: join(folder, 'download-v1.part'), expectedBytes: 1000 });
-        expect(extractions).toEqual([
-            { format: 'tar.gz', file: join(folder, 'download-v1.part'), options: { destination: join(folder, 'staging-v1'), stripComponents: 1, exclude: ['electron'] } }
-        ]);
+        expect(extractions).toHaveLength(1);
+        expect(extractions[0]?.format).toBe('tar.gz');
+        expect(extractions[0]?.file).toBe(join(folder, 'download-v1.part'));
+        expect(extractions[0]?.options.destination).toBe(join(folder, 'staging-v1'));
+        expect(extractions[0]?.options.stripComponents).toBe(1);
+        expect(extractions[0]?.options.exclude).toEqual(['electron']);
+        expect(extractions[0]?.options.signal).toBeInstanceOf(AbortSignal);
+        expect(extractions[0]?.options.signal?.aborted).toBe(false);
         expect(states.map((state) => {
             return [state.status, state.percent];
         })).toEqual([

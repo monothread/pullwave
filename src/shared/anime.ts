@@ -481,6 +481,7 @@ export type SubtitleGenerateSetupRequest = Omit<SubtitleGenerateRequest, 'episod
 
 export interface SubtitleGenerateManyRequest extends SubtitleGenerateSetupRequest {
     episodeIds: number[];
+    missingSubtitleLanguage?: TranslationLanguage;
 }
 
 export function isSpokenLanguage(audioLanguage: TranscriptionLanguage, language: TranslationLanguage): boolean {

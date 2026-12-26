@@ -489,7 +489,56 @@ const storage: CyberApi['storage'] = {
     }
 };
 
+const anki: CyberApi['anki'] = {
+    status: (url, modelName) => {
+        return ipcRenderer.invoke(IPC.ankiStatus, url, modelName);
+    },
+    modelFields: (modelName, url) => {
+        return ipcRenderer.invoke(IPC.ankiModelFields, modelName, url);
+    },
+    ensureModel: (modelName, url, fieldMap) => {
+        return ipcRenderer.invoke(IPC.ankiEnsureModel, modelName, url, fieldMap);
+    },
+    extractAudio: (request) => {
+        return ipcRenderer.invoke(IPC.ankiExtractAudio, request);
+    },
+    synthesizeWordAudio: (request) => {
+        return ipcRenderer.invoke(IPC.ankiWordAudio, request);
+    },
+    voicevoxStatus: () => {
+        return ipcRenderer.invoke(IPC.ankiVoicevoxStatus);
+    },
+    installVoicevox: () => {
+        return ipcRenderer.invoke(IPC.ankiVoicevoxInstall);
+    },
+    onVoicevoxState: (listener) => {
+        return subscribe<ToolState>(IPC.eventAnkiVoicevoxTool, listener);
+    },
+    addCard: (draft) => {
+        return ipcRenderer.invoke(IPC.ankiAddCard, draft);
+    },
+    knownWords: () => {
+        return ipcRenderer.invoke(IPC.ankiKnownWords);
+    },
+    aiLookup: (request) => {
+        return ipcRenderer.invoke(IPC.ankiAiLookup, request);
+    },
+    listDictionaries: () => {
+        return ipcRenderer.invoke(IPC.ankiDictList);
+    },
+    importDictionary: () => {
+        return ipcRenderer.invoke(IPC.ankiDictImport);
+    },
+    removeDictionary: (id) => {
+        return ipcRenderer.invoke(IPC.ankiDictRemove, id);
+    },
+    lookupDictionary: (request) => {
+        return ipcRenderer.invoke(IPC.ankiDictLookup, request);
+    }
+};
+
 const api: CyberApi = {
+    anki,
     manga,
     storage,
     getSettings: () => {
@@ -723,8 +772,8 @@ const api: CyberApi = {
     generateAnimeSubtitles: (request) => {
         return ipcRenderer.invoke(IPC.animeSubtitleGenerateMany, request);
     },
-    listGeneratableEpisodes: (episodeIds) => {
-        return ipcRenderer.invoke(IPC.animeSubtitleGeneratable, episodeIds);
+    listGeneratableEpisodes: (episodeIds, missingSubtitleLanguage) => {
+        return ipcRenderer.invoke(IPC.animeSubtitleGeneratable, episodeIds, missingSubtitleLanguage);
     },
     checkSubtitleGenerationSetup: (request) => {
         return ipcRenderer.invoke(IPC.animeSubtitleGenerateSetup, request);

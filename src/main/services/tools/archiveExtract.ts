@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmodSync, createWriteStream } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import * as tar from 'tar';
 import yauzl from 'yauzl';
 import type { ArchiveFormat } from '@shared/tools';
+import { killProcessTree } from '../processTree';
 
 export class ArchiveError extends Error {}
 
@@ -13,6 +14,7 @@ export interface ExtractOptions {
     destination: string;
     stripComponents: number;
     exclude: readonly string[];
+    signal?: AbortSignal;
 }
 
 export function stripPath(path: string, components: number): string | null {
@@ -39,12 +41,18 @@ export function safeTarget(destination: string, strippedPath: string): string {
 }
 
 async function extractTarGz(file: string, options: ExtractOptions): Promise<void> {
+    if (options.signal?.aborted === true) {
+        throw new ArchiveError('Extraction cancelled');
+    }
     await mkdir(options.destination, { recursive: true });
     await tar.x({
         file,
         cwd: options.destination,
         strip: options.stripComponents,
         filter: (path) => {
+            if (options.signal?.aborted === true) {
+                throw new ArchiveError('Extraction cancelled');
+            }
             const stripped = stripPath(path, options.stripComponents);
             return stripped !== null && !isExcluded(stripped, options.exclude);
         }
@@ -56,25 +64,102 @@ function systemTar(platform: NodeJS.Platform): string {
 }
 
 const TAR_TIMEOUT_MS = 300_000;
+const TAR_KILL_GRACE_MS = 2_000;
 
-export type RunTar = (command: string, args: string[]) => Promise<void>;
+export type RunTar = (command: string, args: string[], signal?: AbortSignal) => Promise<void>;
 
-function defaultRunTar(command: string, args: string[]): Promise<void> {
+function defaultRunTar(command: string, args: string[], signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) {
+        return Promise.reject(new ArchiveError('Extraction cancelled'));
+    }
     return new Promise((resolveRun, reject) => {
-        execFile(command, args, { timeout: TAR_TIMEOUT_MS, maxBuffer: 10_000_000 }, (error, _stdout, stderr) => {
-            if (error === null) {
-                resolveRun();
+        const child = spawn(command, args, {
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'ignore', 'pipe'],
+            windowsHide: true
+        });
+        let stderr = '';
+        let settled = false;
+        let killTimer: ReturnType<typeof setTimeout> | null = null;
+        let forcedError: ArchiveError | null = null;
+
+        const finish = (error: ArchiveError | null): void => {
+            if (settled) {
                 return;
             }
+            settled = true;
+            clearTimeout(timeout);
+            if (killTimer !== null) {
+                clearTimeout(killTimer);
+            }
+            signal?.removeEventListener('abort', onAbort);
+            if (error === null) {
+                resolveRun();
+            } else {
+                reject(error);
+            }
+        };
+
+        const terminate = (error: ArchiveError): void => {
+            if (forcedError !== null) {
+                return;
+            }
+            forcedError = error;
+            killProcessTree(child, process.platform, undefined, 'SIGTERM');
+            killTimer = setTimeout(() => {
+                if (!settled) {
+                    killProcessTree(child, process.platform, undefined, 'SIGKILL');
+                    killTimer = setTimeout(() => {
+                        finish(error);
+                    }, TAR_KILL_GRACE_MS);
+                }
+            }, TAR_KILL_GRACE_MS);
+        };
+
+        const onAbort = (): void => {
+            terminate(new ArchiveError('Extraction cancelled'));
+        };
+        const timeout = setTimeout(() => {
+            terminate(new ArchiveError('tar timed out while unpacking the archive'));
+        }, TAR_TIMEOUT_MS);
+
+        signal?.addEventListener('abort', onAbort, { once: true });
+        child.stderr.on('data', (chunk: Buffer) => {
+            stderr = (stderr + chunk.toString('utf-8')).slice(-8000);
+        });
+        child.on('error', (error) => {
             const missing = (error as { code?: unknown }).code === 'ENOENT';
-            reject(new ArchiveError(missing ? 'The tar program of the system was not found, and it is needed to unpack this file' : `tar could not unpack the file (it needs to know xz): ${stderr.trim() || error.message}`));
+            finish(
+                forcedError ??
+                    new ArchiveError(
+                        missing
+                            ? 'The tar program of the system was not found, and it is needed to unpack this file'
+                            : `tar could not unpack the file (it needs to know xz): ${stderr.trim() || error.message}`
+                    )
+            );
+        });
+        child.on('close', (code) => {
+            if (forcedError !== null) {
+                finish(forcedError);
+                return;
+            }
+            if (code === 0) {
+                finish(null);
+                return;
+            }
+            finish(new ArchiveError(`tar could not unpack the file (it needs to know xz): ${stderr.trim() || `exit code ${String(code)}`}`));
         });
     });
 }
 
 async function extractTarXz(file: string, options: ExtractOptions, run: RunTar, platform: NodeJS.Platform): Promise<void> {
     await mkdir(options.destination, { recursive: true });
-    await run(systemTar(platform), ['-xJf', file, '-C', options.destination, `--strip-components=${String(options.stripComponents)}`]);
+    const args = ['-xJf', file, '-C', options.destination, `--strip-components=${String(options.stripComponents)}`];
+    if (options.signal === undefined) {
+        await run(systemTar(platform), args);
+    } else {
+        await run(systemTar(platform), args, options.signal);
+    }
     for (const folder of options.exclude) {
         await rm(safeTarget(options.destination, folder), { recursive: true, force: true });
     }
@@ -142,6 +227,10 @@ async function extractZip(file: string, options: ExtractOptions): Promise<void> 
             }
         });
         zip.on('entry', (entry: yauzl.Entry) => {
+            if (options.signal?.aborted === true) {
+                fail(new ArchiveError('Extraction cancelled'));
+                return;
+            }
             const stripped = stripPath(entry.fileName, options.stripComponents);
             if (stripped === null || isExcluded(stripped, options.exclude)) {
                 zip.readEntry();

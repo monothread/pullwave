@@ -10,7 +10,12 @@ export function useSubtitleStyle(video: RefObject<HTMLVideoElement | null>): Sub
     const [scale, setScale] = useState(readSubtitleScale);
 
     useEffect(() => {
-        video.current?.style.setProperty('--subtitle-scale', String(scale));
+        const element = video.current;
+        if (!element) {
+            return;
+        }
+        element.style.setProperty('--subtitle-scale', String(scale));
+        element.parentElement?.style.setProperty('--subtitle-scale', String(scale));
     }, [video, scale]);
 
     function resize(direction: 1 | -1): void {

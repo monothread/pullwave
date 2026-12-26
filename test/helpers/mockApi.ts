@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from '@shared/constants';
+import type { AnkiApi } from '@shared/anki';
 import type { AnimeAddResponse, AnimeAudioCheckResponse, AnimeRepairResponse, AnimeCheckResponse, AnimeCheckState, AnimeNewEpisodes, AutoTranslateOffReason, AnimeUpdateEntry, AnimeRenameSeriesResponse, AnimeCoverUpdate, AnimeHistoryEntry, AnimeImportResponse, AnimeSubtitleCheckResponse, AnimeSubtitleDeleteResponse, AnimeMigrationProgress, AnimeMigrationResponse, AnimeSeriesResponse, AnimeJob, AnimeScheduleResponse, AnimeSubtitleImportResponse, AnimeSubtitleTrack, LibraryAnime, SubtitleEstimateResponse, SubtitleGenerateEstimateResponse, SubtitleGenerateManyResponse, SubtitleGenerateResponse, SubtitleGenerateSetupResponse, SubtitleGenerationJob, SubtitleJobs, SubtitleTranslatableResponse, SubtitleTranslateResponse, SubtitleTranslationJob } from '@shared/anime';
 import type { ConvertChooseResponse, ConvertProbeResponse, ConvertRun, ConvertStartResponse } from '@shared/convert';
 import type { CutChooseResponse, CutPreviewResponse, CutRun, CutStartResponse } from '@shared/cut';
@@ -21,6 +22,7 @@ import type { ProgramInfo, ProgramResetResult, ProgramUpdateResult, ProgramVersi
 import { PROGRAM_IDS, type ProgramId, type ToolState } from '@shared/tools';
 import type { AppUpdateState, CyberApi, DownloadJob } from '@shared/types';
 
+export type MockAnkiApi = { [K in keyof AnkiApi]: ReturnType<typeof vi.fn> };
 export type MockMangaApi = { [K in keyof MangaApi]: ReturnType<typeof vi.fn> };
 export type MockProgramsApi = { [K in keyof CyberApi['programs']]: ReturnType<typeof vi.fn> };
 export type MockCutApi = { [K in keyof CyberApi['cut']]: ReturnType<typeof vi.fn> };
@@ -53,7 +55,8 @@ export function makeProgramVersions(overrides: Partial<ProgramVersions> = {}): P
 }
 
 export interface MockApiHandle {
-    api: { [K in Exclude<keyof CyberApi, 'manga' | 'storage' | 'programs' | 'cut' | 'convert' | 'merge' | 'explorer' | 'logs'>]: ReturnType<typeof vi.fn> } & {
+    api: { [K in Exclude<keyof CyberApi, 'anki' | 'manga' | 'storage' | 'programs' | 'cut' | 'convert' | 'merge' | 'explorer' | 'logs'>]: ReturnType<typeof vi.fn> } & {
+        anki: MockAnkiApi;
         manga: MockMangaApi;
         storage: MockStorageApi;
         programs: MockProgramsApi;
@@ -599,7 +602,66 @@ export function createMockApi(): MockApiHandle {
         })
     };
 
+    const anki: MockAnkiApi = {
+        status: vi.fn(async () => {
+            return { ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true };
+        }),
+        modelFields: vi.fn(async () => {
+            return { ok: true, fields: [] };
+        }),
+        ensureModel: vi.fn(async () => {
+            return { ok: true, created: false };
+        }),
+        extractAudio: vi.fn(async () => {
+            return { ok: false, reason: 'missing' };
+        }),
+        synthesizeWordAudio: vi.fn(async () => {
+            return { ok: false, reason: 'disabled' };
+        }),
+        voicevoxStatus: vi.fn(async () => {
+            return {
+                configured: false,
+                supported: true,
+                state: { id: 'voicevox', status: 'missing', version: null, bytesDone: 0, bytesTotal: 0, percent: 0, error: null }
+            };
+        }),
+        installVoicevox: vi.fn(async () => {
+            return {
+                configured: false,
+                supported: true,
+                state: { id: 'voicevox', status: 'missing', version: null, bytesDone: 0, bytesTotal: 0, percent: 0, error: null }
+            };
+        }),
+        onVoicevoxState: vi.fn(() => {
+            return () => {
+                return undefined;
+            };
+        }),
+        addCard: vi.fn(async () => {
+            return { ok: true, noteId: 1 };
+        }),
+        knownWords: vi.fn(async () => {
+            return { ok: true, deckName: 'Default', fieldName: 'Expression', words: [] };
+        }),
+        aiLookup: vi.fn(async () => {
+            return { ok: false, reason: 'no-token' };
+        }),
+        listDictionaries: vi.fn(async () => {
+            return [];
+        }),
+        importDictionary: vi.fn(async () => {
+            return { ok: false, reason: 'cancelled' };
+        }),
+        removeDictionary: vi.fn(async () => {
+            return [];
+        }),
+        lookupDictionary: vi.fn(async () => {
+            return { ok: true, entries: [], hasDictionary: false };
+        })
+    };
+
     const api: MockApiHandle['api'] = {
+        anki,
         manga,
         storage,
         programs,

@@ -7,12 +7,14 @@ interface ConfirmDialogProps {
     message: string;
     confirmLabel: string;
     cancelLabel: string;
+    destructive?: boolean;
     onConfirm: () => void;
     onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, destructive = true, onConfirm, onCancel }: ConfirmDialogProps) {
     const titleId = useId();
+    const messageId = useId();
     const { dialogRef, handleKeyDown } = useModalDialog(onCancel, true);
     return createPortal(
         <div
@@ -23,11 +25,21 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, onCon
                 }
             }}
         >
-            <div ref={dialogRef} className="modal modal--confirm" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown}>
+            <div
+                ref={dialogRef}
+                className="modal modal--confirm"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                aria-describedby={messageId}
+                onKeyDown={handleKeyDown}
+            >
                 <h2 id={titleId} className="modal__title">
                     {title}
                 </h2>
-                <p className="modal__hint">{message}</p>
+                <p id={messageId} className="modal__hint">
+                    {message}
+                </p>
                 <div className="modal__actions">
                     <button
                         type="button"
@@ -40,7 +52,7 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, onCon
                     </button>
                     <button
                         type="button"
-                        className="btn btn--small btn--hot"
+                        className={destructive ? 'btn btn--small btn--hot' : 'btn btn--small'}
                         onClick={() => {
                             onConfirm();
                         }}

@@ -6,5 +6,7 @@ playwright-report/
 *.log
 resources/bin/
 resources/lib/
+resources/voicevox-helper/
 __pycache__/
 *.pyc
+.cache/

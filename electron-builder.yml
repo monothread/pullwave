@@ -22,6 +22,10 @@ linux:
         - "!**/*.pyc"
     - from: resources/THIRD_PARTY_NOTICES.md
       to: THIRD_PARTY_NOTICES.md
+    - from: resources/voicevox-helper
+      to: voicevox-helper
+      filter:
+        - voicevox_say
   target:
     - AppImage
   category: Network
@@ -42,6 +46,10 @@ win:
         - "!**/*.pyc"
     - from: resources/THIRD_PARTY_NOTICES.md
       to: THIRD_PARTY_NOTICES.md
+    - from: resources/voicevox-helper
+      to: voicevox-helper
+      filter:
+        - voicevox_say.exe
   target:
     - target: nsis
       arch: x64

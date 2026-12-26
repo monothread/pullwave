@@ -1770,3 +1770,60 @@ describe('AnimePlayer: deleting a translated subtitle', () => {
         });
     });
 });
+
+describe('AnimePlayer: Anki mining status and toggle', () => {
+    it('hides the Anki status badge when disabled and shows online or offline status when enabled', async () => {
+        render(<AnimePlayer />);
+        expect(screen.queryByTestId('player-anki-status')).toBeNull();
+
+        mock.api.anki.status.mockResolvedValueOnce({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        act(() => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        });
+        expect(await screen.findByTestId('player-anki-status')).toHaveTextContent('Anki online');
+
+        mock.api.anki.status.mockResolvedValueOnce({ ok: false, error: { code: 'connection', message: 'offline' } });
+        act(() => {
+            useAppStore.setState({
+                settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true, url: 'http://127.0.0.1:8766' } }
+            });
+        });
+        await vi.waitFor(() => {
+            expect(screen.getByTestId('player-anki-status')).toHaveTextContent('Anki offline');
+        });
+    });
+
+    it('clears an open mining popup when Anki mining is disabled so Escape closes the player and re-enabling does not reopen it', async () => {
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        Object.defineProperty(playerVideo, 'textTracks', {
+            configurable: true,
+            value: Object.assign(
+                [{ id: 'default', activeCues: [{ text: '猫が好き。', startTime: 1, endTime: 3, line: 'auto', snapToLines: false }] }],
+                { addEventListener: vi.fn(), removeEventListener: vi.fn() }
+            )
+        });
+        act(() => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        });
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        const token = within(overlay).getAllByRole('button')[0] as HTMLElement;
+        fireEvent.click(token);
+        expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+
+        act(() => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: false } } });
+        });
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+
+        act(() => {
+            useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        });
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+
+        act(() => {
+            fireEvent.keyDown(window, { key: 'Escape' });
+        });
+        expect(useAnimeStore.getState().playing).toBeNull();
+    });
+});

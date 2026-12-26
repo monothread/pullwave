@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { episodeVideoUrl, subtitleTrackUrl, type AnimeEpisodeRecord, type AnimeSubtitleCheckResponse, type AnimeSubtitleTrack, type LibraryAnime } from '@shared/anime';
 import type { Translator } from '@shared/i18n';
@@ -21,6 +21,11 @@ import {
 import { subtitleDisplayNames } from './subtitleName';
 import { SubtitleGenerateDialog } from './SubtitleGenerateDialog';
 import { SubtitleTranslateDialog } from './SubtitleTranslateDialog';
+import { SubtitleOverlay } from './SubtitleOverlay';
+import { AnkiMiningPopup, type CachedCueMedia, type CachedWordAudio } from './AnkiMiningPopup';
+import { useAnkiKnownWords } from '../hooks/useAnkiKnownWords';
+import { useAnkiStatus } from '../hooks/useAnkiStatus';
+import type { ActiveSubtitleSelection } from './ankiCard';
 import { formatClock, VideoControls } from './VideoControls';
 import { AutoNextPanel } from './AutoNextPanel';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
@@ -103,6 +108,51 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const setNotice = useAppStore((state) => {
         return state.setNotice;
     });
+    const ankiSettings = useAppStore((state) => {
+        return state.settings.anki;
+    });
+    const ankiEnabled = ankiSettings.enabled;
+    const ankiStatus = useAnkiStatus(ankiEnabled, ankiSettings.url, ankiSettings.modelName);
+    const { knownMatcher, addKnownWord } = useAnkiKnownWords(
+        ankiEnabled,
+        ankiStatus.state === 'online',
+        ankiSettings.url,
+        ankiSettings.deckName,
+        ankiSettings.fieldMap.expression
+    );
+    const [ankiSelection, setAnkiSelection] = useState<ActiveSubtitleSelection | null>(null);
+    const [ankiHighlight, setAnkiHighlight] = useState<[number, number] | null>(null);
+    const [ankiSentBubble, setAnkiSentBubble] = useState<{ word: string; id: number } | null>(null);
+    const [ankiCache, setAnkiCache] = useState<CachedCueMedia | null>(null);
+    const [ankiWordAudioCache, setAnkiWordAudioCache] = useState<CachedWordAudio | null>(null);
+    const ankiSentCountRef = useRef(0);
+    const ankiSelectionRef = useRef<ActiveSubtitleSelection | null>(null);
+    const activeAnkiSelection = ankiEnabled ? ankiSelection : null;
+    useEffect(() => {
+        return useAppStore.subscribe((state, prevState) => {
+            if (prevState.settings.anki.enabled && !state.settings.anki.enabled) {
+                setAnkiSelection(null);
+                setAnkiHighlight(null);
+                setAnkiSentBubble(null);
+                setAnkiCache(null);
+                setAnkiWordAudioCache(null);
+            }
+        });
+    }, []);
+    useEffect(() => {
+        ankiSelectionRef.current = activeAnkiSelection;
+    }, [activeAnkiSelection]);
+    useEffect(() => {
+        if (ankiSentBubble === null) {
+            return undefined;
+        }
+        const timer = window.setTimeout(() => {
+            setAnkiSentBubble(null);
+        }, 3000);
+        return () => {
+            window.clearTimeout(timer);
+        };
+    }, [ankiSentBubble]);
 
     useEffect(() => {
         let current = true;
@@ -119,6 +169,10 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     }, [episode.id, subtitleCreated, subtitleTranslated, preferredLanguage]);
 
     function chooseSubtitle(choice: string | null): void {
+        if (choice !== subtitle) {
+            setAnkiSelection(null);
+            setAnkiHighlight(null);
+        }
         setSubtitle(choice);
         saveSubtitleChoice(episode.id, choice);
     }
@@ -166,6 +220,10 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             return;
         }
         setTracks(result.tracks);
+        if (subtitle === trackId) {
+            setAnkiSelection(null);
+            setAnkiHighlight(null);
+        }
         setSubtitle((current) => {
             return current === trackId ? initialSubtitle(result.tracks, undefined, preferredLanguage) : current;
         });
@@ -197,17 +255,46 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         void refreshLibrary();
     }
 
+    const closeRef = useRef<() => void>(() => {
+        return undefined;
+    });
+    useEffect(() => {
+        closeRef.current = close;
+    });
+
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') {
-                close();
+            if (event.key === 'Escape' && ankiSelectionRef.current === null) {
+                closeRef.current();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => {
             window.removeEventListener('keydown', onKeyDown);
         };
-    });
+    }, []);
+
+    const subtitleOptions = useMemo(() => {
+        return optionsOf(tracks, language, t);
+    }, [tracks, language, t]);
+
+    const handleCacheMedia = useCallback((media: CachedCueMedia): void => {
+        setAnkiCache(media);
+    }, []);
+
+    const handleCacheWordAudio = useCallback((wordAudio: CachedWordAudio): void => {
+        setAnkiWordAudioCache(wordAudio);
+    }, []);
+
+    const handleCloseAnki = useCallback((): void => {
+        setAnkiSelection(null);
+        setAnkiHighlight(null);
+    }, []);
+
+    const handleSelectSubtitle = useCallback((selection: ActiveSubtitleSelection): void => {
+        setAnkiSelection(selection);
+        setAnkiHighlight(selection.highlight);
+    }, []);
 
     const previous = previousDownloadedEpisode(library, anime, episode);
     const next = nextDownloadedEpisode(library, anime, episode);
@@ -218,6 +305,21 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             <header className="job__head">
                 <h2 className="player__title">{title}</h2>
                 <span className="anime__actions">
+                    {ankiEnabled && ankiStatus.state !== 'disabled' && (
+                        <span
+                            className={`player__anki-status-badge${
+                                ankiStatus.state === 'online'
+                                    ? ' player__anki-status-badge--online'
+                                    : ankiStatus.state === 'offline'
+                                      ? ' player__anki-status-badge--offline'
+                                      : ''
+                            }`}
+                            role="status"
+                            data-testid="player-anki-status"
+                        >
+                            {t(`anki.status.${ankiStatus.state}`)}
+                        </span>
+                    )}
                     {previous && (
                         <button
                             type="button"
@@ -254,6 +356,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     );
 
     const videoUrl = episodeVideoUrl(episode.id, opening);
+
     const stage = (
         <>
             {resumedAt !== null && (
@@ -318,11 +421,65 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     }}
                 />
             )}
+            {ankiEnabled && (
+                <SubtitleOverlay
+                    video={video}
+                    selectedSubtitle={subtitle}
+                    activeHighlight={ankiHighlight ?? activeAnkiSelection?.highlight ?? null}
+                    activeSentence={activeAnkiSelection?.sentence ?? null}
+                    knownMatcher={knownMatcher}
+                    onSelect={handleSelectSubtitle}
+                />
+            )}
+            {ankiEnabled && ankiSentBubble !== null && (
+                <span
+                    key={ankiSentBubble.id}
+                    className="player__anki-toast"
+                    role="status"
+                    data-testid="anki-sent-bubble"
+                    onAnimationEnd={() => {
+                        setAnkiSentBubble(null);
+                    }}
+                >
+                    {t('anki.popup.sent', { word: ankiSentBubble.word })}
+                </span>
+            )}
+            {activeAnkiSelection !== null && (
+                <AnkiMiningPopup
+                    key={`${String(episode.id)}:${activeAnkiSelection.cueStart.toFixed(3)}:${activeAnkiSelection.cueEnd.toFixed(3)}:${activeAnkiSelection.sentence}:${activeAnkiSelection.term}:${String(activeAnkiSelection.highlight?.[0] ?? 0)}:${String(activeAnkiSelection.highlight?.[1] ?? 0)}`}
+                    video={video}
+                    episodeId={episode.id}
+                    animeTitle={anime.title}
+                    episodeNumber={episode.number}
+                    selection={activeAnkiSelection}
+                    settings={ankiSettings}
+                    ankiOffline={ankiStatus.state === 'offline'}
+                    cachedMedia={ankiCache}
+                    onCacheMedia={handleCacheMedia}
+                    cachedWordAudio={ankiWordAudioCache}
+                    onCacheWordAudio={handleCacheWordAudio}
+                    onHighlightChange={setAnkiHighlight}
+                    onClose={handleCloseAnki}
+                    onSent={(expression, surfaceTerm) => {
+                        addKnownWord(expression);
+                        if (surfaceTerm !== undefined && surfaceTerm.trim().length > 0 && surfaceTerm.trim() !== expression.trim()) {
+                            addKnownWord(surfaceTerm);
+                        }
+                        setAnkiSelection(null);
+                        setAnkiHighlight(null);
+                        ankiSentCountRef.current += 1;
+                        setAnkiSentBubble({ word: expression, id: ankiSentCountRef.current });
+                        setNotice({ kind: 'info', message: t('anki.popup.sent', { word: expression }) });
+                    }}
+                />
+            )}
             <VideoControls
                 video={video}
-                subtitles={optionsOf(tracks, language, t)}
+                subtitles={subtitleOptions}
                 selectedSubtitle={subtitle}
                 onSelectSubtitle={chooseSubtitle}
+                hideNativeSubtitle={ankiEnabled && subtitle !== null}
+                overlayOpen={activeAnkiSelection !== null}
                 autoNext={{ enabled: autoNext, onToggle: toggleAutoNext }}
                 preview={{ kind: 'file', url: videoUrl }}
                 subtitleManager={{

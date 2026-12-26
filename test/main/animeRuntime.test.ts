@@ -1099,6 +1099,34 @@ describe('createAnimeRuntime', () => {
                 expect(subtitles?.generatable([started.episode.id])).toEqual([started.episode.id]);
             });
 
+            it('lists episodes missing a full subtitle in the requested language while skipping partial and ambiguous labels', () => {
+                const started = generating({}, 'sk-speech');
+                const withEnglish = secondEpisode(started, { 'Naruto Episode 2.subtitle-English.vtt': 'WEBVTT\n' });
+                const db = started.runtime?.db as AnimeDb;
+                const animeId = db.upsertAnime({ title: 'Naruto', query: 'naruto', searchIndex: 1 }).id;
+
+                const makeWithSubs = (number: string, files: Record<string, string>) => {
+                    const ep = db.ensureEpisode(animeId, number);
+                    const video = join(started.folder, `Naruto Episode ${number}.mp4`);
+                    writeFileSync(video, 'video');
+                    db.markDone(ep.id, video, 5);
+                    for (const [name, content] of Object.entries(files)) {
+                        writeFileSync(join(started.folder, name), content);
+                    }
+                    return ep;
+                };
+
+                const withGeneratedJa = makeWithSubs('3', { 'Naruto Episode 3.generated-Japanese.vtt': 'WEBVTT\n' });
+                const withPartialJa = makeWithSubs('4', { 'Naruto Episode 4.subtitle-Japanese (Forced).vtt': 'WEBVTT\n' });
+                const withFromJa = makeWithSubs('5', { 'Naruto Episode 5.subtitle-English (from Japanese).vtt': 'WEBVTT\n' });
+                const withSuffixJa = makeWithSubs('6', { 'Naruto Episode 6.import-Naruto.ja.vtt': 'WEBVTT\n' });
+                const subtitles = started.runtime?.handlers.subtitles;
+                const allIds = [started.episode.id, withEnglish.id, withGeneratedJa.id, withPartialJa.id, withFromJa.id, withSuffixJa.id];
+
+                expect(subtitles?.generatable(allIds)).toEqual([started.episode.id]);
+                expect(subtitles?.generatable(allIds, 'Japanese')).toEqual([started.episode.id, withEnglish.id, withPartialJa.id, withFromJa.id]);
+            });
+
             it('does not list for a season a downloaded episode whose video is no longer on the disk', () => {
                 const started = generating({}, 'sk-speech');
                 const second = secondEpisode(started);

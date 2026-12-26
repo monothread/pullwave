@@ -5,6 +5,7 @@ import { IPC } from '@shared/constants';
 import { resolveLanguage } from '@shared/i18n';
 import { SPEECH_PART_SECONDS, SPEECH_PROVIDERS, speechCutsAtPauses, speechModelOf, speechTokenSlot, speechTranslatesTo, translationSetupGap, type LlmTokenSlot } from '@shared/llm';
 import { subtitleModelOf } from '@shared/translationModel';
+import { hasFullSubtitleIn } from '@shared/subtitleLanguage';
 import type { Settings } from '@shared/types';
 import type { AnimeHandlerDependencies } from './ipc/registerAnimeHandlers';
 import { AniClearance, type SiteClearance } from './services/aniClearance';
@@ -923,10 +924,22 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 generate: (request) => {
                     return generations.enqueue(request);
                 },
-                generatable: (episodeIds) => {
+                generatable: (episodeIds, missingSubtitleLanguage) => {
                     return episodeIds.filter((episodeId) => {
                         const filePath = downloadedFile(episodeId);
-                        return filePath !== null && !generations.has(episodeId) && fileSize(filePath) !== null && listSubtitleFiles(filePath, options.subtitleFiles).length === 0;
+                        if (filePath === null || generations.has(episodeId) || fileSize(filePath) === null) {
+                            return false;
+                        }
+                        const listed = listSubtitleFiles(filePath, options.subtitleFiles);
+                        if (missingSubtitleLanguage === undefined) {
+                            return listed.length === 0;
+                        }
+                        return !hasFullSubtitleIn(
+                            listed.map((file) => {
+                                return file.track;
+                            }),
+                            missingSubtitleLanguage
+                        );
                     });
                 },
                 generationSetup: async (request) => {

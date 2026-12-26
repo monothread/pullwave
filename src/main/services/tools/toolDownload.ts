@@ -80,6 +80,9 @@ export async function downloadFile(options: DownloadOptions): Promise<DownloadRe
         if (!response.ok || response.body === null) {
             throw new ToolDownloadError(`The server answered ${response.status}`);
         }
+        if (response.url.length > 0 && !response.url.startsWith('https://')) {
+            throw new ToolDownloadError('Only https addresses can be downloaded');
+        }
         const output = createWriteStream(destination);
         output.on('error', ignore);
         file = output;
@@ -117,7 +120,11 @@ export async function downloadFile(options: DownloadOptions): Promise<DownloadRe
         return { sha256: hash.digest('hex'), bytes: bytesDone };
     } catch (error) {
         file?.destroy();
-        rmSync(destination, { force: true });
+        try {
+            rmSync(destination, { force: true, maxRetries: 3, retryDelay: 50 });
+        } catch {
+            void 0;
+        }
         if (error instanceof ToolDownloadError) {
             throw error;
         }

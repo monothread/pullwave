@@ -23,6 +23,8 @@ interface VideoControlsProps {
     subtitles: readonly SubtitleOption[];
     selectedSubtitle: string | null;
     onSelectSubtitle: (id: string | null) => void;
+    hideNativeSubtitle?: boolean;
+    overlayOpen?: boolean;
     range?: PlaybackRange;
     precision?: 'seconds' | 'milliseconds';
     autoNext?: AutoNextSetting;
@@ -220,7 +222,7 @@ export function useRangeLimits(media: RefObject<HTMLMediaElement | null>, range:
     }, [media, start, end]);
 }
 
-export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, range, precision = 'seconds', autoNext, subtitleManager, preview }: VideoControlsProps) {
+export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, hideNativeSubtitle = false, overlayOpen = false, range, precision = 'seconds', autoNext, subtitleManager, preview }: VideoControlsProps) {
     const t = useTranslator();
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
@@ -235,7 +237,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const [offsetBubble, setOffsetBubble] = useState<OffsetBubble | null>(null);
     const bubbleCount = useRef(0);
     const { loading, bufferedPercent } = useVideoBuffer(video);
-    const hidden = useFullscreenIdle(video) && !settingsOpen;
+    const hidden = useFullscreenIdle(video) && !settingsOpen && !overlayOpen;
     useRangeLimits(video, range);
 
     useEffect(() => {
@@ -382,8 +384,9 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
             return undefined;
         }
         const apply = (): void => {
+            const activeMode: TextTrackMode = hideNativeSubtitle ? 'hidden' : 'showing';
             Array.from(element.textTracks).forEach((track) => {
-                const wanted: TextTrackMode = track.id === selectedSubtitle ? 'showing' : 'disabled';
+                const wanted: TextTrackMode = track.id === selectedSubtitle ? activeMode : 'disabled';
                 if (track.mode !== wanted) {
                     setTrackMode(track, wanted);
                 }
@@ -396,7 +399,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
             element.textTracks.removeEventListener('change', apply);
             element.textTracks.removeEventListener('addtrack', apply);
         };
-    }, [video, subtitles, selectedSubtitle]);
+    }, [video, selectedSubtitle, hideNativeSubtitle]);
 
     function togglePlay(): void {
         if (video.current) {

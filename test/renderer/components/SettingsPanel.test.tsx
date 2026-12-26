@@ -2091,6 +2091,7 @@ describe('SettingsPanel order of the blocks', () => {
             'FOLDER & LIBRARY',
             'SUBTITLE TRANSLATION (LANGUAGE MODEL)',
             'SUBTITLE CREATION (SPEECH TO TEXT)',
+            'ANKI MINING',
             'Status of the programs',
             'DOWNLOADS',
             'NEW EPISODES',

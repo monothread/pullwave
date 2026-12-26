@@ -1,3 +1,4 @@
+import { DEFAULT_ANKI_SETTINGS } from './anki';
 import type {
     AudioFormat,
     BrowserName,
@@ -142,6 +143,20 @@ export const IPC = {
     llmStatus: 'llm:status',
     llmTokenSet: 'llm:token-set',
     llmTokenClear: 'llm:token-clear',
+    ankiStatus: 'anki:status',
+    ankiModelFields: 'anki:model-fields',
+    ankiEnsureModel: 'anki:ensure-model',
+    ankiExtractAudio: 'anki:extract-audio',
+    ankiWordAudio: 'anki:word-audio',
+    ankiVoicevoxStatus: 'anki:voicevox-status',
+    ankiVoicevoxInstall: 'anki:voicevox-install',
+    ankiAddCard: 'anki:add-card',
+    ankiKnownWords: 'anki:known-words',
+    ankiAiLookup: 'anki:ai-lookup',
+    ankiDictList: 'anki:dict-list',
+    ankiDictImport: 'anki:dict-import',
+    ankiDictRemove: 'anki:dict-remove',
+    ankiDictLookup: 'anki:dict-lookup',
     logsSnapshot: 'logs:snapshot',
     logsClear: 'logs:clear',
     logsWatch: 'logs:watch',
@@ -267,7 +282,8 @@ export const IPC = {
     eventStorageChanged: 'event:storage-changed',
     eventStorageFull: 'event:storage-full',
     eventHistoryChanged: 'event:history-changed',
-    eventAppUpdateState: 'event:app-update-state'
+    eventAppUpdateState: 'event:app-update-state',
+    eventAnkiVoicevoxTool: 'event:anki-voicevox-tool'
 } as const;
 
 export const VIDEO_THUMBNAIL_SCHEME = 'pullwave-thumb';
@@ -452,5 +468,6 @@ export const DEFAULT_SETTINGS: Settings = {
     transcribeProvider: 'openai',
     transcribeModel: 'whisper-1',
     transcribeBaseUrl: '',
-    transcribeBaseUrls: {}
+    transcribeBaseUrls: {},
+    anki: DEFAULT_ANKI_SETTINGS
 };
