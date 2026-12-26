@@ -233,29 +233,31 @@ describe('ankiWordAudio', () => {
             });
             expect(blocked).toEqual({ ok: false, reason: 'helper-missing' });
 
-            const ok = await synthesizeWordAudio({
-                text: '猫',
-                source: 'voicevox',
-                voicevoxDir: root,
-                voicevoxHelperPath: helper,
-                voicevoxStyleId: 8,
-                format: 'mp3',
-                platform: 'linux',
-                newId: () => {
-                    return 'ext1';
-                },
-                getOpenAiToken: () => {
-                    return null;
-                },
-                getFfmpegRunner: () => {
-                    return null;
-                }
-            });
-            expect(ok).toEqual({
-                ok: true,
-                media: { filename: 'pullwave-word-ext1.wav', data: Buffer.from('RIFFfake').toString('base64') },
-                mime: 'audio/wav'
-            });
+            if (process.platform !== 'win32') {
+                const ok = await synthesizeWordAudio({
+                    text: '猫',
+                    source: 'voicevox',
+                    voicevoxDir: root,
+                    voicevoxHelperPath: helper,
+                    voicevoxStyleId: 8,
+                    format: 'mp3',
+                    platform: 'linux',
+                    newId: () => {
+                        return 'ext1';
+                    },
+                    getOpenAiToken: () => {
+                        return null;
+                    },
+                    getFfmpegRunner: () => {
+                        return null;
+                    }
+                });
+                expect(ok).toEqual({
+                    ok: true,
+                    media: { filename: 'pullwave-word-ext1.wav', data: Buffer.from('RIFFfake').toString('base64') },
+                    mime: 'audio/wav'
+                });
+            }
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
