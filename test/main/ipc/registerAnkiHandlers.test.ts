@@ -540,9 +540,10 @@ describe('registerAnkiHandlers', () => {
                 })
             };
         });
-        const videoPath = '/anime/Show/Ep1.mp4';
-        const refPath = '/anime/Show/Ep1.subtitle-English.vtt';
-        const genPath = '/anime/Show/Ep1.generated-Japanese.vtt';
+        const dir = join('anime', 'Show');
+        const videoPath = join(dir, 'Ep1.mp4');
+        const refPath = join(dir, 'Ep1.subtitle-English.vtt');
+        const genPath = join(dir, 'Ep1.generated-Japanese.vtt');
         const files = new Map<string, string>([
             [refPath, 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nFace powder is poison.\n'],
             [genPath, 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nおしろいとく。\n']
