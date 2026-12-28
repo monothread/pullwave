@@ -39,6 +39,10 @@ const CODES: Record<TranslationLanguage, readonly string[]> = {
 };
 
 const CODE_LABEL = /^([a-z]{2,3})(?:[-_ ][a-z0-9]{2,4})?$/;
+const TAG_TAIL = '(?:(?:[-_. ]+(?:forced|sdh|cc|signs|songs|v\\d+))|(?:\\s*\\([^()]*\\)))*';
+const REGION_TAIL = '(?:[-_](?:[a-z]{2}|[0-9]{3}|hans|hant|latn))?';
+const CODE_LABEL_WITH_TAGS = new RegExp(`^([a-z]{2,3})(?:[-_ ](?:[a-z0-9]{2,4}|forced|sdh|cc|signs|songs))?${TAG_TAIL}$`);
+const DELIMITED_CODE = new RegExp(`(?:[._\\-]|\\()([a-z]{2,3})(?:\\)|${REGION_TAIL}|_)${TAG_TAIL}$`);
 
 const PARTIAL_SUBTITLE = /forced|signs/i;
 
@@ -76,14 +80,17 @@ function formsOfLanguage(language: TranslationLanguage): readonly string[] {
     return forms;
 }
 
+function labelMatchesForms(lower: string, plain: string, fileForm: string, language: TranslationLanguage): boolean {
+    return formsOfLanguage(language).some((form) => {
+        return lower.includes(form) || plain.includes(form) || fileForm.includes(form);
+    });
+}
+
 export function labelIsInLanguage(label: string, language: TranslationLanguage): boolean {
     const lower = label.trim().toLowerCase();
     const plain = withoutAccents(lower);
     const fileForm = asciiLabelKey(lower);
-    const named = formsOfLanguage(language).some((form) => {
-        return lower.includes(form) || plain.includes(form) || fileForm.includes(form);
-    });
-    if (named) {
+    if (labelMatchesForms(lower, plain, fileForm, language)) {
         return true;
     }
     const code = CODE_LABEL.exec(plain)?.[1];
@@ -105,6 +112,27 @@ export function findSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: 
 
 const FROM_OR_AUDIO_HINT = /\b(?:from|audio|dub|dubbed)\b/i;
 const SUFFIX_CODE = /\.([a-z]{2,3})$/;
+
+function hasLanguageSuffix(plain: string, language: TranslationLanguage): boolean {
+    const suffixCode = SUFFIX_CODE.exec(plain)?.[1];
+    return suffixCode !== undefined && CODES[language].includes(suffixCode);
+}
+
+export function subtitleMatchesLanguage(label: string, language: TranslationLanguage): boolean {
+    const lower = label.trim().toLowerCase();
+    const plain = withoutAccents(lower);
+    const fileForm = asciiLabelKey(lower);
+    if (labelMatchesForms(lower, plain, fileForm, language)) {
+        return true;
+    }
+    const codes = CODES[language];
+    const headCode = CODE_LABEL_WITH_TAGS.exec(plain)?.[1];
+    if (headCode !== undefined && codes.includes(headCode)) {
+        return true;
+    }
+    const tailCode = DELIMITED_CODE.exec(plain)?.[1];
+    return tailCode !== undefined && codes.includes(tailCode);
+}
 
 export function hasSubtitleIn(tracks: readonly AnimeSubtitleTrack[], language: TranslationLanguage): boolean {
     return findSubtitleIn(tracks, language) !== undefined;
@@ -129,8 +157,7 @@ export function hasFullSubtitleIn(tracks: readonly AnimeSubtitleTrack[], languag
         if (hasAudioHint) {
             continue;
         }
-        const suffixCode = SUFFIX_CODE.exec(plain)?.[1];
-        if (suffixCode !== undefined && CODES[language].includes(suffixCode)) {
+        if (hasLanguageSuffix(plain, language)) {
             return true;
         }
     }

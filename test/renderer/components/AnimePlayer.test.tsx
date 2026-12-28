@@ -1772,6 +1772,39 @@ describe('AnimePlayer: deleting a translated subtitle', () => {
 });
 
 describe('AnimePlayer: Anki mining status and toggle', () => {
+    interface MockTextTrack {
+        id: string;
+        mode: TextTrackMode;
+        activeCues: Array<{ text: string; startTime: number; endTime: number; line: number | 'auto'; snapToLines: boolean }>;
+    }
+
+    function makeMockTrack(id: string, text: string): MockTextTrack {
+        return {
+            id,
+            mode: 'disabled',
+            activeCues: [{ text, startTime: 1, endTime: 3, line: 'auto', snapToLines: false }]
+        };
+    }
+
+    function attachMockTextTracks(video: HTMLVideoElement, tracks: MockTextTrack[]): void {
+        Object.defineProperty(video, 'textTracks', {
+            configurable: true,
+            value: Object.assign(tracks, {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+    }
+
+    const JAPANESE_DEFAULT: AnimeSubtitleTrack = { id: '', label: 'Japanese', kind: 'default' };
+    const NEUTRAL_DEFAULT: AnimeSubtitleTrack = { id: '', label: 'Default', kind: 'default' };
+    const SOURCE_ENGLISH: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+    const JAPANESE_FORCED: AnimeSubtitleTrack = { id: 'subtitle-Japanese (Forced)', label: 'Japanese (Forced)', kind: 'source' };
+    const JAPANESE_IMPORTED_SUFFIX: AnimeSubtitleTrack = { id: 'import-episode.ja', label: 'episode.ja', kind: 'imported' };
+    const JAPANESE_NATIVE_LABEL: AnimeSubtitleTrack = { id: 'subtitle-日本語', label: '日本語', kind: 'source' };
+    const JAPANESE_GENERATED: AnimeSubtitleTrack = { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' };
+    const JAPANESE_TRANSLATED: AnimeSubtitleTrack = { id: 'translated-Japanese', label: 'Japanese', kind: 'translated' };
+
     it('hides the Anki status badge when disabled and shows online or offline status when enabled', async () => {
         render(<AnimePlayer />);
         expect(screen.queryByTestId('player-anki-status')).toBeNull();
@@ -1794,15 +1827,11 @@ describe('AnimePlayer: Anki mining status and toggle', () => {
     });
 
     it('clears an open mining popup when Anki mining is disabled so Escape closes the player and re-enabling does not reopen it', async () => {
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE]);
         render(<AnimePlayer />);
         const playerVideo = getVideo();
-        Object.defineProperty(playerVideo, 'textTracks', {
-            configurable: true,
-            value: Object.assign(
-                [{ id: 'default', activeCues: [{ text: '猫が好き。', startTime: 1, endTime: 3, line: 'auto', snapToLines: false }] }],
-                { addEventListener: vi.fn(), removeEventListener: vi.fn() }
-            )
-        });
+        attachMockTextTracks(playerVideo, [makeMockTrack('subtitle-Japanese', '猫が好き。')]);
+        await subtitleOption('Japanese');
         act(() => {
             useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
         });
@@ -1825,5 +1854,267 @@ describe('AnimePlayer: Anki mining status and toggle', () => {
             fireEvent.keyDown(window, { key: 'Escape' });
         });
         expect(useAnimeStore.getState().playing).toBeNull();
+    });
+
+    it('disables mining overlay, keeps native track showing, does not fetch known words, and closes on Escape for non-Japanese subtitles', async () => {
+        const track = makeMockTrack('subtitle-English', 'Hello world');
+        mock.api.anki.status.mockResolvedValue({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        mock.api.listAnimeSubtitles.mockResolvedValue([SOURCE_ENGLISH]);
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [track]);
+        await subtitleOption('English');
+        expect(await screen.findByTestId('player-anki-status')).toHaveTextContent('Anki online');
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+        expect(track.mode).toBe('showing');
+        expect(mock.api.anki.knownWords).not.toHaveBeenCalled();
+
+        act(() => {
+            fireEvent.keyDown(window, { key: 'Escape' });
+        });
+        expect(useAnimeStore.getState().playing).toBeNull();
+    });
+
+    it('disables mining for a default track with a neutral label', async () => {
+        const user = userEvent.setup();
+        const track = makeMockTrack('default', '猫が好き。');
+        mock.api.anki.status.mockResolvedValue({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        mock.api.listAnimeSubtitles.mockResolvedValue([NEUTRAL_DEFAULT]);
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [track]);
+        await subtitleOption('Default');
+        expect(await screen.findByTestId('player-anki-status')).toHaveTextContent('Anki online');
+
+        await user.selectOptions(openedSubtitleMenu(), 'off');
+        await user.selectOptions(openedSubtitleMenu(), 'default');
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+        expect(track.mode).toBe('showing');
+        expect(mock.api.anki.knownWords).not.toHaveBeenCalled();
+    });
+
+    it.each<Array<{ track: AnimeSubtitleTrack; optionLabel: string }>[number]>([
+        { track: JAPANESE_DEFAULT, optionLabel: 'Japanese' },
+        { track: JAPANESE_FORCED, optionLabel: 'Japanese · Forced' },
+        { track: JAPANESE_IMPORTED_SUFFIX, optionLabel: 'episode.ja' },
+        { track: JAPANESE_NATIVE_LABEL, optionLabel: '日本語' }
+    ])('activates mining overlay and fetches known words for Japanese subtitle $optionLabel', async ({ track: japaneseTrack, optionLabel }) => {
+        const trackId = japaneseTrack.id.length > 0 ? japaneseTrack.id : 'default';
+        const track = makeMockTrack(trackId, '猫が好き。');
+        mock.api.anki.status.mockResolvedValue({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: [] });
+        mock.api.listAnimeSubtitles.mockResolvedValue([japaneseTrack]);
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [track]);
+        await subtitleOption(optionLabel);
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        expect(overlay.textContent).toBe('猫が好き。');
+        expect(track.mode).toBe('hidden');
+        await vi.waitFor(() => {
+            expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('closes the mining popup, shows native subtitle, lets Escape close, and stops reopening after switching Japanese to English and back', async () => {
+        const user = userEvent.setup();
+        const jpTrack = makeMockTrack('subtitle-Japanese', '猫が好き。');
+        const enTrack = makeMockTrack('default', 'I like cats.');
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE, ENGLISH]);
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeSubtitles: 'default', anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [jpTrack, enTrack]);
+        await subtitleOption('Japanese');
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        fireEvent.click(within(overlay).getAllByRole('button')[0] as HTMLElement);
+        expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+        expect(jpTrack.mode).toBe('hidden');
+
+        await user.selectOptions(openedSubtitleMenu(), 'default');
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+        expect(enTrack.mode).toBe('showing');
+
+        await user.selectOptions(openedSubtitleMenu(), 'subtitle-Japanese');
+        expect(await screen.findByTestId('subtitle-overlay')).toBeInTheDocument();
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        expect(jpTrack.mode).toBe('hidden');
+
+        act(() => {
+            fireEvent.keyDown(window, { key: 'Escape' });
+        });
+        expect(useAnimeStore.getState().playing).toBeNull();
+    });
+
+    it('clears an open mining popup when the reloaded subtitle list replaces Japanese with English and does not reopen when Japanese returns', async () => {
+        const jpTrack = makeMockTrack('subtitle-Japanese', '猫が好き。');
+        const enTrack = makeMockTrack('default', 'I like cats.');
+        mock.api.listAnimeSubtitles
+            .mockResolvedValueOnce([JAPANESE, ENGLISH])
+            .mockResolvedValueOnce([ENGLISH])
+            .mockResolvedValueOnce([JAPANESE, ENGLISH]);
+        useAppStore.setState({
+            settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'default', anki: { ...DEFAULT_SETTINGS.anki, enabled: true } }
+        });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [jpTrack, enTrack]);
+        await subtitleOption('Japanese');
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        fireEvent.click(within(overlay).getAllByRole('button')[0] as HTMLElement);
+        expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+        expect(jpTrack.mode).toBe('hidden');
+
+        act(() => {
+            useAnimeStore.setState({
+                translationUpdates: { 1: { episodeId: 1, language: 'English', status: 'done', done: 1, total: 1, reason: null } }
+            });
+        });
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(2);
+            expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        });
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+        expect(enTrack.mode).toBe('showing');
+
+        act(() => {
+            useAnimeStore.setState({
+                generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'done', done: 1, total: 1, reason: null } }
+            });
+        });
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(3);
+            expect(screen.getByTestId('subtitle-overlay')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        expect(jpTrack.mode).toBe('hidden');
+    });
+
+    it('clears an open mining popup when a reloaded subtitle list switches from one Japanese track to another', async () => {
+        const forcedTrack = makeMockTrack('subtitle-Japanese (Forced)', '看板');
+        const generatedTrack = makeMockTrack('generated-Japanese', '猫が好き。');
+        mock.api.listAnimeSubtitles
+            .mockResolvedValueOnce([JAPANESE_FORCED, JAPANESE_GENERATED])
+            .mockResolvedValueOnce([JAPANESE_GENERATED, JAPANESE_FORCED]);
+        useAppStore.setState({
+            settings: { ...DEFAULT_SETTINGS, language: 'en', animeSubtitles: 'default', anki: { ...DEFAULT_SETTINGS.anki, enabled: true } }
+        });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [forcedTrack, generatedTrack]);
+        await subtitleOption('Japanese · Forced');
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        fireEvent.click(within(overlay).getAllByRole('button')[0] as HTMLElement);
+        expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+
+        act(() => {
+            useAnimeStore.setState({
+                generationUpdates: { 1: { episodeId: 1, language: 'Japanese', status: 'done', done: 1, total: 1, reason: null } }
+            });
+        });
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(2);
+            expect(openedSubtitleMenu()).toHaveValue('generated-Japanese');
+        });
+        expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+    });
+
+    it('closes an open mining popup when deleting the active translated Japanese subtitle falls back to English', async () => {
+        const user = userEvent.setup();
+        const jpTranslated = makeMockTrack('translated-Japanese', '猫が好き。');
+        const enTrack = makeMockTrack('subtitle-English', 'I like cats.');
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE_TRANSLATED, SOURCE_ENGLISH]);
+        mock.api.deleteAnimeSubtitle.mockResolvedValue({ ok: true, tracks: [SOURCE_ENGLISH] });
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeSubtitles: 'default', anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [jpTranslated, enTrack]);
+        await subtitleOption('Japanese');
+
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        fireEvent.click(within(overlay).getAllByRole('button')[0] as HTMLElement);
+        expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+
+        const manager = await openManager();
+        await user.click(within(manager).getByRole('button', { name: 'DELETE Japanese' }));
+        await user.click(within(screen.getByRole('dialog', { name: 'Delete translated subtitle' })).getByRole('button', { name: 'DELETE' }));
+
+        await vi.waitFor(() => {
+            expect(mock.api.deleteAnimeSubtitle).toHaveBeenCalledWith(1, 'translated-Japanese');
+            expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        });
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+        expect(enTrack.mode).toBe('showing');
+    });
+
+    it('fetches known words only once when cycling non-Japanese to Japanese to non-Japanese and back to Japanese', async () => {
+        const user = userEvent.setup();
+        const enTrack = makeMockTrack('subtitle-English', 'Hello world');
+        const jpTrack = makeMockTrack('subtitle-Japanese', '猫が好き。');
+        mock.api.anki.status.mockResolvedValue({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: ['猫'] });
+        mock.api.listAnimeSubtitles.mockResolvedValue([SOURCE_ENGLISH, JAPANESE]);
+        useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, animeSubtitles: 'default', anki: { ...DEFAULT_SETTINGS.anki, enabled: true } } });
+        render(<AnimePlayer />);
+        const playerVideo = getVideo();
+        attachMockTextTracks(playerVideo, [enTrack, jpTrack]);
+        await subtitleOption('English');
+        expect(await screen.findByTestId('player-anki-status')).toHaveTextContent('Anki online');
+        expect(mock.api.anki.knownWords).not.toHaveBeenCalled();
+
+        await user.selectOptions(openedSubtitleMenu(), 'subtitle-Japanese');
+        await vi.waitFor(() => {
+            expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+        });
+        act(() => {
+            playerVideo.dispatchEvent(new Event('cuechange'));
+        });
+        const firstOverlay = await screen.findByTestId('subtitle-overlay');
+        expect(within(firstOverlay).getByRole('button', { name: '猫' }).className).toContain('player__subtitle-token--mined');
+
+        await user.selectOptions(openedSubtitleMenu(), 'subtitle-English');
+        expect(screen.queryByTestId('subtitle-overlay')).toBeNull();
+
+        await user.selectOptions(openedSubtitleMenu(), 'subtitle-Japanese');
+        const secondOverlay = await screen.findByTestId('subtitle-overlay');
+        expect(within(secondOverlay).getByRole('button', { name: '猫' }).className).toContain('player__subtitle-token--mined');
+        expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
     });
 });

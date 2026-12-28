@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { episodeVideoUrl, subtitleTrackUrl, type AnimeEpisodeRecord, type AnimeSubtitleCheckResponse, type AnimeSubtitleTrack, type LibraryAnime } from '@shared/anime';
 import type { Translator } from '@shared/i18n';
+import { subtitleMatchesLanguage } from '@shared/subtitleLanguage';
 import { useAppLanguage, useTranslator } from '../i18n/useTranslator';
 import type { LanguageCode } from '@shared/types';
 import { usePreferredSubtitleLanguage } from '../hooks/usePreferredSubtitleLanguage';
@@ -32,6 +33,15 @@ import { useUiPrefsStore } from '../store/uiPrefsStore';
 import { animeErrorKey, isWatched, nextDownloadedEpisode, previousDownloadedEpisode, resumePosition, type PlayableEpisode } from './animeText';
 
 export const SAVE_INTERVAL_SECONDS = 5;
+
+function findTrackByOptionId(tracks: readonly AnimeSubtitleTrack[], optionId: string | null): AnimeSubtitleTrack | undefined {
+    if (optionId === null) {
+        return undefined;
+    }
+    return tracks.find((track) => {
+        return optionIdOf(track) === optionId;
+    });
+}
 
 function noticeOfCheck(response: AnimeSubtitleCheckResponse, t: Translator, language: LanguageCode): Notice {
     if (response.ok) {
@@ -108,13 +118,16 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const setNotice = useAppStore((state) => {
         return state.setNotice;
     });
+    const activeTrack = findTrackByOptionId(tracks, subtitle);
+    const isJapaneseSubtitle = activeTrack !== undefined && subtitleMatchesLanguage(activeTrack.label, 'Japanese');
     const ankiSettings = useAppStore((state) => {
         return state.settings.anki;
     });
     const ankiEnabled = ankiSettings.enabled;
+    const miningEnabled = ankiEnabled && isJapaneseSubtitle;
     const ankiStatus = useAnkiStatus(ankiEnabled, ankiSettings.url, ankiSettings.modelName);
     const { knownMatcher, addKnownWord } = useAnkiKnownWords(
-        ankiEnabled,
+        miningEnabled,
         ankiStatus.state === 'online',
         ankiSettings.url,
         ankiSettings.deckName,
@@ -127,7 +140,11 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const [ankiWordAudioCache, setAnkiWordAudioCache] = useState<CachedWordAudio | null>(null);
     const ankiSentCountRef = useRef(0);
     const ankiSelectionRef = useRef<ActiveSubtitleSelection | null>(null);
-    const activeAnkiSelection = ankiEnabled ? ankiSelection : null;
+    const subtitleRef = useRef<string | null>(subtitle);
+    const activeAnkiSelection = miningEnabled ? ankiSelection : null;
+    useEffect(() => {
+        subtitleRef.current = subtitle;
+    }, [subtitle]);
     useEffect(() => {
         return useAppStore.subscribe((state, prevState) => {
             if (prevState.settings.anki.enabled && !state.settings.anki.enabled) {
@@ -158,9 +175,15 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         let current = true;
         void window.api.listAnimeSubtitles(episode.id).then((found) => {
             if (current) {
+                const nextSubtitle = initialSubtitle(found, readSubtitleChoice(episode.id), preferredLanguage);
+                const nextTrack = findTrackByOptionId(found, nextSubtitle);
                 setTracks(found);
                 setTracksLoaded(true);
-                setSubtitle(initialSubtitle(found, readSubtitleChoice(episode.id), preferredLanguage));
+                setSubtitle(nextSubtitle);
+                if (nextSubtitle !== subtitleRef.current || nextTrack === undefined || !subtitleMatchesLanguage(nextTrack.label, 'Japanese')) {
+                    setAnkiSelection(null);
+                    setAnkiHighlight(null);
+                }
             }
         });
         return () => {
@@ -296,12 +319,6 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         setAnkiHighlight(selection.highlight);
     }, []);
 
-    const activeTrack =
-        subtitle === null
-            ? undefined
-            : tracks.find((track) => {
-                  return optionIdOf(track) === subtitle;
-              });
     const activeGeneratedSubtitleLabel = activeTrack?.kind === 'generated' ? activeTrack.label : null;
     const previous = previousDownloadedEpisode(library, anime, episode);
     const next = nextDownloadedEpisode(library, anime, episode);
@@ -428,7 +445,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     }}
                 />
             )}
-            {ankiEnabled && (
+            {miningEnabled && (
                 <SubtitleOverlay
                     video={video}
                     selectedSubtitle={subtitle}
@@ -486,7 +503,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                 subtitles={subtitleOptions}
                 selectedSubtitle={subtitle}
                 onSelectSubtitle={chooseSubtitle}
-                hideNativeSubtitle={ankiEnabled && subtitle !== null}
+                hideNativeSubtitle={miningEnabled}
                 overlayOpen={activeAnkiSelection !== null}
                 autoNext={{ enabled: autoNext, onToggle: toggleAutoNext }}
                 preview={{ kind: 'file', url: videoUrl }}

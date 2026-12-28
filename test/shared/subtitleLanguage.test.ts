@@ -1,5 +1,5 @@
 import { TRANSLATION_LANGUAGES, type AnimeSubtitleTrack, type TranslationLanguage } from '@shared/anime';
-import { findSubtitleIn, hasFullSubtitleIn, hasSubtitleIn, labelIsInLanguage } from '@shared/subtitleLanguage';
+import { findSubtitleIn, hasFullSubtitleIn, hasSubtitleIn, labelIsInLanguage, subtitleMatchesLanguage } from '@shared/subtitleLanguage';
 import { sourceLabelOf } from '@main/services/subtitleFiles';
 
 const LABELS: Record<TranslationLanguage, readonly string[]> = {
@@ -130,6 +130,88 @@ describe('hasSubtitleIn', () => {
         expect(hasSubtitleIn([], 'Spanish')).toBe(false);
         expect(hasSubtitleIn([{ id: '', label: 'English', kind: 'default' }], 'Spanish')).toBe(false);
     });
+});
+
+describe('subtitleMatchesLanguage', () => {
+    describe.each(TRANSLATION_LANGUAGES)('%s', (language) => {
+        it.each(LABELS[language])('matches the label %j', (label) => {
+            expect(subtitleMatchesLanguage(label, language)).toBe(true);
+        });
+
+        it.each(otherLanguages(language).flatMap((other) => {
+            return LABELS[other].filter((label) => {
+                return !(language.startsWith('Portuguese') && label.toLowerCase().includes('portugu'));
+            });
+        }))('does not match the label of another language %j', (label) => {
+            expect(subtitleMatchesLanguage(label, language)).toBe(false);
+        });
+
+        it.each(NEUTRAL)('does not match a neutral label %j', (label) => {
+            expect(subtitleMatchesLanguage(label, language)).toBe(false);
+        });
+    });
+
+    it.each([
+        'Japanese',
+        '日本語',
+        'ja',
+        'jp',
+        'jpn',
+        'ja-JP',
+        'ja (2)',
+        'ja-JP (2)',
+        'ja (CC)',
+        'ja (Forced)',
+        'jpn (CC)',
+        'ja-forced',
+        'Japanese (Forced)',
+        'Japanese (CC)',
+        'Japanese (Signs)',
+        'Japanese (Signs & Songs)',
+        'episode.ja',
+        'episode.ja-JP',
+        'episode.ja_JP',
+        'episode_ja',
+        'episode-ja',
+        'episode (ja)',
+        'episode _ja_',
+        'episode.ja.forced',
+        'episode.ja.sdh',
+        'episode.ja.v2',
+        'episode.ja (2)',
+        'Naruto.S01E01.jpn',
+        'Frieren.jp',
+        '  episode.JA  '
+    ])('matches the Japanese subtitle label %j', (label) => {
+        expect(subtitleMatchesLanguage(label, 'Japanese')).toBe(true);
+    });
+
+    it.each(['English', 'Portuguese (Brazil)', 'Spanish', 'Chinese', 'Default', 'aula', 'episode.en', 'episode.pt', 'photo.jpg', 'file.js', 'episode.jap', 'Japan', 'en-US-x', '   ', ''])(
+        'does not match the non-Japanese subtitle label %j',
+        (label) => {
+            expect(subtitleMatchesLanguage(label, 'Japanese')).toBe(false);
+        }
+    );
+
+    it('does not match prose words that happen to end with a short language code', () => {
+        expect(subtitleMatchesLanguage('my anime id', 'Indonesian')).toBe(false);
+        expect(subtitleMatchesLanguage('obra de', 'German')).toBe(false);
+        expect(subtitleMatchesLanguage('let it', 'Italian')).toBe(false);
+    });
+
+    it('matches labels processed by sourceLabelOf', () => {
+        expect(subtitleMatchesLanguage(sourceLabelOf('日本語'), 'Japanese')).toBe(true);
+        expect(subtitleMatchesLanguage(sourceLabelOf('Japanese (Forced)'), 'Japanese')).toBe(true);
+        expect(subtitleMatchesLanguage(sourceLabelOf('Español'), 'Spanish')).toBe(true);
+        expect(subtitleMatchesLanguage(sourceLabelOf('Русский'), 'Russian')).toBe(true);
+    });
+
+    it.each(['English from Japanese audio', 'English - Japanese dub', 'English audio.ja'])(
+        'matches %j as Japanese without audio or dub hint filtering',
+        (label) => {
+            expect(subtitleMatchesLanguage(label, 'Japanese')).toBe(true);
+        }
+    );
 });
 
 describe('hasFullSubtitleIn', () => {
