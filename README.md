@@ -37,6 +37,7 @@
 - See what airs each day, search, and stream or download episodes.
 - Keep a library by series and season that remembers where you stopped and looks for new episodes every 3 hours.
 - Watch with subtitles in your language. When there are none in it, AI can **translate** the ones there are or **create** them from the audio.
+- Mine Japanese subtitles directly into **Anki** cards with dictionary or AI lookup, screenshot, sentence audio, optional word audio, and known-word underlines.
 
 ### Manga
 
