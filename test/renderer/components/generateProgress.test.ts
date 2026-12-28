@@ -6,6 +6,7 @@ describe('stepOfPhase', () => {
         ['extracting', 'extract'],
         ['sending', 'send'],
         ['translating', 'translate'],
+        ['proofreading', 'proofread'],
         ['saving', 'save']
     ] as const)('puts the phase %s in the step %s', (phase, step) => {
         expect(stepOfPhase(phase)).toBe(step);
@@ -19,6 +20,12 @@ describe('stepsOf', () => {
 
     it('has a step of translating the text between sending and saving when the text is translated afterwards', () => {
         expect(stepsOf('transcribe-translate')).toEqual(['extract', 'send', 'translate', 'save']);
+    });
+
+    it('has a proofreading step between sending and saving when proofreading is enabled on transcribe', () => {
+        expect(stepsOf('transcribe', true)).toEqual(['extract', 'send', 'proofread', 'save']);
+        expect(stepsOf('transcribe', false)).toEqual(['extract', 'send', 'save']);
+        expect(stepsOf('direct', true)).toEqual(['extract', 'send', 'save']);
     });
 });
 
@@ -67,6 +74,15 @@ describe('stepStatesOf', () => {
             })
         ).toEqual(['pending', 'pending', 'pending']);
     });
+
+    it('marks the proofreading step as failed during saving when proofreadFailed is true', () => {
+        expect(stepStatesOf('transcribe', 'saving', true, true)).toEqual([
+            { id: 'extract', state: 'done' },
+            { id: 'send', state: 'done' },
+            { id: 'proofread', state: 'failed' },
+            { id: 'save', state: 'active' }
+        ]);
+    });
 });
 
 describe('overallPercent', () => {
@@ -96,6 +112,17 @@ describe('overallPercent', () => {
         expect(percent(plan, 'translating', 50, 100)).toBe(75);
         expect(percent(plan, 'translating', 100, 100)).toBe(95);
         expect(percent(plan, 'saving', 0, 1)).toBe(95);
+    });
+
+    it('progresses monotonically when transcribing with proofreading enabled', () => {
+        expect(overallPercent('transcribe', { phase: 'extracting', done: 0, total: 1, proofread: true })).toBe(0);
+        expect(overallPercent('transcribe', { phase: 'sending', done: 0, total: 2, proofread: true })).toBe(5);
+        expect(overallPercent('transcribe', { phase: 'sending', done: 2, total: 2, proofread: true })).toBe(65);
+        expect(overallPercent('transcribe', { phase: 'proofreading', done: 0, total: 100, proofread: true })).toBe(65);
+        expect(overallPercent('transcribe', { phase: 'proofreading', done: 50, total: 100, proofread: true })).toBe(80);
+        expect(overallPercent('transcribe', { phase: 'proofreading', done: 100, total: 100, proofread: true })).toBe(95);
+        expect(overallPercent('transcribe', { phase: 'saving', done: 0, total: 1, proofread: true })).toBe(95);
+        expect(overallPercent('transcribe', { phase: 'saving', done: 0, total: 1, proofread: true, proofreadFailed: true })).toBe(95);
     });
 
     it('rounds to a whole number', () => {

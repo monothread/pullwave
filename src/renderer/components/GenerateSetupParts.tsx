@@ -37,11 +37,12 @@ interface SentFactsProps {
     audio: ReactNode;
     cost: string;
     translating: boolean;
+    proofreading?: boolean;
     settings: Settings;
     t: Translator;
 }
 
-export function SentFacts({ audio, cost, translating, settings, t }: SentFactsProps) {
+export function SentFacts({ audio, cost, translating, proofreading = false, settings, t }: SentFactsProps) {
     const speechModel = speechModelOf(settings.transcribeProvider, settings.transcribeModel);
     return (
         <section className="generate__card" aria-label={t('anime.generate.sent.title')}>
@@ -52,9 +53,9 @@ export function SentFacts({ audio, cost, translating, settings, t }: SentFactsPr
                 <dd data-testid="generate-estimate">{audio}</dd>
                 <dt>{t('anime.generate.sent.speech')}</dt>
                 <dd>{t('anime.generate.sent.service', { provider: speechProviderName(settings.transcribeProvider, t), model: speechModel.length > 0 ? speechModel : '—' })}</dd>
-                {translating && (
+                {(translating || proofreading) && (
                     <>
-                        <dt>{t('anime.generate.sent.translation')}</dt>
+                        <dt>{t(translating ? 'anime.generate.sent.translation' : 'anime.generate.sent.proofreading')}</dt>
                         <dd>{t('anime.generate.sent.service', { provider: providerName(settings.translateProvider, t), model: settings.translateModel.length > 0 ? settings.translateModel : '—' })}</dd>
                     </>
                 )}

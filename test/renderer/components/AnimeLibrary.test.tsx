@@ -2299,7 +2299,7 @@ describe('AnimeLibrary creating the subtitles of a season', () => {
         });
         await user.click(within(dialog).getByRole('button', { name: 'CONFIRM' }));
         expect(mock.api.generateAnimeSubtitles).toHaveBeenCalledTimes(1);
-        expect(mock.api.generateAnimeSubtitles).toHaveBeenCalledWith({ episodeIds: [1, 2], audioLanguage: 'English', language: 'English' });
+        expect(mock.api.generateAnimeSubtitles).toHaveBeenCalledWith({ episodeIds: [1, 2], audioLanguage: 'English', language: 'English', proofread: true });
     });
 });
 

@@ -12,12 +12,14 @@ import {
     type TranslationLanguage
 } from '@shared/anime';
 import type { LlmCompletionResult, SpeechTranslatesTo } from '@shared/llm';
-import { characterNamesOf, type AnimeSubtitleContext } from './animeSubtitleContext';
+import { characterNamesOf, nativeCharacterNamesOf, type AnimeSubtitleContext } from './animeSubtitleContext';
 import { AUDIO_BYTES_PER_SECOND, decodeSpeechAudio, defaultAudioFiles, extractAudioParts, extractAudioPieces, probeAudio, type AudioFiles, type ExtractedAudioPart, type FfmpegRunner } from './audioExtractor';
 import type { SpeechCompletionResult } from './geminiTranscribe';
 import type { SpeechTask } from './speechProviders';
 import { cutTimesOf, findSpeech, loudnessOf, pcmSeconds, piecesOf, type SpeechPiece } from './speechSegmenter';
+import { alignReferenceCues, cleanTranscribedCues, findReferenceSubtitle, isCjkLanguage } from './subtitleCleanup';
 import { defaultSubtitleFileSystem, generatedSubtitlePath, listSubtitleFiles, type SubtitleFileSystem } from './subtitleFiles';
+import { proofreadCues } from './subtitleProofreader';
 import type { LlmAccess } from './subtitleTranslation';
 import { defaultSleep, MAX_RATE_LIMIT_WAITS, translateTexts, waitSecondsOf, type TranslatedBatches } from './subtitleTranslator';
 import { formatVttTime, parseVtt, serializeVtt, shiftCues, type VttCue } from './vttCues';
@@ -44,6 +46,7 @@ export type SpeechAccess =
 export interface SubtitleGenerationDependencies {
     speech: () => SpeechAccess;
     translation: () => LlmAccess;
+    proofread?: () => LlmAccess;
     ffmpeg: FfmpegRunner;
     audio?: AudioFiles;
     files?: SubtitleFileSystem;
@@ -57,11 +60,14 @@ export interface GenerationRequest {
     language: TranslationLanguage;
     title: string | null;
     seriesContext?: AnimeSubtitleContext | null;
+    proofread?: boolean;
 }
 
 export interface GenerationProgressExtra {
     phase: SubtitleGenerationPhase;
     plan: SubtitleGeneratePlan;
+    proofread?: boolean;
+    proofreadFailed?: boolean;
     sentBytes?: number;
     totalBytes?: number;
 }
@@ -171,13 +177,46 @@ function inputOf(context: SendContext, audio: Uint8Array, fileName: string): Omi
     };
 }
 
-export function whisperPromptOf(title: string | null, seriesContext?: AnimeSubtitleContext | null): string {
-    const names = seriesContext !== undefined && seriesContext !== null ? characterNamesOf(seriesContext) : [];
-    const parts = [seriesContext?.title ?? title ?? '', names.join(', ')].map((part) => {
-        return part.trim();
-    }).filter(isNotEmpty);
-    const joined = parts.join(': ');
-    return joined.length > MAX_WHISPER_PROMPT_CHARS ? joined.slice(0, MAX_WHISPER_PROMPT_CHARS).trimEnd() : joined;
+function clampTitleAndNames(seriesTitle: string, names: readonly string[], limit: number): string {
+    const trimmedTitle = seriesTitle.trim();
+    if (trimmedTitle.length > limit) {
+        return trimmedTitle.slice(0, limit).trimEnd();
+    }
+    if (names.length === 0) {
+        return trimmedTitle;
+    }
+    let result = trimmedTitle;
+    let count = 0;
+    for (const rawName of names) {
+        const name = rawName.trim();
+        if (name.length === 0) {
+            continue;
+        }
+        const separator = result.length === 0 ? '' : count === 0 ? ': ' : ', ';
+        const next = `${result}${separator}${name}`;
+        if (next.length > limit) {
+            break;
+        }
+        result = next;
+        count += 1;
+    }
+    return result;
+}
+
+function promptHeaderOf(title: string | null, seriesContext: AnimeSubtitleContext | null | undefined, audioLanguage?: TranscriptionLanguage): string {
+    const useNative = audioLanguage !== undefined && isCjkLanguage(audioLanguage) && seriesContext !== undefined && seriesContext !== null;
+    const names =
+        seriesContext !== undefined && seriesContext !== null
+            ? useNative
+                ? nativeCharacterNamesOf(seriesContext)
+                : characterNamesOf(seriesContext)
+            : [];
+    const seriesTitle = useNative ? (seriesContext.nativeTitle ?? seriesContext.title ?? title ?? '') : (seriesContext?.title ?? title ?? '');
+    return clampTitleAndNames(seriesTitle, names, MAX_WHISPER_PROMPT_CHARS);
+}
+
+export function whisperPromptOf(title: string | null, seriesContext?: AnimeSubtitleContext | null, audioLanguage?: TranscriptionLanguage): string {
+    return promptHeaderOf(title, seriesContext, audioLanguage);
 }
 
 function scopedSpeakersOf(rawSpeakers: readonly (string | null)[] | undefined, cueCount: number, partIndex: number, totalParts: number): (string | null)[] {
@@ -205,7 +244,7 @@ async function sendParts(parts: readonly ExtractedAudioPart[], context: SendCont
             ...inputOf(context, context.audio.read(part.path), `part-${index}.mp3`),
             durationSeconds: part.durationSeconds
         };
-        const prompt = context.access.translatesTo === 'english' ? whisperPromptOf(context.title, context.seriesContext()) : '';
+        const prompt = context.access.translatesTo === 'english' ? whisperPromptOf(context.title, context.seriesContext(), context.audioLanguage) : '';
         const input = prompt.length > 0 ? { ...baseInput, prompt } : baseInput;
         const result = await askPart(input, context.access, context.dependencies, context.signal);
         if (!result.ok) {
@@ -232,10 +271,25 @@ function isNotEmpty(text: string): boolean {
     return text.length > 0;
 }
 
-export function piecePromptOf(title: string | null, previous: readonly string[], seriesContext?: AnimeSubtitleContext | null): string {
-    const names = seriesContext !== undefined && seriesContext !== null ? characterNamesOf(seriesContext) : [];
-    const header = [title ?? '', names.length > 0 ? names.join(', ') : ''].filter(isNotEmpty).join(': ');
-    return [header, previous.filter(isNotEmpty).join(' ')].filter(isNotEmpty).join('\n');
+export function piecePromptOf(title: string | null, previous: readonly string[], seriesContext?: AnimeSubtitleContext | null, audioLanguage?: TranscriptionLanguage): string {
+    const header = promptHeaderOf(title, seriesContext, audioLanguage);
+    const kept = previous.filter(isNotEmpty);
+    if (kept.length === 0) {
+        return header;
+    }
+    const chosen: string[] = [];
+    const baseLength = header.length > 0 ? header.length + 1 : 0;
+    let total = baseLength;
+    for (let index = kept.length - 1; index >= 0; index -= 1) {
+        const line = kept[index] as string;
+        const extra = chosen.length === 0 ? line.length : line.length + 1;
+        if (total + extra > MAX_WHISPER_PROMPT_CHARS) {
+            break;
+        }
+        chosen.unshift(line);
+        total += extra;
+    }
+    return [header, chosen.join(' ')].filter(isNotEmpty).join('\n');
 }
 
 function cuesOfPieces(pieces: readonly SpeechPiece[], texts: readonly string[]): VttCue[] {
@@ -260,7 +314,10 @@ async function sendPieces(pieces: readonly SpeechPiece[], paths: readonly string
         for (let index = first; index < Math.min(paths.length, first + stretch) && failure === null; index += 1) {
             const path = paths[index] as string;
             const previous = texts.slice(Math.max(first, index - CONTEXT_PIECES), index);
-            const input = { ...inputOf(context, context.audio.read(path), `piece-${index}.mp3`), prompt: piecePromptOf(context.title, previous, context.seriesContext()) };
+            const input = {
+                ...inputOf(context, context.audio.read(path), `piece-${index}.mp3`),
+                prompt: piecePromptOf(context.title, previous, context.seriesContext(), context.audioLanguage)
+            };
             const result = await askPart(input, context.access, context.dependencies, signal);
             if (!result.ok) {
                 failure ??= result;
@@ -358,6 +415,7 @@ interface TranscribeContext {
     resolvedSeriesContext: () => AnimeSubtitleContext | null;
     access: Extract<Access, { ok: true }>;
     plan: SubtitleGeneratePlan;
+    proofreadActive: boolean;
     dependencies: SubtitleGenerationDependencies;
     audio: AudioFiles;
     onProgress: GenerationProgress;
@@ -380,7 +438,14 @@ function sendContextOf(context: TranscribeContext, task: SpeechTask, plan: () =>
         dependencies: context.dependencies,
         audio: context.audio,
         report: (done, total, sentBytes) => {
-            context.onProgress(done, total, { phase: 'sending', plan: plan(), sentBytes, totalBytes });
+            const extra: GenerationProgressExtra = {
+                phase: 'sending',
+                plan: plan(),
+                sentBytes,
+                totalBytes,
+                ...(context.proofreadActive ? { proofread: true } : {})
+            };
+            context.onProgress(done, total, extra);
         },
         signal: context.signal
     };
@@ -449,6 +514,12 @@ async function transcribeAtPauses(context: TranscribeContext): Promise<Transcrib
     if (!extracted.ok) {
         return { ok: false, response: { ok: false, reason: extracted.reason } };
     }
+    if (extracted.paths.length > 0) {
+        await context.seriesContext;
+        if (isAborted(signal)) {
+            return { ok: false, response: { ok: false, reason: 'cancelled' } };
+        }
+    }
     const plan = context.plan;
     const sendContext = sendContextOf(
         context,
@@ -503,12 +574,11 @@ export async function generateEpisodeSubtitle(
     }
     const directory = audio.makeDirectory();
     try {
-        const needsSeriesContext = access.plan !== 'transcribe';
         let settledSeriesContext: AnimeSubtitleContext | null = request.seriesContext ?? null;
         const seriesContext =
             request.seriesContext !== undefined
                 ? Promise.resolve(request.seriesContext)
-                : !needsSeriesContext || dependencies.resolveSeriesContext === undefined
+                : dependencies.resolveSeriesContext === undefined
                     ? Promise.resolve(null)
                     : dependencies
                           .resolveSeriesContext(signal)
@@ -519,7 +589,10 @@ export async function generateEpisodeSubtitle(
                           .catch(() => {
                               return null;
                           });
-        onProgress(0, 1, { phase: 'extracting', plan: access.plan });
+        const proofreadAccess = access.plan === 'transcribe' && request.proofread === true ? dependencies.proofread?.() : undefined;
+        const proofreadActive = proofreadAccess?.ok === true;
+        let proofreadFailed = access.plan === 'transcribe' && request.proofread === true && !proofreadActive;
+        onProgress(0, 1, proofreadActive ? { phase: 'extracting', plan: access.plan, proofread: true } : { phase: 'extracting', plan: access.plan });
         const context: TranscribeContext = {
             videoPath,
             directory,
@@ -530,6 +603,7 @@ export async function generateEpisodeSubtitle(
             },
             access,
             plan: access.plan,
+            proofreadActive,
             dependencies,
             audio,
             onProgress,
@@ -567,8 +641,67 @@ export async function generateEpisodeSubtitle(
             }
             cues = translated.cues;
         }
-        onProgress(0, 1, { phase: 'saving', plan });
-        return saveSubtitle(videoPath, request.language, cues, files);
+        if (plan === 'transcribe') {
+            cues = cleanTranscribedCues(cues, request.audioLanguage);
+            if (cues.length === 0) {
+                return { ok: false, reason: 'no-speech' };
+            }
+            if (proofreadAccess?.ok === true) {
+                const resolvedContext = await seriesContext;
+                if (isAborted(signal)) {
+                    return { ok: false, reason: 'cancelled' };
+                }
+                const reference = findReferenceSubtitle(videoPath, request.language, files);
+                const alignedReferences = reference === null ? undefined : alignReferenceCues(cues, reference.cues);
+                onProgress(0, cues.length, { phase: 'proofreading', plan, proofread: true });
+                const proofread = await proofreadCues(
+                    cues.map((cue) => {
+                        return cue.text;
+                    }),
+                    {
+                        audioLanguage: request.audioLanguage,
+                        seriesTitle: request.title,
+                        seriesContext: resolvedContext,
+                        referenceLabel: reference?.label ?? null,
+                        references: alignedReferences
+                    },
+                    {
+                        complete: (system, user) => {
+                            return proofreadAccess.ask(system, user, signal);
+                        },
+                        sleep: dependencies.sleep,
+                        signal,
+                        onProgress: (done, total) => {
+                            onProgress(done, total, { phase: 'proofreading', plan, proofread: true });
+                        },
+                        batches: dependencies.batches
+                    }
+                );
+                if (!proofread.ok && proofread.error.code === 'CANCELLED') {
+                    return { ok: false, reason: 'cancelled' };
+                }
+                if (proofread.ok) {
+                    const updated = cues.map((cue, index) => {
+                        return { ...cue, text: proofread.texts[index] as string };
+                    });
+                    const cleanedAfter = cleanTranscribedCues(updated, request.audioLanguage);
+                    if (cleanedAfter.length > 0) {
+                        cues = cleanedAfter;
+                    }
+                } else {
+                    proofreadFailed = true;
+                }
+            }
+        }
+        const savingExtra: GenerationProgressExtra = {
+            phase: 'saving',
+            plan,
+            ...(proofreadActive ? { proofread: true } : {}),
+            ...(proofreadActive && proofreadFailed ? { proofreadFailed: true } : {})
+        };
+        onProgress(0, 1, savingExtra);
+        const saved = saveSubtitle(videoPath, request.language, cues, files);
+        return saved.ok && proofreadFailed ? { ...saved, proofreadFailed: true } : saved;
     } finally {
         audio.remove(directory);
     }

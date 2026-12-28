@@ -688,4 +688,58 @@ describe('SubtitleGenerateDialog: closing', () => {
         await Promise.resolve();
         expect(screen.queryByText(AUDIO_TEXT)).not.toBeInTheDocument();
     });
+
+    it('always enables proofreading without a toggle when transcribing in the spoken language and displays the proofreading step with live progress', async () => {
+        const user = userEvent.setup();
+        let emitUpdate: (job: SubtitleGenerationJob) => void = () => {
+            return undefined;
+        };
+        let resolveGenerate: (value: SubtitleGenerateResponse) => void = () => {
+            return undefined;
+        };
+        mock.api.onSubtitleGenerationUpdate.mockImplementation((callback) => {
+            emitUpdate = callback;
+            return () => {
+                return undefined;
+            };
+        });
+        mock.api.generateAnimeSubtitle.mockReturnValue(
+            new Promise((resolve) => {
+                resolveGenerate = resolve;
+            })
+        );
+        const { onGenerated } = await ready();
+        expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+        await user.selectOptions(screen.getByLabelText('Language of the subtitle'), 'Japanese');
+        expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+        expect(within(facts()).getByText('Proofreading (the text only)')).toBeInTheDocument();
+        expect(within(facts()).queryByText('Translation (the text only)')).not.toBeInTheDocument();
+        expect(within(facts()).getByText('Claude (Anthropic) · my-model')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'CREATE' }));
+        expect(mock.api.generateAnimeSubtitle).toHaveBeenCalledWith({
+            episodeId: 7,
+            audioLanguage: 'Japanese',
+            language: 'Japanese',
+            proofread: true
+        });
+        act(() => {
+            emitUpdate({
+                episodeId: 7,
+                language: 'Japanese',
+                status: 'running',
+                done: 120,
+                total: 309,
+                reason: null,
+                phase: 'proofreading',
+                plan: 'transcribe',
+                proofread: true
+            });
+        });
+        expect(screen.getByText('Proofreading with the language model')).toBeInTheDocument();
+        expect(screen.getByText('Line 120 of 309')).toBeInTheDocument();
+        await act(async () => {
+            resolveGenerate({ ...GENERATED, proofreadFailed: true });
+        });
+        expect(onGenerated).toHaveBeenCalledWith(GENERATED.tracks, GENERATED_TRACK, true);
+    });
 });

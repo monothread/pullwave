@@ -139,6 +139,40 @@ describe('GenerateProgressPanel', () => {
             renderPanel({ language: 'Portuguese (Brazil)' });
             expect(stepTexts()[2]).toBe('Translating the text into Portuguese (Brazil) (Waiting)');
         });
+
+        it('renders the proofreading step, live line count, skipped icon on failure, and paused styling', () => {
+            const { rerender } = render(
+                <GenerateProgressPanel
+                    plan="transcribe"
+                    language="Japanese"
+                    proofread
+                    parts={2}
+                    approxBytes={2 * MIB}
+                    job={job({ language: 'Japanese', phase: 'proofreading', plan: 'transcribe', proofread: true, done: 12, total: 100 })}
+                />
+            );
+            expect(stepTexts()).toEqual([
+                '✓Taking the audio out of the video (Done)2 parts, 2.0 MiB',
+                '✓Sending the audio and receiving the text (Done)Part 2 of 2 · 2.0 MiB of 2.0 MiB sent',
+                'Proofreading with the language model (In progress)Line 12 of 100',
+                'Saving the subtitle next to the video (Waiting)'
+            ]);
+            expect(screen.getByText('Line 12 of 100')).toBeInTheDocument();
+            rerender(
+                <GenerateProgressPanel
+                    plan="transcribe"
+                    language="Japanese"
+                    proofread
+                    parts={2}
+                    approxBytes={2 * MIB}
+                    job={job({ language: 'Japanese', status: 'paused', phase: 'saving', plan: 'transcribe', proofread: true, proofreadFailed: true, done: 0, total: 1 })}
+                />
+            );
+            expect(screen.getByRole('region', { name: 'Progress' })).toHaveClass('job--paused');
+            expect(steps()[2]).toHaveClass('generate__step--failed');
+            expect(steps()[2]?.querySelector('.generate__icon')).toHaveTextContent('!');
+            expect(stepTexts()[2]).toBe('!Proofreading with the language model (Skipped)');
+        });
     });
 
     describe('the time that has passed', () => {

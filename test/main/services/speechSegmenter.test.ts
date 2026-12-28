@@ -155,28 +155,51 @@ describe('speechSegmenter', () => {
                 { start: 3.5, end: 7 }
             ]);
         });
+
+        it('stops joining short runs once the merged piece would exceed 6 s', () => {
+            expect(
+                speechOf(
+                    silence(0.5),
+                    tone(0.8),
+                    silence(0.3),
+                    tone(0.8),
+                    silence(0.3),
+                    tone(0.8),
+                    silence(0.3),
+                    tone(0.8),
+                    silence(0.3),
+                    tone(0.8),
+                    silence(0.3),
+                    tone(0.8),
+                    silence(0.5)
+                )
+            ).toEqual([
+                { start: 0.5, end: 5.7 },
+                { start: 6, end: 6.8 }
+            ]);
+        });
     });
 
     describe('piecesOf', () => {
-        it('cuts in the middle of each pause, from the start to the end of the audio, with no gap', () => {
+        it('cuts in the middle of each pause, from the start to the end of the audio, with tail padding', () => {
             expect(roundedPieces(piecesOf([{ start: 1, end: 3 }, { start: 4, end: 6 }], 7))).toEqual([
-                { from: 0, to: 3.5, start: 0.75, end: 3 },
-                { from: 3.5, to: 7, start: 3.75, end: 6 }
+                { from: 0, to: 3.5, start: 0.75, end: 3.2 },
+                { from: 3.5, to: 7, start: 3.75, end: 6.2 }
             ]);
         });
 
-        it('starts each subtitle a quarter of a second before its line', () => {
-            expect(roundedPieces(piecesOf([{ start: 2, end: 3 }], 4))).toEqual([{ from: 0, to: 4, start: 1.75, end: 3 }]);
+        it('starts each subtitle a quarter of a second before its line and adds 0.2 s of tail padding', () => {
+            expect(roundedPieces(piecesOf([{ start: 2, end: 3 }], 4))).toEqual([{ from: 0, to: 4, start: 1.75, end: 3.2 }]);
         });
 
         it('never starts a subtitle before the start of the audio', () => {
-            expect(roundedPieces(piecesOf([{ start: 0.1, end: 3 }], 4))).toEqual([{ from: 0, to: 4, start: 0, end: 3 }]);
+            expect(roundedPieces(piecesOf([{ start: 0.1, end: 3 }], 4))).toEqual([{ from: 0, to: 4, start: 0, end: 3.2 }]);
         });
 
-        it('never starts a subtitle before the end of the line before it', () => {
+        it('clamps tail padding to the next line start and prevents overlap', () => {
             expect(roundedPieces(piecesOf([{ start: 1, end: 3 }, { start: 3.2, end: 5 }], 6))).toEqual([
-                { from: 0, to: 3.1, start: 0.75, end: 3 },
-                { from: 3.1, to: 6, start: 3, end: 5 }
+                { from: 0, to: 3.1, start: 0.75, end: 3.2 },
+                { from: 3.1, to: 6, start: 3.2, end: 5.2 }
             ]);
         });
 

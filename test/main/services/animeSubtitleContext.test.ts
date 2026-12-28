@@ -7,6 +7,7 @@ import {
     formatSeriesContext,
     MAX_CHARACTERS,
     MAX_SYNOPSIS_LENGTH,
+    nativeCharacterNamesOf,
     parseMediaContext,
     type AnimeSubtitleContext
 } from '@main/services/animeSubtitleContext';
@@ -116,6 +117,24 @@ describe('formatSeriesContext', () => {
         };
         expect(formatSeriesContext(context)).toBe('Series: Death Parade (デス・パレード)\nPremise: Souls are judged at Quindecim.\nCharacters: Decim (aka Bartender, デキム, Male), Chiyuki (Female), Ginti');
         expect(characterNamesOf(context)).toEqual(['Decim', 'Chiyuki', 'Ginti']);
+        expect(nativeCharacterNamesOf(context)).toEqual(['デキム', 'Chiyuki', 'Ginti']);
+    });
+
+    it('deduplicates native names and falls back to full names when native names are empty or blank', () => {
+        const context: AnimeSubtitleContext = {
+            title: 'The Apothecary Diaries',
+            nativeTitle: '薬屋のひとりごと',
+            synopsis: null,
+            characters: [
+                { full: 'Maomao', native: '猫猫' },
+                { full: 'Mao Mao', native: ' 猫猫 ' },
+                { full: 'Jinshi', native: '壬氏' },
+                { full: 'Xiaolan', native: '   ' },
+                { full: 'Gaoshun', native: null },
+                { full: '  ', native: null }
+            ]
+        };
+        expect(nativeCharacterNamesOf(context)).toEqual(['猫猫', '壬氏', 'Xiaolan', 'Gaoshun']);
     });
 
     it('omits premise and characters when absent', () => {

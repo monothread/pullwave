@@ -872,6 +872,19 @@ describe('registerAnimeHandlers', () => {
                 expect(subtitles.generate).toHaveBeenCalledWith({ episodeId: 4, audioLanguage: 'Japanese', language: 'Spanish' });
             });
 
+            it('forwards proofread: true when requested and omits non-true values', async () => {
+                const { call, subtitles } = setup();
+                subtitles.generate.mockResolvedValue(generated);
+                await call(IPC.animeSubtitleGenerate, { episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese', proofread: true });
+                await call(IPC.animeSubtitleGenerate, { episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese', proofread: false });
+                await call(IPC.animeSubtitleGenerate, { episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese', proofread: 'yes' });
+                expect(subtitles.generate.mock.calls).toEqual([
+                    [{ episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese', proofread: true }],
+                    [{ episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese' }],
+                    [{ episodeId: 4, audioLanguage: 'Japanese', language: 'Japanese' }]
+                ]);
+            });
+
             it('writes again what is kept beside the video when the subtitle was made', async () => {
                 const { call, subtitles, refreshMetadata } = setup();
                 subtitles.generate.mockResolvedValueOnce(generated);

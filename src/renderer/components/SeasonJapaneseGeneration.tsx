@@ -82,7 +82,8 @@ export function SeasonJapaneseGeneration({ anime }: SeasonJapaneseGenerationProp
                 episodeIds: [...targetIds],
                 audioLanguage: 'Japanese',
                 language: 'Japanese',
-                missingSubtitleLanguage: 'Japanese'
+                missingSubtitleLanguage: 'Japanese',
+                proofread: true
             });
             if (!mountedRef.current || latestKeyRef.current !== targetKey) {
                 return;

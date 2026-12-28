@@ -89,7 +89,8 @@ describe('SeasonJapaneseGeneration', () => {
             episodeIds: [1, 2],
             audioLanguage: 'Japanese',
             language: 'Japanese',
-            missingSubtitleLanguage: 'Japanese'
+            missingSubtitleLanguage: 'Japanese',
+            proofread: true
         });
     });
 

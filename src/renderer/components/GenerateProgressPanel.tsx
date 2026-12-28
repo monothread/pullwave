@@ -8,7 +8,8 @@ import { formatBytes, formatDuration } from './jobStatus';
 const STATE_KEYS: Record<GenerateStepState, MessageKey> = {
     pending: 'anime.generate.state.pending',
     active: 'anime.generate.state.active',
-    done: 'anime.generate.state.done'
+    done: 'anime.generate.state.done',
+    failed: 'anime.generate.state.failed'
 };
 
 interface StepFacts {
@@ -20,6 +21,7 @@ interface StepFacts {
 interface PanelProps extends StepFacts {
     plan: SubtitleGeneratePlan;
     language: TranslationLanguage;
+    proofread?: boolean;
 }
 
 export function stepLabel(id: GenerateStepId, plan: SubtitleGeneratePlan, language: TranslationLanguage, t: Translator): string {
@@ -30,6 +32,8 @@ export function stepLabel(id: GenerateStepId, plan: SubtitleGeneratePlan, langua
             return plan === 'direct' ? t('anime.generate.step.sendDirect', { target: language }) : t('anime.generate.step.send');
         case 'translate':
             return t('anime.generate.step.translate', { target: language });
+        case 'proofread':
+            return t('anime.generate.step.proofread');
         default:
             return t('anime.generate.step.save');
     }
@@ -53,18 +57,24 @@ export function stepDetail(id: GenerateStepId, state: GenerateStepState, facts: 
     if (id === 'translate' && state === 'active' && job !== null) {
         return t('anime.generate.detail.translating', { done: job.done, total: job.total });
     }
+    if (id === 'proofread' && state === 'active' && job !== null) {
+        return t('anime.generate.detail.proofreading', { done: job.done, total: job.total });
+    }
     return null;
 }
 
 export function GenerateProgressPanel(props: PanelProps) {
     const t = useTranslator();
     const elapsed = useElapsedSeconds(true);
-    const { plan, job, language } = props;
-    const percent = overallPercent(plan, { phase: job?.phase, done: job?.done ?? 0, total: job?.total ?? 0 });
+    const { plan, job, language, proofread = false } = props;
+    const withProofread = proofread || job?.proofread === true || job?.phase === 'proofreading';
+    const proofreadFailed = job?.proofreadFailed === true;
+    const percent = overallPercent(plan, { phase: job?.phase, done: job?.done ?? 0, total: job?.total ?? 0, proofread: withProofread, proofreadFailed });
     const waiting = job === null || job.status === 'queued' || job.status === 'paused';
+    const progressClass = job?.status === 'paused' ? 'generate__progress job--paused' : 'generate__progress';
 
     return (
-        <section className="generate__progress" aria-label={t('anime.generate.progress.title')}>
+        <section className={progressClass} aria-label={t('anime.generate.progress.title')}>
             <div className="progress" role="progressbar" aria-label={t('anime.generate.progressLabel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
                 <div className="progress__bar" style={{ width: `${percent}%` }} />
             </div>
@@ -72,12 +82,13 @@ export function GenerateProgressPanel(props: PanelProps) {
                 {waiting ? t('anime.translate.queued') : t('anime.generate.elapsed', { time: formatDuration(elapsed) })}
             </p>
             <ol className="generate__steps">
-                {stepStatesOf(plan, job?.phase).map((step) => {
+                {stepStatesOf(plan, job?.phase, withProofread, proofreadFailed).map((step) => {
                     const detail = stepDetail(step.id, step.state, props, t);
                     return (
                         <li key={step.id} className={`generate__step generate__step--${step.state}`} aria-current={step.state === 'active' ? 'step' : undefined}>
                             <span className="generate__icon" aria-hidden="true">
                                 {step.state === 'done' && '✓'}
+                                {step.state === 'failed' && '!'}
                                 {step.state === 'active' && <span className="generate__spinner" />}
                             </span>
                             <span className="generate__step-label">

@@ -228,4 +228,27 @@ describe('SeasonGenerateDialog', () => {
         expect(onClose).toHaveBeenCalledTimes(2);
         expect(onConfirm).not.toHaveBeenCalled();
     });
+
+    it('always sends proofread: true without a toggle for bulk transcribe plans and shows proofreading in sent facts', async () => {
+        const start = deferred<SubtitleGenerateManyResponse>();
+        const onConfirm = vi.fn((): Promise<SubtitleGenerateManyResponse> => {
+            return start.promise;
+        });
+        const onClose = vi.fn();
+        const user = userEvent.setup();
+        render(<SeasonGenerateDialog count={3} onConfirm={onConfirm} onClose={onClose} />);
+        expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+        await user.selectOptions(screen.getByLabelText('Language of the subtitle'), 'Japanese');
+        expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+        expect(screen.getByText('Proofreading (the text only)')).toBeInTheDocument();
+        await vi.waitFor(() => {
+            expect(confirmButton()).toBeEnabled();
+        });
+        await user.click(confirmButton());
+        expect(onConfirm).toHaveBeenCalledWith({ audioLanguage: 'Japanese', language: 'Japanese', proofread: true });
+        start.resolve({ ok: true, count: 3 });
+        await vi.waitFor(() => {
+            expect(onClose).toHaveBeenCalledTimes(1);
+        });
+    });
 });

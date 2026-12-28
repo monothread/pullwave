@@ -1623,7 +1623,7 @@ describe('AnimePlayer creating the subtitle of an episode that has none', () => 
 
         it('asks for it with the languages chosen in the window, and puts it in the list of the player, showing it', async () => {
             await created();
-            expect(mock.api.generateAnimeSubtitle).toHaveBeenCalledWith({ episodeId: 1, audioLanguage: 'Japanese', language: 'Japanese' });
+            expect(mock.api.generateAnimeSubtitle).toHaveBeenCalledWith({ episodeId: 1, audioLanguage: 'Japanese', language: 'Japanese', proofread: true });
             expect(await subtitleOption('Japanese')).toBeInTheDocument();
             expect(document.querySelector('track[id="generated-Japanese"]')).toHaveAttribute('src', 'pullwave-media://subtitle/1/generated-Japanese');
             expect(openedSubtitleMenu()).toHaveValue('generated-Japanese');

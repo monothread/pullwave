@@ -473,6 +473,7 @@ export interface SubtitleGenerateRequest {
     episodeId: number;
     audioLanguage: TranscriptionLanguage;
     language: TranslationLanguage;
+    proofread?: boolean;
 }
 
 export type SubtitleGeneratePlan = 'transcribe' | 'direct' | 'transcribe-translate';
@@ -524,7 +525,7 @@ export type SubtitleGenerateSetupResponse = { ok: true } | { ok: false; reason: 
 export type SubtitleGenerateManyResponse = { ok: true; count: number } | Extract<SubtitleGenerateSetupResponse, { ok: false }>;
 
 export type SubtitleGenerateResponse =
-    | { ok: true; tracks: AnimeSubtitleTrack[]; generated: AnimeSubtitleTrack }
+    | { ok: true; tracks: AnimeSubtitleTrack[]; generated: AnimeSubtitleTrack; proofreadFailed?: boolean }
     | { ok: false; reason: SubtitleGenerateFailure }
     | { ok: false; reason: 'failed'; error: LlmError };
 
@@ -532,7 +533,7 @@ export type SubtitleGenerateEstimateResponse =
     | { ok: true; seconds: number; parts: number; approxBytes: number }
     | { ok: false; reason: Extract<SubtitleGenerateFailure, 'missing' | 'no-audio' | 'extract-failed' | 'no-ffmpeg'> };
 
-export type SubtitleGenerationPhase = 'extracting' | 'sending' | 'translating' | 'saving';
+export type SubtitleGenerationPhase = 'extracting' | 'sending' | 'translating' | 'proofreading' | 'saving';
 
 export interface SubtitleGenerationJob {
     episodeId: number;
@@ -543,6 +544,8 @@ export interface SubtitleGenerationJob {
     reason: string | null;
     phase?: SubtitleGenerationPhase;
     plan?: SubtitleGeneratePlan;
+    proofread?: boolean;
+    proofreadFailed?: boolean;
     sentBytes?: number;
     totalBytes?: number;
 }

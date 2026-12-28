@@ -26,7 +26,7 @@ import { generateEstimateFailureText, generateFailureText } from './translateTex
 interface SubtitleGenerateDialogProps {
     episodeId: number;
     tracks: readonly AnimeSubtitleTrack[];
-    onGenerated: (tracks: AnimeSubtitleTrack[], generated: AnimeSubtitleTrack) => void;
+    onGenerated: (tracks: AnimeSubtitleTrack[], generated: AnimeSubtitleTrack, proofreadFailed?: boolean) => void;
     onClose: () => void;
 }
 
@@ -99,9 +99,14 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
         setFailure(null);
         setRunning(true);
         try {
-            const response = await window.api.generateAnimeSubtitle({ episodeId, audioLanguage, language });
+            const request = chosenPlan === 'transcribe' ? { episodeId, audioLanguage, language, proofread: true } : { episodeId, audioLanguage, language };
+            const response = await window.api.generateAnimeSubtitle(request);
             if (response.ok) {
-                onGenerated(response.tracks, response.generated);
+                if (response.proofreadFailed === true) {
+                    onGenerated(response.tracks, response.generated, true);
+                } else {
+                    onGenerated(response.tracks, response.generated);
+                }
             } else if (response.reason !== 'cancelled') {
                 setFailure(response);
             }
@@ -132,11 +137,25 @@ export function SubtitleGenerateDialog({ episodeId, tracks, onGenerated, onClose
                         {t('anime.generate.replaceNote')}
                     </p>
                 )}
-                <SentFacts audio={estimateText(estimate, t)} cost={t('anime.generate.sent.cost')} translating={plan === 'transcribe-translate'} settings={settings} t={t} />
+                <SentFacts
+                    audio={estimateText(estimate, t)}
+                    cost={t('anime.generate.sent.cost')}
+                    translating={plan === 'transcribe-translate'}
+                    proofreading={chosenPlan === 'transcribe'}
+                    settings={settings}
+                    t={t}
+                />
                 {running && (
                     <>
                         {ownJob?.plan !== undefined && ownJob.plan !== chosenPlan && <p className="generate__plan generate__plan--notice">{t('anime.generate.fallback')}</p>}
-                        <GenerateProgressPanel plan={plan} job={ownJob} language={language} parts={estimate?.ok === true ? estimate.parts : 1} approxBytes={estimate?.ok === true ? estimate.approxBytes : 0} />
+                        <GenerateProgressPanel
+                            plan={plan}
+                            job={ownJob}
+                            language={language}
+                            proofread={ownJob === null ? chosenPlan === 'transcribe' : ownJob.proofread === true}
+                            parts={estimate?.ok === true ? estimate.parts : 1}
+                            approxBytes={estimate?.ok === true ? estimate.approxBytes : 0}
+                        />
                     </>
                 )}
                 {paused && (

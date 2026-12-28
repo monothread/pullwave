@@ -282,6 +282,19 @@ export function characterNamesOf(context: AnimeSubtitleContext): string[] {
     });
 }
 
+export function nativeCharacterNamesOf(context: AnimeSubtitleContext): string[] {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const character of context.characters) {
+        const candidate = character.native !== null && character.native.trim().length > 0 ? character.native.trim() : character.full.trim();
+        if (candidate.length > 0 && !seen.has(candidate)) {
+            seen.add(candidate);
+            names.push(candidate);
+        }
+    }
+    return names;
+}
+
 export function formatSeriesContext(context: AnimeSubtitleContext): string {
     const titleLine = context.nativeTitle === null ? `Series: ${context.title}` : `Series: ${context.title} (${context.nativeTitle})`;
     const lines = [titleLine];

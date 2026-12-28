@@ -11,6 +11,7 @@ const JOIN_GAP_SECONDS = 0.6;
 const MAX_PIECE_SECONDS = 6;
 const SPLIT_MARGIN_SECONDS = 1.5;
 const LEAD_SECONDS = 0.25;
+const TAIL_SECONDS = 0.2;
 
 export interface SpeechSpan {
     start: number;
@@ -72,11 +73,13 @@ function soundRuns(loudness: readonly number[]): Array<[number, number]> {
 function joinShortRuns(runs: ReadonlyArray<[number, number]>): Array<[number, number]> {
     const minPiece = Math.round(MIN_PIECE_SECONDS / SPEECH_WINDOW_SECONDS);
     const joinGap = Math.round(JOIN_GAP_SECONDS / SPEECH_WINDOW_SECONDS);
+    const maxPiece = Math.round(MAX_PIECE_SECONDS / SPEECH_WINDOW_SECONDS);
     const joined: Array<[number, number]> = [];
     for (const [start, end] of runs) {
         const last = joined[joined.length - 1];
         const isShort = last !== undefined && (last[1] - last[0] < minPiece || end - start < minPiece);
-        if (last !== undefined && start - last[1] < joinGap && isShort) {
+        const fitsMax = last !== undefined && end - last[0] <= maxPiece;
+        if (last !== undefined && start - last[1] < joinGap && isShort && fitsMax) {
             last[1] = end;
         } else {
             joined.push([start, end]);
@@ -115,16 +118,23 @@ export function findSpeech(loudness: readonly number[]): SpeechSpan[] {
 }
 
 export function piecesOf(speech: readonly SpeechSpan[], duration: number): SpeechPiece[] {
-    return speech.map((span, index) => {
+    const pieces: SpeechPiece[] = [];
+    for (let index = 0; index < speech.length; index += 1) {
+        const span = speech[index] as SpeechSpan;
         const previous = speech[index - 1];
         const next = speech[index + 1];
-        return {
+        const previousPieceEnd = pieces[index - 1]?.end ?? 0;
+        const limit = next === undefined ? Math.max(duration, span.end) : next.start;
+        const start = Math.max(previousPieceEnd, span.start - LEAD_SECONDS);
+        const end = Math.min(limit, span.end + TAIL_SECONDS);
+        pieces.push({
             from: previous === undefined ? 0 : (previous.end + span.start) / 2,
             to: next === undefined ? Math.max(duration, span.end) : (span.end + next.start) / 2,
-            start: Math.max(previous?.end ?? 0, span.start - LEAD_SECONDS),
-            end: span.end
-        };
-    });
+            start,
+            end
+        });
+    }
+    return pieces;
 }
 
 export function cutTimesOf(pieces: readonly SpeechPiece[]): number[] {

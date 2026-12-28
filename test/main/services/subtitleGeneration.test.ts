@@ -649,23 +649,161 @@ describe('whisperPromptOf and seriesContext', () => {
             }
         });
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'English', title: 'Death Parade' }, gptDeps, vi.fn());
-        expect(askPiece.mock.calls[0]?.[0].prompt).toBe('Death Parade: Decim');
+        expect(askPiece.mock.calls[0]?.[0].prompt).toBe('デス・パレード: デキム');
         expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('English', { title: 'Death Parade' }, seriesContext));
     });
 
-    it('skips resolveSeriesContext when transcribing without translation', async () => {
+    it('resolves seriesContext and sends native names when transcribing CJK audio without translation', async () => {
+        const seriesContext = {
+            title: 'The Apothecary Diaries',
+            nativeTitle: '薬屋のひとりごと',
+            synopsis: null,
+            characters: [
+                { full: 'Maomao', native: '猫猫' },
+                { full: 'Jinshi', native: '壬氏' }
+            ]
+        };
         const resolveSeriesContext = vi.fn(async () => {
-            return { title: 'Death Parade', nativeTitle: null, synopsis: null, characters: [] };
+            return seriesContext;
         });
         const ask = speaking(FIRST_PART, SECOND_PART);
         const { dependencies } = setup(ask, translating(), { resolveSeriesContext }, 'english');
-        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: 'Death Parade' }, dependencies, vi.fn());
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: 'The Apothecary Diaries', proofread: true }, dependencies, vi.fn());
         expect(result).toEqual({
             ok: true,
             tracks: [{ id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }],
-            generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' }
+            generated: { id: 'generated-Japanese', label: 'Japanese', kind: 'generated' },
+            proofreadFailed: true
         });
-        expect(resolveSeriesContext).not.toHaveBeenCalled();
+        expect(resolveSeriesContext).toHaveBeenCalledTimes(1);
+        expect(ask.mock.calls.map(([input]) => {
+            return input.prompt;
+        })).toEqual(['薬屋のひとりごと: 猫猫, 壬氏', '薬屋のひとりごと: 猫猫, 壬氏']);
+    });
+
+    it('cleans punctuation and runs optional proofreading with aligned reference subtitle when transcribing', async () => {
+        const seriesContext = {
+            title: 'The Apothecary Diaries',
+            nativeTitle: '薬屋のひとりごと',
+            synopsis: null,
+            characters: [{ full: 'Maomao', native: '猫猫' }]
+        };
+        const rawPart = 'WEBVTT\n\n00:01.000 --> 00:03.000\nキスも十分与えて?\n';
+        const files = memory({
+            [VIDEO]: 'v',
+            [join(DIR, 'Naruto Episode 1.subtitle-Portuguese.vtt')]: 'WEBVTT\n\n00:01.000 --> 00:03.000\nE paguei a ela direitinho.\n'
+        });
+        const ask = speaking(rawPart, 'WEBVTT\n');
+        const proofreadAsk = vi.fn<Translate>(async (_system, user): Promise<LlmCompletionResult> => {
+            expect(JSON.parse(user)).toEqual([{ i: 1, raw: 'キスも十分与えて？', ref: 'E paguei a ela direitinho.' }]);
+            return { ok: true, text: JSON.stringify([{ i: 1, text: '金子も十分与えて。' }]) };
+        });
+        const { dependencies } = setup(ask, translating(), {
+            files,
+            resolveSeriesContext: async () => {
+                return seriesContext;
+            },
+            proofread: () => {
+                return { ok: true, ask: proofreadAsk };
+            }
+        }, 'english');
+        const onProgress = vi.fn<(done: number, total: number, extra: GenerationProgressExtra) => void>();
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: 'The Apothecary Diaries', proofread: true }, dependencies, onProgress);
+        expect(result.ok).toBe(true);
+        expect(proofreadAsk).toHaveBeenCalledTimes(1);
+        const proofreadSystem = proofreadAsk.mock.calls[0]?.[0] ?? '';
+        expect(proofreadSystem).toContain('Series: The Apothecary Diaries (薬屋のひとりごと)');
+        expect(proofreadSystem).toContain('aligned official Portuguese subtitle');
+        expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n金子も十分与えて。\n');
+        expect(onProgress.mock.calls).toEqual([
+            [0, 1, { phase: 'extracting', plan: 'transcribe', proofread: true }],
+            [0, 2, { phase: 'sending', plan: 'transcribe', proofread: true, sentBytes: 0, totalBytes: 1600 }],
+            [1, 2, { phase: 'sending', plan: 'transcribe', proofread: true, sentBytes: 1000, totalBytes: 1600 }],
+            [2, 2, { phase: 'sending', plan: 'transcribe', proofread: true, sentBytes: 1600, totalBytes: 1600 }],
+            [0, 1, { phase: 'proofreading', plan: 'transcribe', proofread: true }],
+            [0, 1, { phase: 'proofreading', plan: 'transcribe', proofread: true }],
+            [1, 1, { phase: 'proofreading', plan: 'transcribe', proofread: true }],
+            [0, 1, { phase: 'saving', plan: 'transcribe', proofread: true }]
+        ]);
+    });
+
+    it('reports proofreadFailed without emitting proofread: true when proofreading is requested without a configured language model', async () => {
+        const rawPart = 'WEBVTT\n\n00:01.000 --> 00:03.000\n大丈夫?\n';
+        const ask = speaking(rawPart, 'WEBVTT\n');
+        const onProgress = vi.fn<(done: number, total: number, extra: GenerationProgressExtra) => void>();
+        const { files, dependencies } = setup(ask, translating(), {
+            proofread: () => {
+                return { ok: false, reason: 'no-token' };
+            }
+        });
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE, proofread: true }, dependencies, onProgress);
+        expect(result).toMatchObject({ ok: true, proofreadFailed: true });
+        expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n大丈夫？\n');
+        expect(onProgress.mock.calls.some((call) => {
+            return call[2].proofread === true || call[2].phase === 'proofreading';
+        })).toBe(false);
+    });
+
+    it('falls back to cleaned transcription with proofreadFailed when optional proofreading fails, and cancels when aborted', async () => {
+        const rawPart = 'WEBVTT\n\n00:01.000 --> 00:03.000\n大丈夫?\n';
+        const ask = speaking(rawPart, 'WEBVTT\n');
+        const { files, dependencies } = setup(ask, translating(), {
+            proofread: () => {
+                return {
+                    ok: true,
+                    ask: async (): Promise<LlmCompletionResult> => {
+                        return { ok: false, error: { code: 'QUOTA_EXCEEDED', raw: 'quota' } };
+                    }
+                };
+            }
+        });
+        const fallback = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE, proofread: true }, dependencies, vi.fn());
+        expect(fallback).toMatchObject({ ok: true, proofreadFailed: true });
+        expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n大丈夫？\n');
+
+        const controller = new AbortController();
+        const askCancel = speaking(rawPart, 'WEBVTT\n');
+        const cancelSetup = setup(askCancel, translating(), {
+            proofread: () => {
+                return {
+                    ok: true,
+                    ask: async (): Promise<LlmCompletionResult> => {
+                        controller.abort();
+                        return { ok: false, error: { code: 'CANCELLED', raw: 'cancelled' } };
+                    }
+                };
+            }
+        });
+        expect(await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE, proofread: true }, cancelSetup.dependencies, vi.fn(), controller.signal)).toEqual({
+            ok: false,
+            reason: 'cancelled'
+        });
+        expect(cancelSetup.files.written).toEqual({});
+    });
+
+    it('uses native title and character names for whisperPromptOf and piecePromptOf when audioLanguage is CJK', () => {
+        const seriesContext = {
+            title: 'The Apothecary Diaries',
+            nativeTitle: '薬屋のひとりごと',
+            synopsis: null,
+            characters: [{ full: 'Maomao', native: '猫猫' }, { full: 'Jinshi', native: '壬氏' }]
+        };
+        expect(whisperPromptOf('The Apothecary Diaries', seriesContext, 'Japanese')).toBe('薬屋のひとりごと: 猫猫, 壬氏');
+        expect(piecePromptOf('The Apothecary Diaries', ['こんにちは'], seriesContext, 'Japanese')).toBe('薬屋のひとりごと: 猫猫, 壬氏\nこんにちは');
+        expect(whisperPromptOf('The Apothecary Diaries', seriesContext, 'English')).toBe('The Apothecary Diaries: Maomao, Jinshi');
+    });
+
+    it('clamps prompt header on whole name boundaries and drops oldest previous lines before exceeding 240 chars', () => {
+        const characters = Array.from({ length: 30 }, (_unused, index) => {
+            return { full: `Character${String(index).padStart(2, '0')}`, native: null };
+        });
+        const header = whisperPromptOf('Long Series', { title: 'Long Series', nativeTitle: null, synopsis: null, characters });
+        expect(header.length).toBeLessThanOrEqual(240);
+        expect(header.endsWith(',')).toBe(false);
+        expect(/Character\d{2}$/.test(header)).toBe(true);
+        const prompt = piecePromptOf('Title', ['あ'.repeat(160), 'い'.repeat(160)], null);
+        expect(prompt.length).toBeLessThanOrEqual(240);
+        expect(prompt).toBe('Title\n' + 'い'.repeat(160));
     });
 
     it('does not block part transcription on resolveSeriesContext, and uses the resolved context for translation', async () => {
@@ -787,7 +925,7 @@ describe('whisperPromptOf and seriesContext', () => {
             generated: { id: 'generated-Spanish', label: 'Spanish', kind: 'generated' }
         });
         expect(resolveSeriesContext).not.toHaveBeenCalled();
-        expect(ask.mock.calls[0]?.[0].prompt).toBe('Death Parade: Decim');
+        expect(ask.mock.calls[0]?.[0].prompt).toBe('デス・パレード: デキム');
         expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('Spanish', { title: 'Death Parade' }, seriesContext));
     });
 });
@@ -1169,7 +1307,7 @@ function linesPcm(count: number): Uint8Array {
 }
 
 const TWO_LINES = pcmOf([silence(1), tone(2), silence(1), tone(2), silence(1)]);
-const TWO_LINES_VTT = 'WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nこんにちは\n\n00:00:03.750 --> 00:00:06.000\nまたね\n';
+const TWO_LINES_VTT = 'WEBVTT\n\n00:00:00.750 --> 00:00:03.200\nこんにちは\n\n00:00:03.750 --> 00:00:06.200\nまたね\n';
 const DECODE_ARGS = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0,highpass=f=250,lowpass=f=3500', '-ac', '1', '-ar', '16000', '-f', 's16le', join(WORK, 'speech.pcm')];
 const PIECE_BYTES = 100;
 
@@ -1333,7 +1471,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
         const { files, ffmpeg, dependencies } = cuttingSetup(ask, { pcm: pcmOf([silence(1), tone(2), silence(1)]), pieces: 1 });
         await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Japanese', title: TITLE }, dependencies, vi.fn());
         expect(ffmpeg.mock.calls[1]?.[0]).toEqual(['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', VIDEO, '-vn', '-af', 'aresample=first_pts=0', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', join(WORK, 'piece-0000.mp3')]);
-        expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nこんにちは\n');
+        expect(files.written[generatedFile('Japanese')]).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.200\nこんにちは\n');
     });
 
     it('tells how it goes: the audio taken out, each piece answered with the bytes sent, and the saving', async () => {
@@ -1378,7 +1516,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
             return call[0].fileName;
         })).toEqual(['piece-0.mp3', 'piece-3.mp3', 'piece-6.mp3', 'piece-9.mp3', 'piece-12.mp3']);
         const saved = files.written[generatedFile('Japanese')] as string;
-        expect(saved.split('\n\n').slice(1, 3)).toEqual(['00:00:00.750 --> 00:00:02.500\nline 0', '00:00:03.250 --> 00:00:05.000\nline 1']);
+        expect(saved.split('\n\n').slice(1, 3)).toEqual(['00:00:00.750 --> 00:00:02.700\nline 0', '00:00:03.250 --> 00:00:05.200\nline 1']);
         expect(saved.match(/-->/g)).toHaveLength(count);
     });
 
@@ -1402,7 +1540,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
         expect(saved.split('\n\n').slice(1).map((cue) => {
             return cue.split('\n')[1];
         })).toEqual(['c', 'd', 'e', 'f', 'g']);
-        expect(saved.split('\n\n')[1]).toBe('00:00:05.750 --> 00:00:07.500\nc');
+        expect(saved.split('\n\n')[1]).toBe('00:00:05.750 --> 00:00:07.700\nc');
     });
 
     it('says no speech was recognized, and saves nothing, when every piece came back empty', async () => {
@@ -1508,7 +1646,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
         })).toEqual(['transcribe', 'transcribe']);
         expect(translation).toHaveBeenCalledTimes(1);
         expect(translate.mock.calls).toEqual([[systemPromptFor(language, { title: TITLE }), '["こんにちは","またね"]', undefined]]);
-        expect(files.written).toEqual({ [generatedFile(language)]: 'WEBVTT\n\n00:00:00.750 --> 00:00:03.000\n[こんにちは]\n\n00:00:03.750 --> 00:00:06.000\n[またね]\n' });
+        expect(files.written).toEqual({ [generatedFile(language)]: 'WEBVTT\n\n00:00:00.750 --> 00:00:03.200\n[こんにちは]\n\n00:00:03.750 --> 00:00:06.200\n[またね]\n' });
         expect(onProgress.mock.calls.map((call) => {
             return [call[2].phase, call[2].plan];
         })).toEqual([

@@ -143,7 +143,10 @@ function asSpokenLanguage(value: unknown): TranscriptionLanguage | null {
 function asGenerateSetup(raw: Record<string, unknown>): SubtitleGenerateSetupRequest | null {
     const audioLanguage = asSpokenLanguage(raw.audioLanguage);
     const language = asTranslationLanguage(raw.language);
-    return audioLanguage === null || language === null ? null : { audioLanguage, language };
+    if (audioLanguage === null || language === null) {
+        return null;
+    }
+    return raw.proofread === true ? { audioLanguage, language, proofread: true } : { audioLanguage, language };
 }
 
 function asTrackId(value: unknown): string | null | undefined {

@@ -63,7 +63,9 @@ export function SeasonGenerateDialog({ count, onConfirm, onClose }: SeasonGenera
 
     async function confirm(): Promise<void> {
         setStarting(true);
-        const response = await onConfirm({ audioLanguage, language });
+        const request: SubtitleGenerateSetupRequest =
+            plan === 'transcribe' ? { audioLanguage, language, proofread: true } : { audioLanguage, language };
+        const response = await onConfirm(request);
         if (response.ok) {
             onClose();
             return;
@@ -92,6 +94,7 @@ export function SeasonGenerateDialog({ count, onConfirm, onClose }: SeasonGenera
                     audio={countText(t, count, AUDIO_KEYS)}
                     cost={t('anime.generateSeason.cost')}
                     translating={plan === 'transcribe-translate'}
+                    proofreading={plan === 'transcribe'}
                     settings={settings}
                     t={t}
                 />

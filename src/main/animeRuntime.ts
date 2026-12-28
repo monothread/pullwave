@@ -529,6 +529,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
                 {
                     speech: speechAccess,
                     translation: llmAccess,
+                    proofread: llmAccess,
                     ffmpeg: runFfmpeg,
                     audio: options.audioFiles,
                     files: options.subtitleFiles,

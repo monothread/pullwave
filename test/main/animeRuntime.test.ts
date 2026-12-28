@@ -1326,7 +1326,7 @@ describe('createAnimeRuntime', () => {
                 const WORK = join('/tmp', 'audio-work');
                 const SPEECH = pcmOf([silence(1), tone(2), silence(1), tone(2), silence(1)]);
                 const TEXTS: Record<string, string> = { 'piece-0.mp3': 'こんにちは', 'piece-1.mp3': 'またね' };
-                const CUT = 'WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nこんにちは\n\n00:00:03.750 --> 00:00:06.000\nまたね\n';
+                const CUT = 'WEBVTT\n\n00:00:00.750 --> 00:00:03.200\nこんにちは\n\n00:00:03.750 --> 00:00:06.200\nまたね\n';
 
                 function piecesAudio(): AudioFiles & { removed: string[] } {
                     const removed: string[] = [];
@@ -1446,7 +1446,7 @@ describe('createAnimeRuntime', () => {
                             { role: 'user', content: '["こんにちは","またね"]' }
                         ]
                     });
-                    expect(readFileSync(join(folder, `Naruto Episode 1.generated-${language}.vtt`), 'utf-8')).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.000\nHello\n\n00:00:03.750 --> 00:00:06.000\nBye\n');
+                    expect(readFileSync(join(folder, `Naruto Episode 1.generated-${language}.vtt`), 'utf-8')).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.200\nHello\n\n00:00:03.750 --> 00:00:06.200\nBye\n');
                 });
 
                 it('only transcribes, with no language model, when the audio is spoken in the language of the subtitle', async () => {

@@ -530,10 +530,14 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                 <SubtitleGenerateDialog
                     episodeId={episode.id}
                     tracks={tracks}
-                    onGenerated={(updated, generated) => {
+                    onGenerated={(updated, generated, proofreadFailed) => {
                         showSubtitle(updated, generated);
                         setGenerating(false);
-                        setNotice({ kind: 'info', message: t('anime.generate.done', { language: generated.label }) });
+                        setNotice(
+                            proofreadFailed === true
+                                ? { kind: 'error', message: t('anime.generate.proofreadFallback', { language: generated.label }) }
+                                : { kind: 'info', message: t('anime.generate.done', { language: generated.label }) }
+                        );
                     }}
                     onClose={() => {
                         setGenerating(false);
