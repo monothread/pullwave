@@ -406,10 +406,13 @@ describe('AutoSubtitleTranslator with the files of the episode', () => {
 
     function wire(files: SubtitleFileSystem, target: TranslationLanguage) {
         const ask = vi.fn(async (_system: string, user: string) => {
-            const texts = JSON.parse(user) as string[];
-            return { ok: true as const, text: JSON.stringify(texts.map((text) => {
-                return `T: ${text}`;
-            })) };
+            const items = JSON.parse(user) as Array<{ i: number; source: string }>;
+            return {
+                ok: true as const,
+                text: JSON.stringify(items.map((item) => {
+                    return { i: item.i, text: `T: ${item.source}` };
+                }))
+            };
         });
         const turnOff = vi.fn();
         const translator = new AutoSubtitleTranslator({
@@ -521,7 +524,7 @@ describe('AutoSubtitleTranslator with the files of the episode', () => {
         await translator.episodeDownloaded(4);
 
         expect(ask).toHaveBeenCalledTimes(1);
-        expect(ask.mock.calls[0]?.[1]).toBe(JSON.stringify(['Hello']));
+        expect(ask.mock.calls[0]?.[1]).toBe(JSON.stringify([{ i: 1, source: 'Hello' }]));
         expect([...files.written.entries()]).toEqual([[join('/anime', 'Fake', 'Fake Episode 4.translated-Spanish.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nT: Hello\n']]);
         expect(turnOff).not.toHaveBeenCalled();
     });

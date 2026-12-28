@@ -1994,6 +1994,7 @@ export const es: Messages = {
     'anki.lookup.noMatch': 'No se encontró ninguna entrada en el diccionario.',
     'anki.lookup.unavailable': 'Diccionario sin conexión no disponible.',
     'anki.lookup.failed': 'Error en la consulta.',
+    'anki.lookup.subtitleWarning': 'Posible error en el subtítulo:',
     'anki.lookup.aiGap.no-token': 'Configura una clave API en Traducción para usar IA.',
     'anki.lookup.aiGap.no-model': 'Configura un modelo en Traducción para usar IA.',
     'anki.lookup.aiGap.no-address': 'Configura una dirección de servidor en Traducción para usar IA.',

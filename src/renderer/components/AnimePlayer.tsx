@@ -296,6 +296,13 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         setAnkiHighlight(selection.highlight);
     }, []);
 
+    const activeTrack =
+        subtitle === null
+            ? undefined
+            : tracks.find((track) => {
+                  return optionIdOf(track) === subtitle;
+              });
+    const activeGeneratedSubtitleLabel = activeTrack?.kind === 'generated' ? activeTrack.label : null;
     const previous = previousDownloadedEpisode(library, anime, episode);
     const next = nextDownloadedEpisode(library, anime, episode);
     const resumedAt = resumePosition(episode);
@@ -452,6 +459,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     animeTitle={anime.title}
                     episodeNumber={episode.number}
                     selection={activeAnkiSelection}
+                    generatedSubtitleLabel={activeGeneratedSubtitleLabel}
                     settings={ankiSettings}
                     ankiOffline={ankiStatus.state === 'offline'}
                     cachedMedia={ankiCache}

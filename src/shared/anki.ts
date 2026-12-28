@@ -5,6 +5,7 @@ export const ANKI_FIELD_KEYS = [
     'expression',
     'reading',
     'meaning',
+    'note',
     'sentence',
     'sentenceTranslation',
     'wordAudio',
@@ -22,6 +23,7 @@ export const ANKI_DEFAULT_FIELD_MAP: AnkiFieldMap = {
     expression: 'Expression',
     reading: 'Reading',
     meaning: 'Meaning',
+    note: 'Note',
     sentence: 'Sentence',
     sentenceTranslation: 'SentenceTranslation',
     wordAudio: 'SentenceAudio',
@@ -73,6 +75,7 @@ export const ANKI_CARD_CSS = [
     '.sentence-translation { font-size: 18px; color: #555; max-width: 700px; margin: 10px auto; }',
     '.reading { font-size: 22px; color: #777; }',
     '.meaning { max-width: 700px; margin: 12px auto; text-align: left; }',
+    '.note { font-size: 16px; color: #666; max-width: 700px; margin: 10px auto; text-align: left; }',
     '.meta { font-size: 14px; color: #999; }',
     'img { max-width: 100%; }',
     'b { color: #d33; }'
@@ -87,6 +90,7 @@ export const ANKI_BACK_TEMPLATE = [
     '{{SentenceAudio}}',
     '<div class="sentence-translation">{{SentenceTranslation}}</div>',
     '<div class="meaning">{{Meaning}}</div>',
+    '<div class="note">{{Note}}</div>',
     '{{Picture}}',
     '<div class="meta">{{Frequency}} {{Pitch}} {{Source}}</div>'
 ].join('\n');
@@ -178,6 +182,7 @@ export interface AnkiCardDraft {
     expression: string;
     reading: string;
     meanings: string[];
+    note?: string;
     sentence: string;
     highlight: [number, number] | null;
     sentenceTranslation: string;
@@ -262,6 +267,10 @@ export interface AnkiAiLookupRequest {
     term: string;
     sentence: string;
     targetLanguage: string;
+    episodeId?: number;
+    cueStart?: number;
+    cueEnd?: number;
+    generatedSubtitleLabel?: string;
 }
 
 export interface AnkiAiLookupResult {
@@ -271,6 +280,7 @@ export interface AnkiAiLookupResult {
     note: string;
     sentenceTranslation: string;
     sentenceTranslationHighlight: string;
+    subtitleWarning?: string;
 }
 
 export type AnkiAiLookupFailureCode = 'INVALID_TOKEN' | 'RATE_LIMITED' | 'QUOTA_EXCEEDED' | 'MODEL_NOT_FOUND' | 'THINKING_LEVEL' | 'NETWORK' | 'BAD_RESPONSE' | 'CANCELLED' | 'NO_TIMESTAMPS' | 'INVALID_JSON';
@@ -585,6 +595,11 @@ export function formatAnkiMeanings(meanings: readonly string[]): string {
     return `<ol>${items}</ol>`;
 }
 
+export function formatAnkiNote(note: string): string {
+    const trimmed = note.trim();
+    return trimmed.length === 0 ? '' : escapeAnkiMultiline(trimmed);
+}
+
 export function highlightAnkiSentence(sentence: string, highlight: readonly [number, number] | null): string {
     if (highlight === null) {
         return escapeAnkiMultiline(sentence);
@@ -652,6 +667,9 @@ export function buildAnkiMiningModel(
     ].filter((line) => {
         return !line.includes('><');
     });
+    const noteName = effectiveName('note').trim();
+    const meaningName = effectiveName('meaning').trim();
+    const distinctNote = noteName.length > 0 && noteName !== meaningName ? `<div class="note">${fieldPlaceholder(noteName)}</div>` : '';
     const backParts = [
         '{{FrontSide}}',
         '<hr id="answer">',
@@ -661,7 +679,8 @@ export function buildAnkiMiningModel(
         effectiveName('sentenceTranslation').trim().length > 0
             ? `<div class="sentence-translation">${fieldPlaceholder(effectiveName('sentenceTranslation'))}</div>`
             : '',
-        effectiveName('meaning').trim().length > 0 ? `<div class="meaning">${fieldPlaceholder(effectiveName('meaning'))}</div>` : '',
+        meaningName.length > 0 ? `<div class="meaning">${fieldPlaceholder(meaningName)}</div>` : '',
+        distinctNote,
         fieldPlaceholder(effectiveName('picture')),
         `<div class="meta">${[effectiveName('frequency'), effectiveName('pitch'), effectiveName('source')]
             .map(fieldPlaceholder)
@@ -705,6 +724,7 @@ export function buildAnkiNote(settings: AnkiSettings, draft: AnkiCardDraft): Ank
         expression: escapeAnkiHtml(draft.expression),
         reading: escapeAnkiHtml(draft.reading),
         meaning: formatAnkiMeanings(draft.meanings),
+        note: formatAnkiNote(draft.note ?? ''),
         sentence: highlightAnkiSentence(draft.sentence, draft.highlight),
         sentenceTranslation: highlightSubstringInHtml(draft.sentenceTranslation, draft.sentenceTranslationHighlight),
         wordAudio: '',

@@ -10,6 +10,7 @@ import {
     buildAnkiNote,
     escapeAnkiHtml,
     formatAnkiMeanings,
+    formatAnkiNote,
     highlightAnkiSentence,
     highlightSubstringInHtml,
     normalizeAnkiExpression,
@@ -20,12 +21,12 @@ import {
 } from '@shared/anki';
 
 describe('shared anki helpers', () => {
-    it('builds the default AnkiMining model with all ten unique fields in order', () => {
+    it('builds the default AnkiMining model with all eleven unique fields in order', () => {
         const model = buildAnkiMiningModel();
 
         expect(model).toEqual({
             modelName: 'AnkiMining',
-            inOrderFields: ['Expression', 'Reading', 'Meaning', 'Sentence', 'SentenceTranslation', 'SentenceAudio', 'Picture', 'Frequency', 'Pitch', 'Source'],
+            inOrderFields: ['Expression', 'Reading', 'Meaning', 'Note', 'Sentence', 'SentenceTranslation', 'SentenceAudio', 'Picture', 'Frequency', 'Pitch', 'Source'],
             css: ANKI_CARD_CSS,
             isCloze: false,
             cardTemplates: [
@@ -123,6 +124,16 @@ describe('shared anki helpers', () => {
         expect(back.indexOf('{{WordAudio}}')).toBeLessThan(back.indexOf('{{SentenceAudio}}'));
     });
 
+    it('omits a duplicate note placeholder in buildAnkiMiningModel when note shares the meaning field', () => {
+        const model = buildAnkiMiningModel('MergedNoteModel', {
+            ...ANKI_DEFAULT_FIELD_MAP,
+            note: 'Meaning'
+        });
+        const back = model.cardTemplates[0]?.Back ?? '';
+        expect(back.match(/\{\{Meaning\}\}/g)).toEqual(['{{Meaning}}']);
+        expect(back).not.toContain('class="note"');
+    });
+
     it('builds an Anki note with wordAudio before sentenceAudio and highlighted sentence translation', () => {
         const note = buildAnkiNote(
             {
@@ -135,6 +146,7 @@ describe('shared anki helpers', () => {
                 expression: '猫',
                 reading: 'ねこ',
                 meanings: ['cat', 'feline'],
+                note: 'noun\n<b>common</b>',
                 sentence: '私は猫が好きです',
                 highlight: [2, 3],
                 sentenceTranslation: 'I like cats',
@@ -155,6 +167,7 @@ describe('shared anki helpers', () => {
                 Expression: '猫',
                 Reading: 'ねこ',
                 Meaning: '<ol><li>cat</li><li>feline</li></ol>',
+                Note: 'noun<br>&lt;b&gt;common&lt;/b&gt;',
                 Sentence: '私は<b>猫</b>が好きです',
                 SentenceTranslation: 'I like <b>cats</b>',
                 SentenceAudio: '',
@@ -169,6 +182,11 @@ describe('shared anki helpers', () => {
             ],
             picture: [{ filename: 'p.jpg', data: 'REVG', fields: ['Picture'] }]
         });
+    });
+
+    it('formats notes escaping HTML and converting newlines to br tags', () => {
+        expect(formatAnkiNote('   ')).toBe('');
+        expect(formatAnkiNote('  line 1\n<line 2>  ')).toBe('line 1<br>&lt;line 2&gt;');
     });
 
     it('drops unsafe media filenames and avoids overwriting mapped text fields with empty media placeholders', () => {

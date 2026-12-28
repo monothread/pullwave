@@ -1,12 +1,14 @@
 import type { TranscriptionLanguage } from '@shared/anime';
 import type { LlmCompletionResult, LlmError } from '@shared/llm';
 import { formatSeriesContext, type AnimeSubtitleContext } from './animeSubtitleContext';
-import { isCjkLanguage, isForeignLeakageCue } from './subtitleCleanup';
+import { foreignLeakageIndicesOf, isCjkLanguage } from './subtitleCleanup';
 import {
+    comparableLine,
     createTranslatedBatches,
     defaultSleep,
     MAX_ATTEMPTS,
     MAX_RATE_LIMIT_WAITS,
+    parseIndexedAnswer,
     PREVIOUS_BATCH_CONTEXT_LINES,
     splitIntoBatches,
     waitSecondsOf,
@@ -168,51 +170,6 @@ function tailContextOf(raws: readonly string[], corrected: readonly string[]): P
     return entries;
 }
 
-function leakageIndicesOf(texts: readonly string[], language: TranscriptionLanguage): number[] {
-    return texts.flatMap((text, index) => {
-        return isForeignLeakageCue(text, language) ? [index + 1] : [];
-    });
-}
-
-function normalizeEntry(text: string): string {
-    return text
-        .split('\n')
-        .filter((line) => {
-            return line.trim().length > 0;
-        })
-        .join('\n');
-}
-
-function parseIndexedAnswer(answer: string, expectedCount: number): string[] | null {
-    const unfenced = answer.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(unfenced);
-    } catch {
-        return null;
-    }
-    if (!Array.isArray(parsed) || parsed.length !== expectedCount) {
-        return null;
-    }
-    const ordered: string[] = [];
-    for (let index = 0; index < expectedCount; index += 1) {
-        const entry = parsed[index] as unknown;
-        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-            return null;
-        }
-        const record = entry as Record<string, unknown>;
-        if (record.i !== index + 1 || typeof record.text !== 'string') {
-            return null;
-        }
-        ordered.push(normalizeEntry(record.text));
-    }
-    return ordered;
-}
-
-function comparableLine(text: string): string {
-    return text.replace(/[\s、。！？….,!?「」『』()（）]/g, '');
-}
-
 function isShiftOrDuplicate(raws: readonly string[], outputs: readonly string[], index: number): boolean {
     const out = comparableLine(outputs[index] as string);
     const raw = comparableLine(raws[index] as string);
@@ -254,7 +211,7 @@ async function proofreadBatch(slice: ProofreadSlice, context: ProofreadContext):
         referenceLabel: context.request.referenceLabel,
         references: slice.references,
         previousLines: slice.previousLines,
-        foreignLeakageIndices: leakageIndicesOf(slice.texts, context.request.audioLanguage)
+        foreignLeakageIndices: foreignLeakageIndicesOf(slice.texts, context.request.audioLanguage)
     });
     const payload = payloadOf(slice);
     const key = batchKeyOf(system, payload);

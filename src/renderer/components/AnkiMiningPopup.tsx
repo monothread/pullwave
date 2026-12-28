@@ -36,6 +36,7 @@ interface AnkiMiningPopupProps {
     animeTitle: string;
     episodeNumber: string;
     selection: ActiveSubtitleSelection;
+    generatedSubtitleLabel?: string | null;
     settings: AnkiSettings;
     ankiOffline?: boolean;
     cachedMedia: CachedCueMedia | null;
@@ -72,6 +73,7 @@ export function AnkiMiningPopup({
     animeTitle,
     episodeNumber,
     selection,
+    generatedSubtitleLabel = null,
     settings,
     ankiOffline = false,
     cachedMedia,
@@ -103,6 +105,7 @@ export function AnkiMiningPopup({
     const [note, setNote] = useState('');
     const [sentenceTranslation, setSentenceTranslation] = useState('');
     const [sentenceTranslationHighlight, setSentenceTranslationHighlight] = useState('');
+    const [subtitleWarning, setSubtitleWarning] = useState<string | null>(null);
     const [frequency, setFrequency] = useState('');
     const [pitch, setPitch] = useState('');
     const [source, setSource] = useState(() => {
@@ -327,10 +330,12 @@ export function AnkiMiningPopup({
                         return;
                     }
                     if (!result.ok) {
+                        setSubtitleWarning(null);
                         setLookupState({ key: lookupKey, loading: false, error: t('anki.lookup.unavailable') });
                         setDictEntries([]);
                         return;
                     }
+                    setSubtitleWarning(null);
                     setHasDictionary(result.hasDictionary);
                     setDictEntries(result.entries);
                     setSelectedDictIndex(0);
@@ -361,6 +366,7 @@ export function AnkiMiningPopup({
                 })
                 .catch(() => {
                     if (active) {
+                        setSubtitleWarning(null);
                         setDictEntries([]);
                         setLookupState({ key: lookupKey, loading: false, error: t('anki.lookup.unavailable') });
                     }
@@ -370,7 +376,15 @@ export function AnkiMiningPopup({
                 .aiLookup({
                     term: selection.term,
                     sentence: selection.sentence,
-                    targetLanguage: settings.targetLanguage
+                    targetLanguage: settings.targetLanguage,
+                    ...(generatedSubtitleLabel !== null && generatedSubtitleLabel.length > 0
+                        ? {
+                              episodeId,
+                              cueStart: selection.cueStart,
+                              cueEnd: selection.cueEnd,
+                              generatedSubtitleLabel
+                          }
+                        : {})
                 })
                 .then((result) => {
                     if (!active) {
@@ -383,6 +397,7 @@ export function AnkiMiningPopup({
                                 : result.code !== undefined
                                   ? t(`anki.lookup.aiError.${result.code}`)
                                   : t('anki.lookup.failed');
+                        setSubtitleWarning(null);
                         setLookupState({ key: lookupKey, loading: false, error: errorMessage });
                         return;
                     }
@@ -401,6 +416,8 @@ export function AnkiMiningPopup({
                     setNote(result.result.note);
                     setSentenceTranslation(result.result.sentenceTranslation);
                     setSentenceTranslationHighlight(result.result.sentenceTranslationHighlight);
+                    const warningText = result.result.subtitleWarning?.trim() ?? '';
+                    setSubtitleWarning(warningText.length > 0 ? warningText : null);
                     setFrequency('');
                     setPitch('');
                     setIncludeHighlight(expandedHighlight);
@@ -409,6 +426,7 @@ export function AnkiMiningPopup({
                 })
                 .catch(() => {
                     if (active) {
+                        setSubtitleWarning(null);
                         setLookupState({ key: lookupKey, loading: false, error: t('anki.lookup.failed') });
                     }
                 });
@@ -416,7 +434,7 @@ export function AnkiMiningPopup({
         return () => {
             active = false;
         };
-    }, [lookupMode, lookupKey, selection, settings.targetLanguage, t, onHighlightChange]);
+    }, [lookupMode, lookupKey, selection, settings.targetLanguage, episodeId, generatedSubtitleLabel, t, onHighlightChange]);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent): void => {
@@ -443,6 +461,7 @@ export function AnkiMiningPopup({
         setNote('');
         setSentenceTranslation('');
         setSentenceTranslationHighlight('');
+        setSubtitleWarning(null);
         setFrequency('');
         setPitch('');
         setDictEntries([]);
@@ -459,6 +478,7 @@ export function AnkiMiningPopup({
         if (mode === 'manual') {
             setLookupMode(mode);
             setLookupState(null);
+            setSubtitleWarning(null);
             setEditing(true);
             return;
         }
@@ -522,10 +542,12 @@ export function AnkiMiningPopup({
         setSendError(null);
         try {
             const meanings = parseMeaningLines(meaningsText);
+            const trimmedNote = note.trim();
             const response = await window.api.anki.addCard({
                 expression: expression.trim() || selection.term,
                 reading: reading.trim(),
                 meanings,
+                ...(trimmedNote.length > 0 ? { note: trimmedNote } : {}),
                 sentence: selection.sentence,
                 highlight: includeHighlight,
                 sentenceTranslation: sentenceTranslation.trim(),
@@ -633,6 +655,11 @@ export function AnkiMiningPopup({
             {lookupError !== null && !loadingLookup && (
                 <p className="field__warning player__anki-status" role="status">
                     {lookupError}
+                </p>
+            )}
+            {subtitleWarning !== null && !loadingLookup && (
+                <p className="field__warning player__anki-status" role="alert" data-testid="anki-subtitle-warning">
+                    {`${t('anki.lookup.subtitleWarning')} ${subtitleWarning}`}
                 </p>
             )}
 

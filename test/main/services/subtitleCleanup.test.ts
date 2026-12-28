@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 import {
     alignReferenceCues,
+    cleanAssEscapes,
     cleanTranscribedCues,
     findReferenceSubtitle,
+    foreignLeakageIndicesOf,
     isCjkLanguage,
     isForeignLeakageCue,
     normalizeCjkPunctuation,
@@ -59,6 +61,21 @@ describe('normalizeCjkPunctuation', () => {
         expect(normalizeCjkPunctuation('本当?!')).toBe('本当？！');
         expect(normalizeCjkPunctuation('ダメ !')).toBe('ダメ！');
         expect(normalizeCjkPunctuation('「 こんにちは 。」')).toBe('「こんにちは。」');
+    });
+});
+
+describe('cleanAssEscapes', () => {
+    it('replaces unescaped ASS hard-space escapes with spaces and keeps doubled backslashes', () => {
+        expect(cleanAssEscapes('Hello\\hworld\\h!')).toBe('Hello world !');
+        expect(cleanAssEscapes('\\hstart')).toBe(' start');
+        expect(cleanAssEscapes('keep\\\\h')).toBe('keep\\\\h');
+    });
+});
+
+describe('foreignLeakageIndicesOf', () => {
+    it('returns 1-based indices of Latin-only cues in CJK audio ignoring HTML tags', () => {
+        expect(foreignLeakageIndicesOf(['こんにちは', 'Where?', '   ', 'OK!', '<span>…</span>'], 'Japanese')).toEqual([2, 4]);
+        expect(foreignLeakageIndicesOf(['Hello', 'World'], 'English')).toEqual([]);
     });
 });
 
@@ -142,6 +159,25 @@ describe('findReferenceSubtitle', () => {
         expect(findReferenceSubtitle(VIDEO, 'Japanese', onlySame)).toBeNull();
     });
 
+    it('skips ISO-coded and localized same-language tracks and deprioritizes Forced/Signs tracks', () => {
+        const localized = memoryFiles({
+            [VIDEO]: 'v',
+            [join(DIR, 'Apothecary Episode 1.subtitle-ja.vtt')]: 'WEBVTT\n\n00:01.000 --> 00:02.000\nja\n',
+            [join(DIR, 'Apothecary Episode 1.subtitle-日本語.vtt')]: 'WEBVTT\n\n00:01.000 --> 00:02.000\njp\n'
+        });
+        expect(findReferenceSubtitle(VIDEO, 'Japanese', localized)).toBeNull();
+
+        const forced = memoryFiles({
+            [VIDEO]: 'v',
+            [join(DIR, 'Apothecary Episode 1.subtitle-English (Forced).vtt')]: 'WEBVTT\n\n00:01.000 --> 00:02.000\nSign\n',
+            [join(DIR, 'Apothecary Episode 1.subtitle-Spanish.vtt')]: 'WEBVTT\n\n00:01.000 --> 00:02.000\nHola\n'
+        });
+        expect(findReferenceSubtitle(VIDEO, 'Japanese', forced)).toEqual({
+            label: 'Spanish',
+            cues: [{ id: null, timing: '00:01.000 --> 00:02.000', text: 'Hola' }]
+        });
+    });
+
     it('skips unreadable or empty reference files', () => {
         const base = memoryFiles({
             [VIDEO]: 'v',
@@ -174,6 +210,15 @@ describe('alignReferenceCues', () => {
             { id: null, timing: '00:00:10.200 --> 00:00:12.800', text: 'SharedReference' }
         ];
         expect(alignReferenceCues(target, reference)).toEqual(['First line / Second', null, 'ShortLine', null, 'SharedReference', null]);
+    });
+
+    it('sorts out-of-order reference cues before aligning', () => {
+        const target: VttCue[] = [{ id: null, timing: '00:01:00.000 --> 00:01:03.000', text: 'a' }];
+        const reference: VttCue[] = [
+            { id: null, timing: '00:23:00.000 --> 00:23:03.000', text: 'Next Episode' },
+            { id: null, timing: '00:01:00.000 --> 00:01:03.000', text: 'Hello' }
+        ];
+        expect(alignReferenceCues(target, reference)).toEqual(['Hello']);
     });
 
     it('returns all nulls when reference list has no valid cues', () => {

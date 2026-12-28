@@ -4540,9 +4540,9 @@ test.describe('translating subtitles with a language model', () => {
                         response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end(refusal);
                         return;
                     }
-                    const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
-                    const translated = texts.map((text) => {
-                        return `ES: ${text}`;
+                    const items = JSON.parse(body.messages[1]?.content ?? '[]') as Array<{ i: number; source: string }>;
+                    const translated = items.map((item) => {
+                        return { i: item.i, text: `ES: ${item.source}` };
                     });
                     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }));
                 };
@@ -5252,9 +5252,9 @@ test.describe('creating the subtitle of an episode from its audio', () => {
                     if (holdChat) {
                         return;
                     }
-                    const texts = JSON.parse(parsed.messages[1]?.content ?? '[]') as string[];
-                    const translated = texts.map((text) => {
-                        return `ES: ${text}`;
+                    const items = JSON.parse(parsed.messages[1]?.content ?? '[]') as Array<{ i: number; source: string }>;
+                    const translated = items.map((item) => {
+                        return { i: item.i, text: `ES: ${item.source}` };
                     });
                     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }));
                     return;
@@ -5699,7 +5699,7 @@ test.describe('creating the subtitle of an episode from its audio', () => {
             model: 'fake-model',
             messages: [
                 { role: 'system', content: systemPromptFor('English', { title: 'Fake Anime' }) },
-                { role: 'user', content: '["Line 0","Line 1","Line 2"]' }
+                { role: 'user', content: '[{"i":1,"source":"Line 0"},{"i":2,"source":"Line 1"},{"i":3,"source":"Line 2"}]' }
             ]
         });
         expect(readFileSync(generatedFile('English'), 'utf-8')).toBe(linesVtt('ES: '));
@@ -6840,9 +6840,9 @@ test.describe('the look for new episodes', () => {
                         response.writeHead(answerWith, { 'Content-Type': 'text/plain' }).end('the provider says no');
                         return;
                     }
-                    const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
-                    const translated = texts.map((text) => {
-                        return `ES: ${text}`;
+                    const items = JSON.parse(body.messages[1]?.content ?? '[]') as Array<{ i: number; source: string }>;
+                    const translated = items.map((item) => {
+                        return { i: item.i, text: `ES: ${item.source}` };
                     });
                     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }));
                 });

@@ -13,6 +13,7 @@ import {
     ANKI_MIN_AUDIO_PADDING_MS,
     ANKI_TARGET_LANGUAGES,
     buildAnkiNote,
+    formatAnkiNote,
     normalizeAnkiExpression,
     validateAnkiConnectUrl,
     type AnkiAddCardResponse,
@@ -34,7 +35,10 @@ import {
 } from '@shared/anki';
 import { IPC } from '@shared/constants';
 import type { LlmUserContent } from '@shared/llm';
-import { lookupAnkiTermWithAi } from '../services/ankiAiLookup';
+import { lookupAnkiTermWithAi, type AnkiAiLookupReference } from '../services/ankiAiLookup';
+import { alignReferenceCues, findReferenceSubtitle, MIN_REFERENCE_OVERLAP_SECONDS } from '../services/subtitleCleanup';
+import { defaultSubtitleFileSystem, type SubtitleFileSystem } from '../services/subtitleFiles';
+import { formatVttTime } from '../services/vttCues';
 import { extractAnkiAudio } from '../services/ankiAudio';
 import { synthesizeWordAudio, resolveVoicevoxBinary } from '../services/ankiWordAudio';
 import type { VoicevoxToolManager } from '../services/ankiVoicevoxTool';
@@ -57,6 +61,7 @@ export interface AnkiHandlerDependencies {
     voicevoxTool?: VoicevoxToolManager | null;
     dictionaryDb: Pick<AnkiDictionaryDb, 'listDictionaries' | 'removeDictionary' | 'importFile' | 'lookup' | 'hasDictionaries'> | null;
     chooseDictionaryFile: () => Promise<string | null>;
+    subtitleFiles?: SubtitleFileSystem;
     createClient?: (url: string) => AnkiClient;
 }
 
@@ -155,10 +160,12 @@ function asCardDraft(value: unknown): AnkiCardDraft | null {
               )
           ].slice(0, ANKI_MAX_TAGS)
         : undefined;
+    const note = clampedString(raw.note, ANKI_MAX_TEXT_FIELD_LENGTH);
     return {
         expression: clampedString(raw.expression, ANKI_MAX_TEXT_FIELD_LENGTH),
         reading: clampedString(raw.reading, ANKI_MAX_TEXT_FIELD_LENGTH),
         meanings,
+        ...(note.length > 0 ? { note } : {}),
         sentence: clampedString(raw.sentence, ANKI_MAX_TEXT_FIELD_LENGTH),
         highlight: asHighlight(raw.highlight),
         sentenceTranslation: clampedString(raw.sentenceTranslation, ANKI_MAX_TEXT_FIELD_LENGTH),
@@ -227,7 +234,53 @@ function asAiRequest(value: unknown): AnkiAiLookupRequest | null {
     if (!(ANKI_TARGET_LANGUAGES as readonly string[]).includes(targetLanguage)) {
         return null;
     }
-    return { term, sentence, targetLanguage };
+    const episodeId = typeof raw.episodeId === 'number' && Number.isInteger(raw.episodeId) && raw.episodeId > 0 ? raw.episodeId : undefined;
+    const cueStart = typeof raw.cueStart === 'number' && Number.isFinite(raw.cueStart) && raw.cueStart >= 0 ? raw.cueStart : undefined;
+    const cueEnd = typeof raw.cueEnd === 'number' && Number.isFinite(raw.cueEnd) && raw.cueEnd >= 0 ? raw.cueEnd : undefined;
+    const rawLabel = asString(raw.generatedSubtitleLabel).trim().slice(0, 100);
+    const generatedSubtitleLabel = rawLabel.length > 0 ? rawLabel : undefined;
+    return {
+        term,
+        sentence,
+        targetLanguage,
+        ...(episodeId !== undefined ? { episodeId } : {}),
+        ...(cueStart !== undefined ? { cueStart } : {}),
+        ...(cueEnd !== undefined ? { cueEnd } : {}),
+        ...(generatedSubtitleLabel !== undefined ? { generatedSubtitleLabel } : {})
+    };
+}
+
+function resolveAiLookupReference(request: AnkiAiLookupRequest, dependencies: AnkiHandlerDependencies): AnkiAiLookupReference | null {
+    if (
+        request.generatedSubtitleLabel === undefined ||
+        request.episodeId === undefined ||
+        request.cueStart === undefined ||
+        request.cueEnd === undefined ||
+        request.cueEnd - request.cueStart < MIN_REFERENCE_OVERLAP_SECONDS
+    ) {
+        return null;
+    }
+    const videoPath = dependencies.resolveEpisodePath(request.episodeId);
+    if (videoPath === null) {
+        return null;
+    }
+    try {
+        const files = dependencies.subtitleFiles ?? defaultSubtitleFileSystem;
+        const reference = findReferenceSubtitle(videoPath, request.generatedSubtitleLabel, files);
+        if (reference === null) {
+            return null;
+        }
+        const aligned = alignReferenceCues(
+            [{ id: null, timing: `${formatVttTime(request.cueStart)} --> ${formatVttTime(request.cueEnd)}`, text: request.sentence }],
+            reference.cues
+        )[0];
+        if (aligned === undefined || aligned === null || aligned.trim().length === 0) {
+            return null;
+        }
+        return { label: reference.label, text: aligned };
+    } catch {
+        return null;
+    }
 }
 
 function filterNoteToModelFields(note: ReturnType<typeof buildAnkiNote>, modelFields: readonly string[]): ReturnType<typeof buildAnkiNote> {
@@ -518,6 +571,19 @@ export function registerAnkiHandlers(ipcMain: IpcMainLike, dependencies: AnkiHan
                 return { ok: false, error: { code: 'api', message: SHUTDOWN_ERROR } };
             }
             const filtered = filterNoteToModelFields(built, modelFields.fields);
+            const noteField = settings.fieldMap.note.trim();
+            const meaningField = settings.fieldMap.meaning.trim();
+            const formattedNote = formatAnkiNote(draft.note ?? '');
+            const needsNoteFallback =
+                formattedNote.length > 0 &&
+                noteField.length > 0 &&
+                meaningField.length > 0 &&
+                Object.hasOwn(filtered.fields, meaningField) &&
+                (noteField === meaningField || !Object.hasOwn(filtered.fields, noteField));
+            if (needsNoteFallback) {
+                const existingMeaning = filtered.fields[meaningField] ?? '';
+                filtered.fields[meaningField] = existingMeaning.length > 0 ? `${existingMeaning}<div class="note">${formattedNote}</div>` : formattedNote;
+            }
             if (Object.keys(filtered.fields).length === 0) {
                 return { ok: false, error: { code: 'api', message: `None of the mapped fields exist in note type "${built.modelName}".` } };
             }
@@ -596,11 +662,12 @@ export function registerAnkiHandlers(ipcMain: IpcMainLike, dependencies: AnkiHan
         if (request === null) {
             return { ok: false, reason: 'invalid' };
         }
+        const reference = resolveAiLookupReference(request, dependencies);
         activeAiController?.abort();
         const controller = new AbortController();
         activeAiController = controller;
         return track(
-            lookupAnkiTermWithAi(request, dependencies.getLlmAccess, controller.signal).finally(() => {
+            lookupAnkiTermWithAi(request, dependencies.getLlmAccess, controller.signal, reference).finally(() => {
                 if (activeAiController === controller) {
                     activeAiController = null;
                 }

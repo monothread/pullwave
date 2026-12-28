@@ -171,6 +171,7 @@ describe('AnkiMiningPopup', () => {
             expression: '食べる',
             reading: 'たべる',
             meanings: ['comer'],
+            note: 'passado simples',
             sentence: '猫が好き',
             highlight: [0, 1],
             sentenceTranslation: 'Eu comi.',
@@ -365,6 +366,7 @@ describe('AnkiMiningPopup', () => {
             expression: '食べる',
             reading: 'たべる',
             meanings: ['comer'],
+            note: 'passado simples',
             sentence: '猫が好き',
             highlight: [0, 1],
             sentenceTranslation: 'Eu jantei.',
@@ -541,6 +543,7 @@ describe('AnkiMiningPopup', () => {
             expression: '断る',
             reading: 'ことわる',
             meanings: ['to refuse'],
+            note: 'te-form contraction',
             sentence: '次は断っちゃっていいわよ。',
             highlight: [2, 8],
             sentenceTranslation: 'You can turn it down next time.',
@@ -551,6 +554,150 @@ describe('AnkiMiningPopup', () => {
             wordAudio: null,
             audio: { filename: 'pullwave-clip.mp3', data: 'QUJD' },
             picture: null
+        });
+    });
+
+    it('forwards generated subtitle metadata to AI lookup and shows subtitleWarning without saving it to the card', async () => {
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = document.createElement('video');
+        const onSent = vi.fn();
+        const api = mockAnkiApi({
+            aiLookup: vi.fn(async () => {
+                return {
+                    ok: true as const,
+                    result: {
+                        expression: '白粉',
+                        reading: 'おしろい',
+                        meanings: ['face powder'],
+                        note: 'noun',
+                        sentenceTranslation: 'Face powder is poison.',
+                        sentenceTranslationHighlight: 'Face powder',
+                        subtitleWarning: 'Possible ASR error: "おしろいとく" should be "おしろいは毒".'
+                    }
+                };
+            })
+        });
+
+        render(
+            <AnkiMiningPopup
+                video={ref}
+                episodeId={7}
+                animeTitle="The Apothecary Diaries"
+                episodeNumber="1"
+                selection={{ term: 'おしろいとく', lookupText: 'おしろいとく。', sentence: 'おしろいとく。', highlight: [0, 6], cueStart: 10, cueEnd: 12 }}
+                generatedSubtitleLabel="Japanese"
+                settings={{ ...DEFAULT_ANKI_SETTINGS, lookupMode: 'ai' }}
+                cachedMedia={null}
+                onCacheMedia={vi.fn()}
+                onHighlightChange={vi.fn()}
+                onClose={vi.fn()}
+                onSent={onSent}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('anki-subtitle-warning')).toHaveTextContent(
+                'Possible subtitle error: Possible ASR error: "おしろいとく" should be "おしろいは毒".'
+            );
+        });
+        expect(api.aiLookup).toHaveBeenCalledWith({
+            term: 'おしろいとく',
+            sentence: 'おしろいとく。',
+            targetLanguage: 'English',
+            episodeId: 7,
+            cueStart: 10,
+            cueEnd: 12,
+            generatedSubtitleLabel: 'Japanese'
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Create Anki card' }));
+        await waitFor(() => {
+            expect(onSent).toHaveBeenCalledWith('白粉', 'おしろいとく');
+        });
+        expect(api.addCard).toHaveBeenCalledWith({
+            expression: '白粉',
+            reading: 'おしろい',
+            meanings: ['face powder'],
+            note: 'noun',
+            sentence: 'おしろいとく。',
+            highlight: [0, 6],
+            sentenceTranslation: 'Face powder is poison.',
+            sentenceTranslationHighlight: 'Face powder',
+            frequency: '',
+            pitch: '',
+            source: 'The Apothecary Diaries - Ep 1 @ 0:10',
+            wordAudio: null,
+            audio: { filename: 'pullwave-clip.mp3', data: 'QUJD' },
+            picture: null
+        });
+    });
+
+    it('clears subtitleWarning when AI re-lookup fails or mode switches and omits metadata without generatedSubtitleLabel', async () => {
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = document.createElement('video');
+        const aiLookup = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true as const,
+                result: {
+                    expression: '白粉',
+                    reading: 'おしろい',
+                    meanings: ['face powder'],
+                    note: 'noun',
+                    sentenceTranslation: 'Face powder.',
+                    sentenceTranslationHighlight: 'Face powder',
+                    subtitleWarning: 'Likely ASR error.'
+                }
+            })
+            .mockResolvedValueOnce({ ok: false as const, reason: 'failed' as const, code: 'NETWORK' as const });
+        mockAnkiApi({ aiLookup });
+
+        const { rerender } = render(
+            <AnkiMiningPopup
+                video={ref}
+                episodeId={7}
+                animeTitle="Show"
+                episodeNumber="1"
+                selection={{ term: '白粉', lookupText: '白粉', sentence: '白粉', highlight: [0, 2], cueStart: 10, cueEnd: 12 }}
+                generatedSubtitleLabel="Japanese"
+                settings={{ ...DEFAULT_ANKI_SETTINGS, lookupMode: 'ai' }}
+                cachedMedia={null}
+                onCacheMedia={vi.fn()}
+                onHighlightChange={vi.fn()}
+                onClose={vi.fn()}
+                onSent={vi.fn()}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('anki-subtitle-warning')).toHaveTextContent('Possible subtitle error: Likely ASR error.');
+        });
+
+        rerender(
+            <AnkiMiningPopup
+                video={ref}
+                episodeId={7}
+                animeTitle="Show"
+                episodeNumber="1"
+                selection={{ term: '白粉', lookupText: '白粉', sentence: '白粉', highlight: [0, 2], cueStart: 10, cueEnd: 12 }}
+                generatedSubtitleLabel={null}
+                settings={{ ...DEFAULT_ANKI_SETTINGS, lookupMode: 'ai' }}
+                cachedMedia={null}
+                onCacheMedia={vi.fn()}
+                onHighlightChange={vi.fn()}
+                onClose={vi.fn()}
+                onSent={vi.fn()}
+            />
+        );
+
+        await waitFor(() => {
+            expect(aiLookup).toHaveBeenCalledTimes(2);
+            expect(screen.queryByTestId('anki-subtitle-warning')).toBeNull();
+        });
+        expect(aiLookup.mock.calls[1]?.[0]).toEqual({
+            term: '白粉',
+            sentence: '白粉',
+            targetLanguage: 'English'
         });
     });
 });

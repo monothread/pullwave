@@ -11,20 +11,42 @@ import {
     PROMPT_TOKENS,
     MAX_RATE_LIMIT_WAIT_SECONDS,
     MAX_RATE_LIMIT_WAITS,
-    parseAnswer,
+    parseIndexedAnswer,
     splitIntoBatches,
     systemPromptFor,
     translateTexts,
     type TranslatorDependencies
 } from '@main/services/subtitleTranslator';
 
+interface InputItem {
+    i: number;
+    source: string;
+}
+
 function answer(texts: string[]): LlmCompletionResult {
-    return { ok: true, text: JSON.stringify(texts) };
+    return {
+        ok: true,
+        text: JSON.stringify(texts.map((text, index) => {
+            return { i: index + 1, text };
+        }))
+    };
+}
+
+function payloadOf(texts: string[]): string {
+    return JSON.stringify(texts.map((source, index) => {
+        return { i: index + 1, source };
+    }));
+}
+
+function parseSources(user: string): string[] {
+    return (JSON.parse(user) as InputItem[]).map((item) => {
+        return item.source;
+    });
 }
 
 function bracketing(): TranslatorDependencies['complete'] {
     return vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-        return answer((JSON.parse(user) as string[]).map((text) => {
+        return answer(parseSources(user).map((text) => {
             return `[${text}]`;
         }));
     });
@@ -32,7 +54,7 @@ function bracketing(): TranslatorDependencies['complete'] {
 
 describe('systemPromptFor', () => {
     function roleFor(language: string): string {
-        return `You are a professional translator of anime subtitles.\nThe user sends a JSON array of strings representing subtitle lines in chronological order. Translate each string into ${language}.`;
+        return `You are a professional translator of anime subtitles.\nThe user sends a JSON array of objects [{"i": number, "source": string}] representing subtitle lines in chronological order. Translate each "source" into ${language}.`;
     }
 
     const RULES = [
@@ -41,8 +63,9 @@ describe('systemPromptFor', () => {
         '- Dialogue and split sentences: Keep the meaning, tone, and register of spoken dialogue. When a cue has two speakers (such as lines starting with "- "), keep the dashes and keep each speaker\'s gender and voice distinct. When one sentence spans consecutive cues, translate them as one coherent sentence so gender, tense, and syntax agree across the split while keeping the exact same number of entries.',
         '- Subtitle readability: Keep translations natural and concise so they can be read comfortably at spoken pace without adding filler or inflating short lines.',
         '- Names, titles, and honorifics: Keep names of people, places, groups, and techniques consistent in every line. Translate recurring titles, ranks, and forms of address (such as Lady, Sir, Lord, Master, Captain, Hero, Guide) consistently across the entire episode — never mixing a translated form in one line and an untranslated form in another. Keep Japanese honorifics such as -san, -kun, -chan, -sama, -senpai, and -sensei attached to names when present in the source; do not translate or drop them.',
-        '- Formatting and output: Keep line breaks (\\n) and any markup tags such as <i>...</i> where they are. Do not merge, split, add, or drop entries, and do not explain anything. Answer with only a JSON array of strings with exactly as many entries as you received, in the same order, with no code fences.'
+        '- Formatting and output: Strict 1:1 alignment: each output object must correspond ONLY to the exact same input item "i". Keep line breaks (\\n) and any markup tags such as <i>...</i> where they are. Never shift, move, swap, merge, split, duplicate, add, or drop entries between adjacent items, and do not explain anything. Answer with only a JSON array of objects [{"i": number, "text": string}] containing every input "i" exactly once in the same order, with no code fences.'
     ].join('\n');
+    const CJK_RULE = '- Punctuation: use fullwidth punctuation (？, ！) consistently.';
     const RECOGNITION =
         'They come from automatic speech recognition and may contain mistakes such as homophones, misheard names, wrong kanji, or a sentence split across adjacent lines. Use surrounding lines and the series reference to recover what was actually said before translating.';
     const CONTEXT = {
@@ -110,6 +133,17 @@ describe('systemPromptFor', () => {
 
     it.each([[[]], [[null, null]], [['', null]]])('says nothing of the lines before and of who speaks when there are none (%j)', (speakers) => {
         expect(systemPromptFor('Spanish', undefined, null, { previousLines: [], speakers })).toBe(prompt(roleFor('Spanish'), RULES));
+    });
+
+    it('adds the CJK punctuation rule for Japanese targets and leakage ids when provided', () => {
+        expect(systemPromptFor('Japanese', { title: 'Test' }, null, { foreignLeakageIndices: [2, 5] })).toBe(
+            prompt(
+                roleFor('Japanese'),
+                `The lines were transcribed from the audio of the series "Test". ${RECOGNITION}`,
+                `${RULES}\n${CJK_RULE}`,
+                'Suspected foreign-language leakage item ids ("i"): 2, 5. Recover the intended spoken phrase using surrounding items before translating.'
+            )
+        );
     });
 });
 
@@ -208,37 +242,59 @@ describe('estimateTranslation', () => {
     });
 });
 
-describe('parseAnswer', () => {
-    it('reads a list of texts', () => {
-        expect(parseAnswer('["a","b\\nc"]')).toEqual(['a', 'b\nc']);
+describe('parseIndexedAnswer', () => {
+    it('reads indexed objects in sequential order and drops empty lines including CRLF', () => {
+        expect(parseIndexedAnswer('[{"i":1,"text":"a"},{"i":2,"text":"b\\r\\n\\r\\nc"}]', 2)).toEqual(['a', 'b\nc']);
+        expect(parseIndexedAnswer('[]', 0)).toEqual([]);
     });
 
     it.each([
-        ['a code fence with the language', '```json\n["a","b"]\n```'],
-        ['a code fence without it', '```\n["a","b"]\n```'],
-        ['spaces around it', '  \n["a","b"]\n  ']
-    ])('reads a list inside %s', (_name, text) => {
-        expect(parseAnswer(text)).toEqual(['a', 'b']);
+        ['a code fence with the language', '```json\n[{"i":1,"text":"a"},{"i":2,"text":"b"}]\n```'],
+        ['a code fence without it', '```\n[{"i":1,"text":"a"},{"i":2,"text":"b"}]\n```'],
+        ['spaces around it', '  \n[{"i":1,"text":"a"},{"i":2,"text":"b"}]\n  ']
+    ])('reads indexed objects inside %s', (_name, text) => {
+        expect(parseIndexedAnswer(text, 2)).toEqual(['a', 'b']);
     });
 
     it.each([
         ['text that is not JSON', 'Here you go: a, b'],
-        ['an object', '{"a":"b"}'],
-        ['a list with something that is not text', '["a", 2]'],
-        ['a list of lists', '[["a"]]'],
+        ['a bare array of strings', '["a","b"]'],
+        ['an object', '{"i":1,"text":"a"}'],
+        ['wrong length', '[{"i":1,"text":"a"}]'],
+        ['out-of-order ids', '[{"i":2,"text":"b"},{"i":1,"text":"a"}]'],
+        ['duplicate ids', '[{"i":1,"text":"a"},{"i":1,"text":"b"}]'],
+        ['zero-based id', '[{"i":0,"text":"a"},{"i":1,"text":"b"}]'],
+        ['null entry', '[null,{"i":2,"text":"b"}]'],
+        ['non-string text', '[{"i":1,"text":"a"},{"i":2,"text":2}]'],
         ['nothing', '']
     ])('gives null for %s', (_name, text) => {
-        expect(parseAnswer(text)).toBeNull();
+        expect(parseIndexedAnswer(text, 2)).toBeNull();
     });
 });
 
 describe('translateTexts', () => {
-    it('sends the texts as a JSON list with the instructions for the language and gives them back in order', async () => {
+    it('sends indexed JSON objects with the instructions for the language and gives them back in order', async () => {
         const complete = bracketing();
         const result = await translateTexts(['Hello', 'Bye\nnow'], 'Spanish', { complete });
         expect(result).toEqual({ ok: true, texts: ['[Hello]', '[Bye\nnow]'] });
         expect(complete).toHaveBeenCalledTimes(1);
-        expect(complete).toHaveBeenCalledWith(systemPromptFor('Spanish'), '["Hello","Bye\\nnow"]');
+        expect(complete).toHaveBeenCalledWith(systemPromptFor('Spanish'), payloadOf(['Hello', 'Bye\nnow']));
+    });
+
+    it('cleans ASS hard-space escapes before sending and normalizes CJK punctuation for Japanese targets', async () => {
+        const complete = vi.fn<TranslatorDependencies['complete']>().mockResolvedValueOnce(answer(['何これ?', 'すごい!']));
+        const result = await translateTexts(['Hello\\hworld', 'Wow'], 'Japanese', { complete });
+        expect(result).toEqual({ ok: true, texts: ['何これ？', 'すごい！'] });
+        expect(complete).toHaveBeenCalledWith(systemPromptFor('Japanese'), payloadOf(['Hello world', 'Wow']));
+    });
+
+    it('flags suspected foreign-language leakage ids only for recognized CJK speech', async () => {
+        const complete = bracketing();
+        await translateTexts(['こんにちは', 'Where?'], 'Portuguese (Brazil)', { complete }, { title: 'Test' }, null, { audioLanguage: 'Japanese' });
+        expect(complete).toHaveBeenCalledWith(
+            systemPromptFor('Portuguese (Brazil)', { title: 'Test' }, null, { foreignLeakageIndices: [2] }),
+            payloadOf(['こんにちは', 'Where?'])
+        );
     });
 
     it('tells the model the texts were written from the audio of the series when that is said', async () => {
@@ -246,7 +302,7 @@ describe('translateTexts', () => {
         const result = await translateTexts(['こんにちは'], 'Spanish', { complete }, { title: 'Naruto' });
         expect(result).toEqual({ ok: true, texts: ['[こんにちは]'] });
         expect(complete).toHaveBeenCalledTimes(1);
-        expect(complete).toHaveBeenCalledWith(systemPromptFor('Spanish', { title: 'Naruto' }), '["こんにちは"]');
+        expect(complete).toHaveBeenCalledWith(systemPromptFor('Spanish', { title: 'Naruto' }), payloadOf(['こんにちは']));
     });
 
     it('asks once for each batch and keeps the order across them', async () => {
@@ -267,7 +323,7 @@ describe('translateTexts', () => {
     it('does not send the empty texts and keeps them where they were', async () => {
         const complete = bracketing();
         const result = await translateTexts(['', 'Hi', '  ', 'Yo'], 'German', { complete });
-        expect(complete).toHaveBeenCalledWith(systemPromptFor('German'), '["Hi","Yo"]');
+        expect(complete).toHaveBeenCalledWith(systemPromptFor('German'), payloadOf(['Hi', 'Yo']));
         expect(result).toEqual({ ok: true, texts: ['', '[Hi]', '  ', '[Yo]'] });
     });
 
@@ -301,12 +357,84 @@ describe('translateTexts', () => {
             expect(complete).toHaveBeenCalledTimes(2);
             expect(complete.mock.calls.map((call) => {
                 return call[1];
-            })).toEqual(['["a","b"]', '["a","b"]']);
+            })).toEqual([payloadOf(['a', 'b']), payloadOf(['a', 'b'])]);
+        });
+
+        it('retries and bisects a batch when the model duplicates a long translated line across distinct sources', async () => {
+            const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
+                const texts = parseSources(user);
+                if (texts.length > 1) {
+                    return answer(texts.map(() => {
+                        return 'Frase duplicada';
+                    }));
+                }
+                return answer(texts.map((text) => {
+                    return `OK:${text}`;
+                }));
+            });
+            const result = await translateTexts(['first line', 'second line'], 'Spanish', { complete });
+            expect(result).toEqual({ ok: true, texts: ['OK:first line', 'OK:second line'] });
+            expect(complete.mock.calls.map((call) => {
+                return call[1];
+            })).toEqual([
+                payloadOf(['first line', 'second line']),
+                payloadOf(['first line', 'second line']),
+                payloadOf(['first line']),
+                payloadOf(['second line'])
+            ]);
+        });
+
+        it('does not treat identical ASS-escaped sources or short non-CJK duplicates as shifts, and detects short CJK duplicates', async () => {
+            const escaped = vi.fn(async (): Promise<LlmCompletionResult> => {
+                return answer(['Olá, mundo!', 'Olá, mundo!']);
+            });
+            expect(await translateTexts(['Hello\\hworld', 'Hello world'], 'Portuguese (Brazil)', { complete: escaped })).toEqual({
+                ok: true,
+                texts: ['Olá, mundo!', 'Olá, mundo!']
+            });
+            expect(escaped).toHaveBeenCalledTimes(1);
+
+            const shortLatin = vi.fn(async (): Promise<LlmCompletionResult> => {
+                return answer(['Sim!', 'Sim!']);
+            });
+            expect(await translateTexts(['Yes.', 'Yeah.'], 'Portuguese (Brazil)', { complete: shortLatin })).toEqual({
+                ok: true,
+                texts: ['Sim!', 'Sim!']
+            });
+            expect(shortLatin).toHaveBeenCalledTimes(1);
+
+            const shortCjk = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
+                const sources = parseSources(user);
+                return sources.length > 1
+                    ? answer(['何してるの？', '何してるの？'])
+                    : answer(sources.map((text) => {
+                          return `J:${text}`;
+                      }));
+            });
+            expect(await translateTexts(['First line', 'Second line'], 'Japanese', { complete: shortCjk })).toEqual({
+                ok: true,
+                texts: ['J:First line', 'J:Second line']
+            });
+            expect(shortCjk).toHaveBeenCalledTimes(4);
+        });
+
+        it('retries and bisects when the model returns a blank translation for a non-empty source', async () => {
+            const complete = vi.fn<TranslatorDependencies['complete']>()
+                .mockResolvedValueOnce(answer(['   ']))
+                .mockResolvedValueOnce(answer(['Hola']));
+            expect(await translateTexts(['Hello'], 'Spanish', { complete })).toEqual({ ok: true, texts: ['Hola'] });
+            expect(complete).toHaveBeenCalledTimes(2);
+        });
+
+        it('omits foreign-language leakage ids when recognized speech context is absent', async () => {
+            const complete = bracketing();
+            await translateTexts(['こんにちは', 'Where?'], 'Portuguese (Brazil)', { complete }, undefined, null, { audioLanguage: 'Japanese' });
+            expect(vi.mocked(complete).mock.calls[0]?.[0]).not.toContain('foreign-language leakage');
         });
 
         it('cuts the batch in two when it keeps coming wrong, and asks for each half', async () => {
             const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-                const texts = JSON.parse(user) as string[];
+                const texts = parseSources(user);
                 return texts.length > 2 ? answer(['wrong size']) : answer(texts.map((text) => {
                     return text.toUpperCase();
                 }));
@@ -317,22 +445,22 @@ describe('translateTexts', () => {
                 return call[1];
             })).toEqual([
                 ...Array.from({ length: MAX_ATTEMPTS }, () => {
-                    return '["a","b","c","d"]';
+                    return payloadOf(['a', 'b', 'c', 'd']);
                 }),
-                '["a","b"]',
-                '["c","d"]'
+                payloadOf(['a', 'b']),
+                payloadOf(['c', 'd'])
             ]);
         });
 
         it('cuts an odd batch with the bigger half first', async () => {
             const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-                const texts = JSON.parse(user) as string[];
+                const texts = parseSources(user);
                 return texts.length > 2 ? answer([]) : answer(texts);
             });
             await translateTexts(['a', 'b', 'c'], 'Spanish', { complete });
             expect(complete.mock.calls.slice(MAX_ATTEMPTS).map((call) => {
                 return call[1];
-            })).toEqual(['["a","b"]', '["c"]']);
+            })).toEqual([payloadOf(['a', 'b']), payloadOf(['c'])]);
         });
 
         it('fails when a single line keeps coming wrong', async () => {
@@ -348,7 +476,7 @@ describe('translateTexts', () => {
 
         it('fails with the error of the second half when the first half went well', async () => {
             const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-                const texts = JSON.parse(user) as string[];
+                const texts = parseSources(user);
                 if (texts.length > 2) {
                     return answer([]);
                 }
@@ -482,7 +610,7 @@ describe('translateTexts', () => {
             const controller = new AbortController();
             const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
                 controller.abort();
-                return answer(JSON.parse(user) as string[]);
+                return answer(parseSources(user));
             });
             const texts = Array.from({ length: MAX_BATCH_CUES + 1 }, () => {
                 return 'a';
@@ -538,7 +666,7 @@ describe('translateTexts going on after a failure', () => {
     it('does not ask again for the half that was translated when the other one failed, and asks anew once the translation was whole', async () => {
         const batches = createTranslatedBatches();
         const failing = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-            const texts = JSON.parse(user) as string[];
+            const texts = parseSources(user);
             if (texts[0] === 'line 40') {
                 return { ok: false, error: { code: 'QUOTA_EXCEEDED', raw: 'no credit' } };
             }
@@ -558,7 +686,7 @@ describe('translateTexts going on after a failure', () => {
             })
         });
         expect(working).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(working).mock.calls[0]?.[1]).toBe(JSON.stringify(EPISODE.slice(40)));
+        expect(vi.mocked(working).mock.calls[0]?.[1]).toBe(payloadOf(EPISODE.slice(40)));
 
         const again = bracketing();
         await translateTexts(EPISODE, 'Spanish', { complete: again, batches });
@@ -568,7 +696,7 @@ describe('translateTexts going on after a failure', () => {
     it('does not take a batch kept for another language', async () => {
         const batches = createTranslatedBatches();
         const failing = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-            const texts = JSON.parse(user) as string[];
+            const texts = parseSources(user);
             return texts[0] === 'line 40' ? { ok: false, error: { code: 'NETWORK', raw: 'down' } } : answer(texts);
         });
         await translateTexts(EPISODE, 'Spanish', { complete: failing, batches });
@@ -580,7 +708,7 @@ describe('translateTexts going on after a failure', () => {
 
     it('keeps nothing between translations when it is given nowhere to keep the batches', async () => {
         const failing = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-            const texts = JSON.parse(user) as string[];
+            const texts = parseSources(user);
             return texts[0] === 'line 40' ? { ok: false, error: { code: 'NETWORK', raw: 'down' } } : answer(texts);
         });
         await translateTexts(EPISODE, 'Spanish', { complete: failing });
@@ -592,12 +720,13 @@ describe('translateTexts going on after a failure', () => {
 
     it('keeps the lines before in both halves of a batch that had to be cut', async () => {
         const complete = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-            const texts = JSON.parse(user) as string[];
+            const texts = parseSources(user);
             return texts[0] === 'line 40' && texts.length === 40 ? answer(['wrong length']) : answer(texts);
         });
         expect(await translateTexts(EPISODE, 'Spanish', { complete })).toEqual({ ok: true, texts: EPISODE });
         const asked = complete.mock.calls.map(([system, user]) => {
-            return [system.includes('8. "line 39" -> "line 39"'), system.includes('8. "line 59" -> "line 59"'), (JSON.parse(user) as string[])[0], (JSON.parse(user) as string[]).length];
+            const sources = parseSources(user);
+            return [system.includes('8. "line 39" -> "line 39"'), system.includes('8. "line 59" -> "line 59"'), sources[0], sources.length];
         });
         expect(asked).toEqual([
             [false, false, 'line 0', 40],
@@ -635,14 +764,14 @@ describe('translateTexts going on after a failure', () => {
         expect(calls[1]?.[0]).toContain('1. [spk_32] "line 32" -> "[line 32]"');
         expect(calls[1]?.[0]).toContain('8. [spk_39] "line 39" -> "[line 39]"');
         expect(calls[1]?.[0].endsWith(`\n${labelsOf(40, EPISODE.length)}`)).toBe(true);
-        expect(calls[1]?.[1]).toBe(JSON.stringify(EPISODE.slice(40)));
+        expect(calls[1]?.[1]).toBe(payloadOf(EPISODE.slice(40)));
 
         let failedFull = 0;
         const splitting = vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
-            const texts = JSON.parse(user) as string[];
+            const texts = parseSources(user);
             if (texts.length === 4 && failedFull < 2) {
                 failedFull += 1;
-                return { ok: true, text: '["wrong length"]' };
+                return { ok: true, text: '[{"i":1,"text":"wrong length"}]' };
             }
             return answer(
                 texts.map((text) => {

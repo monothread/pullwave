@@ -17,7 +17,7 @@ import { AUDIO_BYTES_PER_SECOND, decodeSpeechAudio, defaultAudioFiles, extractAu
 import type { SpeechCompletionResult } from './geminiTranscribe';
 import type { SpeechTask } from './speechProviders';
 import { cutTimesOf, findSpeech, loudnessOf, pcmSeconds, piecesOf, type SpeechPiece } from './speechSegmenter';
-import { alignReferenceCues, cleanTranscribedCues, findReferenceSubtitle, isCjkLanguage } from './subtitleCleanup';
+import { alignReferenceCues, cleanCueText, cleanTranscribedCues, findReferenceSubtitle, isCjkLanguage } from './subtitleCleanup';
 import { defaultSubtitleFileSystem, generatedSubtitlePath, listSubtitleFiles, type SubtitleFileSystem } from './subtitleFiles';
 import { proofreadCues } from './subtitleProofreader';
 import type { LlmAccess } from './subtitleTranslation';
@@ -342,6 +342,29 @@ async function sendPieces(pieces: readonly SpeechPiece[], paths: readonly string
 
 type Translated = { ok: true; cues: VttCue[] } | { ok: false; response: SubtitleGenerateResponse };
 
+function cleanTranscribedWithSpeakers(
+    cues: readonly VttCue[],
+    speakers: readonly (string | null)[] | undefined,
+    language: TranscriptionLanguage
+): { cues: VttCue[]; speakers?: (string | null)[] } {
+    if (speakers === undefined) {
+        return { cues: cleanTranscribedCues(cues, language) };
+    }
+    const cjk = isCjkLanguage(language);
+    const keptCues: VttCue[] = [];
+    const keptSpeakers: (string | null)[] = [];
+    for (let index = 0; index < cues.length; index += 1) {
+        const cue = cues[index] as VttCue;
+        const text = cleanCueText(cue.text, cjk);
+        if (text.length === 0) {
+            continue;
+        }
+        keptCues.push({ ...cue, text });
+        keptSpeakers.push(speakers[index] ?? null);
+    }
+    return { cues: keptCues, speakers: keptSpeakers };
+}
+
 async function translateCues(
     cues: readonly VttCue[],
     speakers: readonly (string | null)[] | undefined,
@@ -368,7 +391,10 @@ async function translateCues(
         },
         { title: request.title },
         seriesContext,
-        speakers !== undefined ? { speakers } : undefined
+        {
+            audioLanguage: request.audioLanguage,
+            ...(speakers !== undefined ? { speakers } : {})
+        }
     );
     if (!result.ok) {
         return { ok: false, response: result.error.code === 'CANCELLED' ? { ok: false, reason: 'cancelled' } : { ok: false, reason: 'failed', error: result.error } };
@@ -619,6 +645,11 @@ export async function generateEpisodeSubtitle(
         const { plan, translation } = transcribed;
         let cues = transcribed.cues;
         if (plan === 'transcribe-translate' && translation?.ok === true) {
+            const cleaned = cleanTranscribedWithSpeakers(cues, transcribed.speakers, request.audioLanguage);
+            cues = cleaned.cues;
+            if (cues.length === 0) {
+                return { ok: false, reason: 'no-speech' };
+            }
             const resolvedContext = await seriesContext;
             if (isAborted(signal)) {
                 return { ok: false, reason: 'cancelled' };
@@ -626,7 +657,7 @@ export async function generateEpisodeSubtitle(
             onProgress(0, cues.length, { phase: 'translating', plan });
             const translated = await translateCues(
                 cues,
-                transcribed.speakers,
+                cleaned.speakers,
                 request,
                 resolvedContext,
                 translation,

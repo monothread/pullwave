@@ -1989,6 +1989,7 @@ export const ja: Messages = {
     'anki.lookup.noMatch': '該当する辞書項目が見つかりませんでした。',
     'anki.lookup.unavailable': 'オフライン辞書を利用できません。',
     'anki.lookup.failed': '検索に失敗しました。',
+    'anki.lookup.subtitleWarning': '字幕の誤認識の可能性:',
     'anki.lookup.aiGap.no-token': 'AI 検索には翻訳設定で API キーを設定してください。',
     'anki.lookup.aiGap.no-model': 'AI 検索には翻訳設定でモデルを設定してください。',
     'anki.lookup.aiGap.no-address': 'AI 検索には翻訳設定でサーバーアドレスを設定してください。',

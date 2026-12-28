@@ -113,9 +113,13 @@ function speaking(...answers: Array<string | LlmCompletionResult>): ReturnType<t
 
 function translating(): ReturnType<typeof vi.fn<Translate>> {
     return vi.fn<Translate>(async (_system, user): Promise<LlmCompletionResult> => {
-        return { ok: true, text: JSON.stringify((JSON.parse(user) as string[]).map((text) => {
-            return `[${text}]`;
-        })) };
+        const items = JSON.parse(user) as Array<{ i: number; source: string }>;
+        return {
+            ok: true,
+            text: JSON.stringify(items.map((item) => {
+                return { i: item.i, text: `[${item.source}]` };
+            }))
+        };
     });
 }
 
@@ -322,7 +326,7 @@ describe('generateEpisodeSubtitle: having the audio translated into English at o
             expect(translation).toHaveBeenCalledTimes(1);
             expect(translate).toHaveBeenCalledTimes(1);
             expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('English', { title: TITLE }));
-            expect(translate.mock.calls[0]?.[1]).toBe(JSON.stringify(['こんにちは', 'またね', 'ただいま']));
+            expect(translate.mock.calls[0]?.[1]).toBe(JSON.stringify([{ i: 1, source: 'こんにちは' }, { i: 2, source: 'またね' }, { i: 3, source: 'ただいま' }]));
             expect(files.written[generatedFile('English')]).toContain('[こんにちは]');
             expect(onProgress.mock.calls.map((call) => {
                 return [call[2].phase, call[2].plan];
@@ -945,10 +949,42 @@ describe('generateEpisodeSubtitle: transcribing and translating the text, when t
         })).toEqual([['transcribe', 'ja'], ['transcribe', 'ja']]);
         expect(translate).toHaveBeenCalledTimes(1);
         expect(translate.mock.calls[0]?.[0]).toBe(systemPromptFor('Spanish', { title: TITLE }));
-        expect(translate.mock.calls[0]?.[1]).toBe(JSON.stringify(['こんにちは', 'またね', 'ただいま']));
+        expect(translate.mock.calls[0]?.[1]).toBe(JSON.stringify([{ i: 1, source: 'こんにちは' }, { i: 2, source: 'またね' }, { i: 3, source: 'ただいま' }]));
         expect(files.written).toEqual({
             [generatedFile('Spanish')]: TRANSCRIBED.replace('こんにちは', '[こんにちは]').replace('またね', '[またね]').replace('ただいま', '[ただいま]')
         });
+    });
+
+    it('cleans transcribed cues while keeping speakers aligned and flags foreign leakage in transcribe-translate', async () => {
+        const dirty = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n   \n\n00:00:02.000 --> 00:00:03.000\nこんにちは?\n\n00:00:03.000 --> 00:00:04.000\nWhere?\n';
+        const ask = vi.fn<Ask>(async () => {
+            return { ok: true, text: dirty, speakers: ['spk_empty', 'spk_a', 'spk_b'] };
+        });
+        const { files, translate, dependencies } = setup(ask);
+        const result = await generateEpisodeSubtitle(VIDEO, { audioLanguage: 'Japanese', language: 'Portuguese (Brazil)', title: TITLE }, dependencies, vi.fn());
+        expect(result).toEqual({
+            ok: true,
+            tracks: [{ id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }],
+            generated: { id: 'generated-Portuguese (Brazil)', label: 'Portuguese (Brazil)', kind: 'generated' }
+        });
+        expect(translate).toHaveBeenCalledTimes(1);
+        expect(translate.mock.calls[0]?.[0]).toBe(
+            systemPromptFor('Portuguese (Brazil)', { title: TITLE }, null, {
+                speakers: ['p1_spk_a', 'p1_spk_b', 'p2_spk_a', 'p2_spk_b'],
+                foreignLeakageIndices: [2, 4]
+            })
+        );
+        expect(translate.mock.calls[0]?.[1]).toBe(
+            JSON.stringify([
+                { i: 1, source: 'こんにちは？' },
+                { i: 2, source: 'Where？' },
+                { i: 3, source: 'こんにちは？' },
+                { i: 4, source: 'Where？' }
+            ])
+        );
+        expect(files.written[generatedFile('Portuguese (Brazil)')]).toBe(
+            'WEBVTT\n\n00:00:02.000 --> 00:00:03.000\n[こんにちは？]\n\n00:00:03.000 --> 00:00:04.000\n[Where？]\n\n00:10:02.000 --> 00:10:03.000\n[こんにちは？]\n\n00:10:03.000 --> 00:10:04.000\n[Where？]\n'
+        );
     });
 
     it('tells how far the transcription and then the translation are', async () => {
@@ -1645,7 +1681,7 @@ describe('generateEpisodeSubtitle: cutting the audio at its pauses', () => {
             return input.task;
         })).toEqual(['transcribe', 'transcribe']);
         expect(translation).toHaveBeenCalledTimes(1);
-        expect(translate.mock.calls).toEqual([[systemPromptFor(language, { title: TITLE }), '["こんにちは","またね"]', undefined]]);
+        expect(translate.mock.calls).toEqual([[systemPromptFor(language, { title: TITLE }), '[{"i":1,"source":"こんにちは"},{"i":2,"source":"またね"}]', undefined]]);
         expect(files.written).toEqual({ [generatedFile(language)]: 'WEBVTT\n\n00:00:00.750 --> 00:00:03.200\n[こんにちは]\n\n00:00:03.750 --> 00:00:06.200\n[またね]\n' });
         expect(onProgress.mock.calls.map((call) => {
             return [call[2].phase, call[2].plan];

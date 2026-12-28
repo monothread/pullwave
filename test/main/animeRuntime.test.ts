@@ -329,7 +329,7 @@ describe('createAnimeRuntime', () => {
             const TRANSLATED = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n';
 
             function openAiAnswer(): Response {
-                return new Response(JSON.stringify({ choices: [{ message: { content: '["Hola"]' } }] }), { status: 200 });
+                return new Response(JSON.stringify({ choices: [{ message: { content: '[{"i":1,"text":"Hola"}]' } }] }), { status: 200 });
             }
 
             function translating(settings: Partial<typeof DEFAULT_SETTINGS>, token: string | null, llmFetch: LlmFetch = vi.fn(async () => {
@@ -369,7 +369,7 @@ describe('createAnimeRuntime', () => {
                 const [url, init] = llmFetch.mock.calls[0] as unknown as [string, RequestInit];
                 expect(url).toBe('https://api.openai.com/v1/chat/completions');
                 expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer sk-1' });
-                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'model-1', messages: [{ role: 'system' }, { role: 'user', content: '["Hi"]' }] });
+                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'model-1', messages: [{ role: 'system' }, { role: 'user', content: '[{"i":1,"source":"Hi"}]' }] });
             });
 
             it('tells the screen how it goes, from the line to the end', async () => {
@@ -890,7 +890,7 @@ describe('createAnimeRuntime', () => {
                     return speechAnswer();
                 });
                 const llmFetch = vi.fn(async () => {
-                    return new Response(JSON.stringify({ choices: [{ message: { content: '["Hola"]' } }] }), { status: 200 });
+                    return new Response(JSON.stringify({ choices: [{ message: { content: '[{"i":1,"text":"Hola"}]' } }] }), { status: 200 });
                 });
                 const tokens: Record<string, string | null> = { 'speech-custom': 'sk-speech', openai: 'sk-translate' };
                 const downloadedFiles = downloaded();
@@ -916,7 +916,7 @@ describe('createAnimeRuntime', () => {
                 const [url, init] = llmFetch.mock.calls[0] as unknown as [string, RequestInit];
                 expect(url).toBe('https://api.openai.com/v1/chat/completions');
                 expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer sk-translate' });
-                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'chat-model', reasoning_effort: 'high', messages: [{ role: 'system' }, { role: 'user', content: '["こんにちは"]' }] });
+                expect(JSON.parse(init.body as string)).toMatchObject({ model: 'chat-model', reasoning_effort: 'high', messages: [{ role: 'system' }, { role: 'user', content: '[{"i":1,"source":"こんにちは"}]' }] });
                 expect([...((speechFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData).keys()]).toEqual(['file', 'model', 'language', 'response_format', 'prompt']);
                 expect(readFileSync(join(downloadedFiles.folder, 'Naruto Episode 1.generated-Spanish.vtt'), 'utf-8')).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola\n');
                 expect(existsSync(join(downloadedFiles.folder, 'Naruto Episode 1.generated-Japanese.vtt'))).toBe(false);
@@ -1429,7 +1429,7 @@ describe('createAnimeRuntime', () => {
 
                 it.each(['English', 'Spanish'] as const)('transcribes and has the language model translate the text into %s, telling it the lines were heard from the audio of the series, never asking for the translations of the service', async (language) => {
                     const llmFetch = vi.fn<LlmFetch>(async () => {
-                        return new Response(JSON.stringify({ choices: [{ message: { content: '["Hello","Bye"]' } }] }), { status: 200 });
+                        return new Response(JSON.stringify({ choices: [{ message: { content: '[{"i":1,"text":"Hello"},{"i":2,"text":"Bye"}]' } }] }), { status: 200 });
                     });
                     const { runtime, episode, folder, speechFetch } = cutting({ translateProvider: 'openai', translateModel: 'chat-model' }, { 'speech-openai': 'sk-speech', openai: 'sk-translate' }, textAnswers(), llmFetch);
                     expect(await runtime?.handlers.subtitles.generate({ episodeId: episode.id, audioLanguage: 'Japanese', language })).toMatchObject({ ok: true, generated: { id: `generated-${language}` } });
@@ -1443,7 +1443,7 @@ describe('createAnimeRuntime', () => {
                         model: 'chat-model',
                         messages: [
                             { role: 'system', content: systemPromptFor(language, { title: 'Naruto' }) },
-                            { role: 'user', content: '["こんにちは","またね"]' }
+                            { role: 'user', content: '[{"i":1,"source":"こんにちは"},{"i":2,"source":"またね"}]' }
                         ]
                     });
                     expect(readFileSync(join(folder, `Naruto Episode 1.generated-${language}.vtt`), 'utf-8')).toBe('WEBVTT\n\n00:00:00.750 --> 00:00:03.200\nHello\n\n00:00:03.750 --> 00:00:06.200\nBye\n');
@@ -1593,7 +1593,7 @@ describe('createAnimeRuntime', () => {
                         return geminiTranscribeAnswer();
                     });
                     const llmFetch = vi.fn(async () => {
-                        return new Response(JSON.stringify({ choices: [{ message: { content: '["Bom dia.","Voltei."]' } }] }), { status: 200 });
+                        return new Response(JSON.stringify({ choices: [{ message: { content: '[{"i":1,"text":"Bom dia."},{"i":2,"text":"Voltei."}]' } }] }), { status: 200 });
                     });
                     const contextFetch = vi.fn<typeof fetch>(async () => {
                         return new Response(
@@ -3186,9 +3186,9 @@ describe('createAnimeRuntime automatic translation of downloaded episodes', () =
         const llmFetch: LlmFetch = vi.fn(async (url, init) => {
             const body = JSON.parse(String(init?.body)) as { model: string; messages: Array<{ role: string; content: string }> };
             calls.push({ url: String(url), body });
-            const texts = JSON.parse(body.messages[1]?.content ?? '[]') as string[];
-            const translated = texts.map((text) => {
-                return `T: ${text}`;
+            const items = JSON.parse(body.messages[1]?.content ?? '[]') as Array<{ i: number; source: string }>;
+            const translated = items.map((item) => {
+                return { i: item.i, text: `T: ${item.source}` };
             });
             return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(translated) } }] }), {
                 status: 200,
@@ -3328,7 +3328,7 @@ describe('createAnimeRuntime automatic translation of downloaded episodes', () =
         expect(calls).toHaveLength(1);
         expect(calls[0]?.body.model).toBe('gpt-x');
         expect(calls[0]?.body.messages[0]?.content).toContain('Spanish');
-        expect(calls[0]?.body.messages[1]?.content).toBe(JSON.stringify(['Hello there']));
+        expect(calls[0]?.body.messages[1]?.content).toBe(JSON.stringify([{ i: 1, source: 'Hello there' }]));
         expect(send).toHaveBeenCalledWith(IPC.eventSubtitleTranslation, { episodeId: firstId, language: 'Spanish', status: 'done', done: 1, total: 1, reason: null });
     });
 

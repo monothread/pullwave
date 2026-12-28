@@ -55,10 +55,11 @@ function memory(contents: Record<string, string>, overrides: Partial<SubtitleFil
 
 function bracketing(): ReturnType<typeof vi.fn<(system: string, user: string, signal?: AbortSignal) => Promise<LlmCompletionResult>>> {
     return vi.fn(async (_system: string, user: string): Promise<LlmCompletionResult> => {
+        const items = JSON.parse(user) as Array<{ i: number; source: string }>;
         return {
             ok: true,
-            text: JSON.stringify((JSON.parse(user) as string[]).map((text) => {
-                return `[${text}]`;
+            text: JSON.stringify(items.map((item) => {
+                return { i: item.i, text: `[${item.source}]` };
             }))
         };
     });
@@ -201,7 +202,7 @@ describe('translateEpisodeSubtitle', () => {
             [TRANSLATED_FILE]: 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\n[Hello]\n\n00:00:04.000 --> 00:00:06.000 align:start\n[Bye\nnow]\n'
         });
         expect(ask).toHaveBeenCalledTimes(1);
-        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '["Hello","Bye\\nnow"]', undefined);
+        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '[{"i":1,"source":"Hello"},{"i":2,"source":"Bye\\nnow"}]', undefined);
         expect(onProgress.mock.calls).toEqual([[0, 2], [2, 2]]);
     });
 
@@ -210,14 +211,14 @@ describe('translateEpisodeSubtitle', () => {
         const ask = bracketing();
         const controller = new AbortController();
         await translateEpisodeSubtitle(VIDEO, { trackId: null, language: 'Spanish' }, { llm: () => {return access(ask)}, files }, vi.fn(), controller.signal);
-        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '["Hello","Bye\\nnow"]', controller.signal);
+        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '[{"i":1,"source":"Hello"},{"i":2,"source":"Bye\\nnow"}]', controller.signal);
     });
 
     it('starts from the subtitle asked for', async () => {
         const files = memory({ [VIDEO]: 'v', [DEFAULT_FILE]: VTT, [FRENCH_FILE]: 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSalut\n' });
         const ask = bracketing();
         await translateEpisodeSubtitle(VIDEO, { trackId: 'subtitle-French', language: 'Spanish' }, { llm: () => {return access(ask)}, files }, vi.fn());
-        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '["Salut"]', undefined);
+        expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '[{"i":1,"source":"Salut"}]', undefined);
         expect(files.written[TRANSLATED_FILE]).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n[Salut]\n');
     });
 
@@ -347,7 +348,7 @@ describe('translateEpisodeSubtitle', () => {
                 translated: { id: 'translated-Spanish', label: 'Spanish', kind: 'translated' }
             });
             expect(ask).toHaveBeenCalledTimes(1);
-            expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '["Hello","Bye\\nnow"]', undefined);
+            expect(ask).toHaveBeenCalledWith(systemPromptFor('Spanish'), '[{"i":1,"source":"Hello"},{"i":2,"source":"Bye\\nnow"}]', undefined);
             expect(onProgress.mock.calls).toEqual([[0, 2], [2, 2]]);
             expect(files.written).toEqual({
                 [TRANSLATED_FILE]: 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\n[Hello]\n\n00:00:04.000 --> 00:00:06.000 align:start\n[Bye\nnow]\n'
@@ -405,7 +406,7 @@ describe('translateEpisodeSubtitle', () => {
         });
         const ask = vi.fn<(system: string, user: string, signal?: AbortSignal) => Promise<LlmCompletionResult>>()
             .mockResolvedValueOnce({ ok: false, error: { code: 'RATE_LIMITED', raw: 'slow', retryAfterSeconds: 2 } })
-            .mockResolvedValueOnce({ ok: true, text: '["A","B"]' });
+            .mockResolvedValueOnce({ ok: true, text: '[{"i":1,"text":"A"},{"i":2,"text":"B"}]' });
         const result = await translateEpisodeSubtitle(VIDEO, { trackId: null, language: 'Spanish' }, { llm: () => {return access(ask)}, files, sleep }, vi.fn());
         expect(result).toMatchObject({ ok: true });
         expect(sleep).toHaveBeenCalledWith(2000, undefined);

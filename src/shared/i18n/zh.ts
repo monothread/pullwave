@@ -1988,6 +1988,7 @@ export const zh: Messages = {
     'anki.lookup.noMatch': '词典中未找到匹配项。',
     'anki.lookup.unavailable': '离线词典不可用。',
     'anki.lookup.failed': '查询失败。',
+    'anki.lookup.subtitleWarning': '字幕可能存在识别错误：',
     'anki.lookup.aiGap.no-token': '请在翻译设置中配置 API 密钥以使用 AI 查询。',
     'anki.lookup.aiGap.no-model': '请在翻译设置中配置模型以使用 AI 查询。',
     'anki.lookup.aiGap.no-address': '请在翻译设置中配置服务器地址以使用 AI 查询。',

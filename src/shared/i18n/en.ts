@@ -1991,6 +1991,7 @@ export const en = {
     'anki.lookup.noMatch': 'No dictionary entry matched this selection.',
     'anki.lookup.unavailable': 'Offline dictionary is unavailable.',
     'anki.lookup.failed': 'Lookup failed.',
+    'anki.lookup.subtitleWarning': 'Possible subtitle error:',
     'anki.lookup.aiGap.no-token': 'Set an API key in Translation settings to use AI lookup.',
     'anki.lookup.aiGap.no-model': 'Set a model in Translation settings to use AI lookup.',
     'anki.lookup.aiGap.no-address': 'Set a server address in Translation settings to use AI lookup.',

@@ -524,4 +524,246 @@ describe('registerAnkiHandlers', () => {
         });
         expect(raceHarness.client.knownWords).toHaveBeenCalledTimes(2);
     });
+
+    it('resolves aligned official reference subtitle for generated tracks during AI lookup', async () => {
+        const ask = vi.fn(async () => {
+            return {
+                ok: true as const,
+                text: JSON.stringify({
+                    expression: '白粉',
+                    reading: 'おしろい',
+                    meanings: ['face powder'],
+                    note: 'noun',
+                    sentenceTranslation: 'Face powder is poison.',
+                    sentenceTranslationHighlight: 'Face powder',
+                    subtitleWarning: 'Possible ASR error.'
+                })
+            };
+        });
+        const videoPath = '/anime/Show/Ep1.mp4';
+        const refPath = '/anime/Show/Ep1.subtitle-English.vtt';
+        const genPath = '/anime/Show/Ep1.generated-Japanese.vtt';
+        const files = new Map<string, string>([
+            [refPath, 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nFace powder is poison.\n'],
+            [genPath, 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nおしろいとく。\n']
+        ]);
+        const aiHarness = harness({
+            resolveEpisodePath: (id) => {
+                return id === 7 ? videoPath : null;
+            },
+            getLlmAccess: () => {
+                return { ok: true, ask };
+            },
+            subtitleFiles: {
+                list: () => {
+                    return ['Ep1.subtitle-English.vtt', 'Ep1.generated-Japanese.vtt'];
+                },
+                read: (path) => {
+                    return files.get(path) ?? null;
+                },
+                size: (path) => {
+                    const value = files.get(path);
+                    return value === undefined ? null : value.length;
+                },
+                write: vi.fn(),
+                remove: vi.fn()
+            }
+        });
+
+        const response = await aiHarness.call(IPC.ankiAiLookup, {
+            term: 'おしろいとく',
+            sentence: 'おしろいとく。',
+            targetLanguage: 'English',
+            episodeId: 7,
+            cueStart: 10.1,
+            cueEnd: 11.9,
+            generatedSubtitleLabel: 'Japanese'
+        });
+        expect(response).toEqual({
+            ok: true,
+            result: {
+                expression: '白粉',
+                reading: 'おしろい',
+                meanings: ['face powder'],
+                note: 'noun',
+                sentenceTranslation: 'Face powder is poison.',
+                sentenceTranslationHighlight: 'Face powder',
+                subtitleWarning: 'Possible ASR error.'
+            }
+        });
+        expect(ask).toHaveBeenCalledTimes(1);
+        const call = ask.mock.calls[0] as unknown as [string, string, AbortSignal];
+        expect(JSON.parse(call[1])).toEqual({
+            term: 'おしろいとく',
+            sentence: 'おしろいとく。',
+            targetLanguage: 'English',
+            referenceLanguage: 'English',
+            referenceSubtitle: 'Face powder is poison.'
+        });
+    });
+
+    it('omits reference subtitle when generatedSubtitleLabel is not passed during AI lookup', async () => {
+        const ask = vi.fn(async () => {
+            return {
+                ok: true as const,
+                text: JSON.stringify({
+                    expression: '猫',
+                    reading: 'ねこ',
+                    meanings: ['cat'],
+                    note: '',
+                    sentenceTranslation: 'Cat.',
+                    sentenceTranslationHighlight: 'Cat'
+                })
+            };
+        });
+        const aiHarness = harness({
+            getLlmAccess: () => {
+                return { ok: true, ask };
+            }
+        });
+        await aiHarness.call(IPC.ankiAiLookup, {
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English'
+        });
+        const call = ask.mock.calls[0] as unknown as [string, string, AbortSignal];
+        expect(JSON.parse(call[1])).toEqual({
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English'
+        });
+    });
+
+    it('stores note in the Note field when the model has it, and appends it to Meaning for existing models without Note', async () => {
+        const draft = {
+            expression: '食べる',
+            reading: 'たべる',
+            meanings: ['to eat'],
+            note: 'Ichidan verb\n<casual>',
+            sentence: '食べた。',
+            highlight: [0, 3],
+            sentenceTranslation: 'Ate.',
+            sentenceTranslationHighlight: 'Ate',
+            frequency: '',
+            pitch: '',
+            source: 'Ep 1',
+            wordAudio: null,
+            audio: null,
+            picture: null
+        };
+
+        const withNote = harness();
+        withNote.client.modelFieldNames.mockResolvedValueOnce({
+            ok: true,
+            fields: ['Expression', 'Reading', 'Meaning', 'Note', 'Sentence', 'SentenceTranslation', 'Source']
+        });
+        await withNote.call(IPC.ankiAddCard, draft);
+        expect(withNote.client.addNote.mock.calls[0]?.[0].fields).toEqual({
+            Expression: '食べる',
+            Reading: 'たべる',
+            Meaning: 'to eat',
+            Note: 'Ichidan verb<br>&lt;casual&gt;',
+            Sentence: '<b>食べた</b>。',
+            SentenceTranslation: '<b>Ate</b>.',
+            Source: 'Ep 1'
+        });
+
+        const withoutNote = harness();
+        await withoutNote.call(IPC.ankiAddCard, draft);
+        expect(withoutNote.client.addNote.mock.calls[0]?.[0].fields).toEqual({
+            Expression: '食べる',
+            Reading: 'たべる',
+            Meaning: 'to eat<div class="note">Ichidan verb<br>&lt;casual&gt;</div>',
+            Sentence: '<b>食べた</b>。',
+            SentenceAudio: '',
+            Picture: '',
+            Frequency: '',
+            Pitch: '',
+            Source: 'Ep 1'
+        });
+
+        const sameField = harness({
+            getSettings: () => {
+                return { ...DEFAULT_ANKI_SETTINGS, fieldMap: { ...DEFAULT_ANKI_SETTINGS.fieldMap, note: 'Meaning' } };
+            }
+        });
+        await sameField.call(IPC.ankiAddCard, draft);
+        expect(sameField.client.addNote.mock.calls[0]?.[0].fields.Meaning).toBe('to eat<div class="note">Ichidan verb<br>&lt;casual&gt;</div>');
+
+        const disabledNote = harness({
+            getSettings: () => {
+                return { ...DEFAULT_ANKI_SETTINGS, fieldMap: { ...DEFAULT_ANKI_SETTINGS.fieldMap, note: '' } };
+            }
+        });
+        await disabledNote.call(IPC.ankiAddCard, draft);
+        expect(disabledNote.client.addNote.mock.calls[0]?.[0].fields.Meaning).toBe('to eat');
+
+        const emptyMeaning = harness();
+        await emptyMeaning.call(IPC.ankiAddCard, { ...draft, meanings: [] });
+        expect(emptyMeaning.client.addNote.mock.calls[0]?.[0].fields.Meaning).toBe('Ichidan verb<br>&lt;casual&gt;');
+    });
+
+    it('degrades gracefully to no reference when subtitleFiles throws or cue range is too short', async () => {
+        const ask = vi.fn(async () => {
+            return {
+                ok: true as const,
+                text: JSON.stringify({
+                    expression: '猫',
+                    reading: 'ねこ',
+                    meanings: ['cat'],
+                    note: '',
+                    sentenceTranslation: 'Cat.',
+                    sentenceTranslationHighlight: 'Cat'
+                })
+            };
+        });
+        const throwingHarness = harness({
+            getLlmAccess: () => {
+                return { ok: true, ask };
+            },
+            subtitleFiles: {
+                list: () => {
+                    throw new Error('EACCES');
+                },
+                read: () => {
+                    return null;
+                },
+                size: () => {
+                    return null;
+                },
+                write: vi.fn(),
+                remove: vi.fn()
+            }
+        });
+        const res1 = await throwingHarness.call(IPC.ankiAiLookup, {
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English',
+            episodeId: 1,
+            cueStart: 10,
+            cueEnd: 12,
+            generatedSubtitleLabel: 'Japanese'
+        });
+        expect(res1).toMatchObject({ ok: true });
+        expect(JSON.parse((ask.mock.calls[0] as unknown as [string, string])[1])).toEqual({
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English'
+        });
+
+        await throwingHarness.call(IPC.ankiAiLookup, {
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English',
+            episodeId: 1,
+            cueStart: 10,
+            cueEnd: 10,
+            generatedSubtitleLabel: 'Japanese'
+        });
+        expect(JSON.parse((ask.mock.calls[1] as unknown as [string, string])[1])).toEqual({
+            term: '猫',
+            sentence: '猫。',
+            targetLanguage: 'English'
+        });
+    });
 });
