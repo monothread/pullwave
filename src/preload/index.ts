@@ -520,6 +520,12 @@ const anki: CyberApi['anki'] = {
     knownWords: () => {
         return ipcRenderer.invoke(IPC.ankiKnownWords);
     },
+    minedNotes: (request) => {
+        return ipcRenderer.invoke(IPC.ankiMinedNotes, request);
+    },
+    mediaFile: (request) => {
+        return ipcRenderer.invoke(IPC.ankiMediaFile, request);
+    },
     aiLookup: (request) => {
         return ipcRenderer.invoke(IPC.ankiAiLookup, request);
     },

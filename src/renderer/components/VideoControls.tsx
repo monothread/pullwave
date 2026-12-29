@@ -27,6 +27,7 @@ interface VideoControlsProps {
     overlayOpen?: boolean;
     range?: PlaybackRange;
     precision?: 'seconds' | 'milliseconds';
+    seekStepSeconds?: number;
     autoNext?: AutoNextSetting;
     subtitleManager?: SubtitleManagerSetting;
     preview?: SeekPreviewSource;
@@ -81,6 +82,7 @@ interface VolumeBubble {
 }
 
 interface SkipFlash extends SkipFlashDirection {
+    seconds: number;
     id: number;
 }
 
@@ -136,7 +138,7 @@ function steppedVolume(value: number): number {
 
 type MediaShortcut = Exclude<PlayerShortcut, 'subtitle-earlier' | 'subtitle-later'>;
 
-function runShortcut(element: HTMLVideoElement, shortcut: MediaShortcut, range: PlaybackRange | undefined): void {
+function runShortcut(element: HTMLVideoElement, shortcut: MediaShortcut, range: PlaybackRange | undefined, seekStepSeconds: number): void {
     const duration = Number.isFinite(element.duration) ? element.duration : 0;
     const first = range?.start ?? 0;
     const last = range?.end ?? duration;
@@ -146,10 +148,10 @@ function runShortcut(element: HTMLVideoElement, shortcut: MediaShortcut, range: 
             togglePlayback(element);
             return;
         case 'seek-forward':
-            setCurrentTime(element, clamp(element.currentTime + SEEK_STEP_SECONDS, first, last));
+            setCurrentTime(element, clamp(element.currentTime + seekStepSeconds, first, last));
             return;
         case 'seek-backward':
-            setCurrentTime(element, clamp(element.currentTime - SEEK_STEP_SECONDS, first, last));
+            setCurrentTime(element, clamp(element.currentTime - seekStepSeconds, first, last));
             return;
         case 'volume-up':
             setVolume(element, steppedVolume(volume + VOLUME_STEP));
@@ -222,7 +224,7 @@ export function useRangeLimits(media: RefObject<HTMLMediaElement | null>, range:
     }, [media, start, end]);
 }
 
-export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, hideNativeSubtitle = false, overlayOpen = false, range, precision = 'seconds', autoNext, subtitleManager, preview }: VideoControlsProps) {
+export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubtitle, hideNativeSubtitle = false, overlayOpen = false, range, precision = 'seconds', seekStepSeconds = SEEK_STEP_SECONDS, autoNext, subtitleManager, preview }: VideoControlsProps) {
     const t = useTranslator();
     const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
     const subtitleStyle = useSubtitleStyle(video);
@@ -317,13 +319,15 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     }, [video]);
 
     const rangeRef = useRef(range);
+    const seekStepSecondsRef = useRef(seekStepSeconds);
     const selectedSubtitleRef = useRef(selectedSubtitle);
     const hasSubtitlesRef = useRef(subtitles.length > 0);
     useEffect(() => {
         rangeRef.current = range;
+        seekStepSecondsRef.current = seekStepSeconds;
         selectedSubtitleRef.current = selectedSubtitle;
         hasSubtitlesRef.current = subtitles.length > 0;
-    }, [range, selectedSubtitle, subtitles.length]);
+    }, [range, seekStepSeconds, selectedSubtitle, subtitles.length]);
 
     const stepSubtitleOffset = subtitleOffset.step;
 
@@ -355,11 +359,11 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                 return;
             }
             event.preventDefault();
-            runShortcut(element, shortcut, rangeRef.current);
+            runShortcut(element, shortcut, rangeRef.current, seekStepSecondsRef.current);
             const flash = skipFlashOf(shortcut);
             if (flash !== null) {
                 skipCount += 1;
-                setSkip({ ...flash, id: skipCount });
+                setSkip({ ...flash, seconds: seekStepSecondsRef.current, id: skipCount });
             }
             if (shortcut === 'volume-up' || shortcut === 'volume-down') {
                 showVolume((element.muted ? 0 : element.volume) * 100);
@@ -470,7 +474,7 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
                         setSkip(null);
                     }}
                 >
-                    {skip.direction === 'forward' ? `${String(SEEK_STEP_SECONDS)}s ❯❯` : `❮❮ ${String(SEEK_STEP_SECONDS)}s`}
+                    {skip.direction === 'forward' ? `${String(skip.seconds)}s ❯❯` : `❮❮ ${String(skip.seconds)}s`}
                 </span>
             )}
             {centerFlash !== null && (

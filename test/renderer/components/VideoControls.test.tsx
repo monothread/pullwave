@@ -422,6 +422,47 @@ describe('VideoControls', () => {
             expect(video.currentTime).toBe(35);
         });
 
+        it('uses the custom seekStepSeconds for arrow keys, clamping, and the skip flash label', () => {
+            const video = document.createElement('video');
+            Object.defineProperty(video, 'duration', { value: 120, configurable: true });
+            const stage = document.createElement('div');
+            stage.appendChild(video);
+            document.body.appendChild(stage);
+            const ref = createRef<HTMLVideoElement>();
+            (ref as { current: HTMLVideoElement | null }).current = video;
+            const onSelectSubtitle = vi.fn();
+            const { rerender } = render(
+                <VideoControls video={ref} subtitles={OPTIONS} selectedSubtitle="subtitle-Japanese" onSelectSubtitle={onSelectSubtitle} seekStepSeconds={2} />
+            );
+
+            setVideoState(video, { currentTime: 50 });
+            expect(pressOn(document.body, { key: 'ArrowRight' })).toBe(false);
+            expect(video.currentTime).toBe(52);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('2s ❯❯');
+
+            expect(pressOn(document.body, { key: 'ArrowLeft' })).toBe(false);
+            expect(video.currentTime).toBe(50);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('❮❮ 2s');
+
+            setVideoState(video, { currentTime: 1 });
+            pressOn(document.body, { key: 'ArrowLeft' });
+            expect(video.currentTime).toBe(0);
+
+            setVideoState(video, { currentTime: 119 });
+            pressOn(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(120);
+
+            rerender(
+                <VideoControls video={ref} subtitles={OPTIONS} selectedSubtitle="default" onSelectSubtitle={onSelectSubtitle} seekStepSeconds={5} />
+            );
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('2s ❯❯');
+
+            setVideoState(video, { currentTime: 50 });
+            pressOn(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(55);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('5s ❯❯');
+        });
+
         it('leaves the arrows to the volume slider, which moves by them', () => {
             const { video } = setup();
             setVideoState(video, { currentTime: 30, volume: 0.5 });

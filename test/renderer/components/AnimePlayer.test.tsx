@@ -10,6 +10,7 @@ import { useAppStore } from '@renderer/store/appStore';
 import { AUTO_NEXT_STORAGE_KEY, useUiPrefsStore } from '@renderer/store/uiPrefsStore';
 import { AUTO_NEXT_DELAY_MS } from '@renderer/components/AutoNextPanel';
 import { makeAnime, makeEpisode } from '../../helpers/animeFixtures';
+import { makeRect } from '../../helpers/domRect';
 import { openedPlayerSettings, openedSubtitleMenu, openPlayerSettings, subtitleMenu, subtitleOption } from '../../helpers/playerSettings';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 
@@ -1771,31 +1772,31 @@ describe('AnimePlayer: deleting a translated subtitle', () => {
     });
 });
 
+interface MockTextTrack {
+    id: string;
+    mode: TextTrackMode;
+    activeCues: Array<{ text: string; startTime: number; endTime: number; line: number | 'auto'; snapToLines: boolean }>;
+}
+
+function makeMockTrack(id: string, text: string): MockTextTrack {
+    return {
+        id,
+        mode: 'disabled',
+        activeCues: [{ text, startTime: 1, endTime: 3, line: 'auto', snapToLines: false }]
+    };
+}
+
+function attachMockTextTracks(video: HTMLVideoElement, tracks: MockTextTrack[]): void {
+    Object.defineProperty(video, 'textTracks', {
+        configurable: true,
+        value: Object.assign(tracks, {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn()
+        })
+    });
+}
+
 describe('AnimePlayer: Anki mining status and toggle', () => {
-    interface MockTextTrack {
-        id: string;
-        mode: TextTrackMode;
-        activeCues: Array<{ text: string; startTime: number; endTime: number; line: number | 'auto'; snapToLines: boolean }>;
-    }
-
-    function makeMockTrack(id: string, text: string): MockTextTrack {
-        return {
-            id,
-            mode: 'disabled',
-            activeCues: [{ text, startTime: 1, endTime: 3, line: 'auto', snapToLines: false }]
-        };
-    }
-
-    function attachMockTextTracks(video: HTMLVideoElement, tracks: MockTextTrack[]): void {
-        Object.defineProperty(video, 'textTracks', {
-            configurable: true,
-            value: Object.assign(tracks, {
-                addEventListener: vi.fn(),
-                removeEventListener: vi.fn()
-            })
-        });
-    }
-
     const JAPANESE_DEFAULT: AnimeSubtitleTrack = { id: '', label: 'Japanese', kind: 'default' };
     const NEUTRAL_DEFAULT: AnimeSubtitleTrack = { id: '', label: 'Default', kind: 'default' };
     const SOURCE_ENGLISH: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
@@ -2116,5 +2117,762 @@ describe('AnimePlayer: Anki mining status and toggle', () => {
         const secondOverlay = await screen.findByTestId('subtitle-overlay');
         expect(within(secondOverlay).getByRole('button', { name: '猫' }).className).toContain('player__subtitle-token--mined');
         expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+    });
+});
+
+function dragPopupHeader(stage: HTMLElement, popup: HTMLElement, header: HTMLElement, deltaX: number, deltaY: number): void {
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(makeRect(0, 0, 1000, 600));
+    vi.spyOn(popup, 'getBoundingClientRect').mockReturnValue(makeRect(300, 200, 400, 200));
+    const down = new Event('pointerdown', { bubbles: true, cancelable: true });
+    Object.assign(down, { pointerId: 1, button: 0, clientX: 500, clientY: 220 });
+    const move = new Event('pointermove', { bubbles: true, cancelable: true });
+    Object.assign(move, { pointerId: 1, clientX: 500 + deltaX, clientY: 220 + deltaY });
+    const up = new Event('pointerup', { bubbles: true, cancelable: true });
+    Object.assign(up, { pointerId: 1, clientX: 500 + deltaX, clientY: 220 + deltaY });
+    act(() => {
+        header.dispatchEvent(down);
+        window.dispatchEvent(move);
+        window.dispatchEvent(up);
+    });
+}
+
+describe('AnimePlayer: Anki mining session counter', () => {
+    async function mineToken(tokenIndex: number, createLabel: string = 'Create Anki card'): Promise<string> {
+        const overlay = await screen.findByTestId('subtitle-overlay');
+        const tokens = within(overlay).getAllByRole('button');
+        const token = tokens[tokenIndex] as HTMLElement;
+        const text = token.textContent ?? '';
+        fireEvent.click(token);
+        const popup = await screen.findByTestId('anki-mining-popup');
+        const createButton = within(popup).getByRole('button', { name: createLabel });
+        await vi.waitFor(() => {
+            expect(createButton).toBeEnabled();
+        });
+        fireEvent.click(createButton);
+        await vi.waitFor(() => {
+            expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+        });
+        return text;
+    }
+
+    function enableManualMining(language: 'en' | 'pt' = 'en'): void {
+        useAppStore.setState({
+            settings: {
+                ...DEFAULT_SETTINGS,
+                language,
+                animeSubtitles: 'default',
+                anki: {
+                    ...DEFAULT_SETTINGS.anki,
+                    enabled: true,
+                    lookupMode: 'manual',
+                    wordAudioSource: 'none'
+                }
+            }
+        });
+    }
+
+    beforeEach(() => {
+        mock.api.anki.status.mockResolvedValue({ ok: true, version: 6, decks: ['Default'], models: ['AnkiMining'], hasDefaultModel: true });
+        mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: [] });
+        mock.api.anki.extractAudio.mockResolvedValue({ ok: false, reason: 'missing' });
+        mock.api.anki.addCard.mockResolvedValue({ ok: true, noteId: 101 });
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE]);
+    });
+
+    it('hides the session counter when Anki is disabled and when enabled on a non-Japanese subtitle with no cards created', async () => {
+        const sourceEnglish: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+        mock.api.listAnimeSubtitles.mockResolvedValue([sourceEnglish]);
+        render(<AnimePlayer />);
+        expect(screen.queryByTestId('player-anki-session-count')).toBeNull();
+
+        enableManualMining('en');
+        await subtitleOption('English');
+        expect(await screen.findByTestId('player-anki-status')).toHaveTextContent('Anki online');
+        expect(screen.queryByTestId('player-anki-session-count')).toBeNull();
+    });
+
+    it('shows zero initially on a Japanese subtitle and increments both the badge and toast/notice on each created card', async () => {
+        enableManualMining('en');
+        render(<AnimePlayer />);
+        const video = getVideo();
+        attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '猫と犬')]);
+        await subtitleOption('Japanese');
+
+        act(() => {
+            video.dispatchEvent(new Event('cuechange'));
+        });
+
+        const initialBadge = await screen.findByTestId('player-anki-session-count');
+        expect(initialBadge).toHaveTextContent('Session: 0 cards');
+        expect(initialBadge).toHaveClass('player__anki-status-badge', 'player__anki-session-badge');
+        expect(initialBadge).not.toHaveClass('player__anki-session-badge--active');
+
+        const firstWord = await mineToken(0);
+        expect(mock.api.anki.addCard).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+        expect(screen.getByTestId('player-anki-session-count')).toHaveClass('player__anki-session-badge--active');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #1 "${firstWord}" added to Anki.`);
+        expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: `Card #1 "${firstWord}" added to Anki.` });
+
+        const secondWord = await mineToken(1);
+        expect(mock.api.anki.addCard).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 2 cards');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #2 "${secondWord}" added to Anki.`);
+        expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: `Card #2 "${secondWord}" added to Anki.` });
+    });
+
+    it('keeps the session count across episode and season switches and when temporarily changing to a non-Japanese subtitle', async () => {
+        const user = userEvent.setup();
+        const sourceEnglish: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+        const seasonOne = makeAnime([makeEpisode({ id: 1, number: '1' }), makeEpisode({ id: 2, number: '2' })], { id: 5, title: 'Frieren', series: 'Frieren', season: 1 });
+        const seasonTwo = makeAnime([makeEpisode({ id: 3, number: '1' })], { id: 6, title: 'Frieren Season 2', series: 'Frieren', season: 2 });
+        useAnimeStore.setState({ library: [seasonTwo, seasonOne], playing: { animeId: 5, episodeId: 1 } });
+        mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE, sourceEnglish]);
+        enableManualMining('en');
+
+        render(<AnimePlayer />);
+        const firstVideo = getVideo();
+        attachMockTextTracks(firstVideo, [makeMockTrack('subtitle-Japanese', '猫'), makeMockTrack('subtitle-English', 'Cat')]);
+        await subtitleOption('Japanese');
+        act(() => {
+            firstVideo.dispatchEvent(new Event('cuechange'));
+        });
+
+        await mineToken(0);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+
+        await user.selectOptions(openedSubtitleMenu(), 'subtitle-English');
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+
+        await user.click(screen.getByRole('button', { name: 'NEXT EPISODE' }));
+        expect(useAnimeStore.getState().playing).toEqual({ animeId: 5, episodeId: 2 });
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+
+        const secondVideo = getVideo();
+        attachMockTextTracks(secondVideo, [makeMockTrack('subtitle-Japanese', '犬')]);
+        await subtitleOption('Japanese');
+        act(() => {
+            secondVideo.dispatchEvent(new Event('cuechange'));
+        });
+        const secondWord = await mineToken(0);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 2 cards');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #2 "${secondWord}" added to Anki.`);
+
+        await user.click(screen.getByRole('button', { name: 'NEXT EPISODE' }));
+        expect(useAnimeStore.getState().playing).toEqual({ animeId: 6, episodeId: 3 });
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 2 cards');
+
+        const thirdVideo = getVideo();
+        attachMockTextTracks(thirdVideo, [makeMockTrack('subtitle-Japanese', '鳥')]);
+        await subtitleOption('Japanese');
+        act(() => {
+            thirdVideo.dispatchEvent(new Event('cuechange'));
+        });
+        const thirdWord = await mineToken(0);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 3 cards');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #3 "${thirdWord}" added to Anki.`);
+    });
+
+    it('resets the session count when Anki is disabled and when the player is closed and reopened', async () => {
+        enableManualMining('en');
+        render(<AnimePlayer />);
+        const video = getVideo();
+        attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '猫')]);
+        await subtitleOption('Japanese');
+        act(() => {
+            video.dispatchEvent(new Event('cuechange'));
+        });
+
+        await mineToken(0);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+
+        act(() => {
+            useAppStore.setState({ settings: { ...useAppStore.getState().settings, anki: { ...useAppStore.getState().settings.anki, enabled: false } } });
+        });
+        expect(screen.queryByTestId('player-anki-session-count')).toBeNull();
+
+        act(() => {
+            useAppStore.setState({ settings: { ...useAppStore.getState().settings, anki: { ...useAppStore.getState().settings.anki, enabled: true } } });
+        });
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 0 cards');
+
+        await mineToken(0);
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 1 card');
+
+        act(() => {
+            useAnimeStore.setState({ playing: null });
+        });
+        expect(screen.queryByTestId('player-anki-session-count')).toBeNull();
+
+        act(() => {
+            useAnimeStore.setState({ playing: { animeId: 5, episodeId: 1 } });
+        });
+        const reopenedVideo = getVideo();
+        attachMockTextTracks(reopenedVideo, [makeMockTrack('subtitle-Japanese', '猫')]);
+        await subtitleOption('Japanese');
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 0 cards');
+    });
+
+    it('renders localized Portuguese text for the session badge and card toast', async () => {
+        enableManualMining('pt');
+        render(<AnimePlayer />);
+        const video = getVideo();
+        attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '猫と犬')]);
+        await vi.waitFor(() => {
+            expect(mock.api.listAnimeSubtitles).toHaveBeenCalledTimes(1);
+        });
+        act(() => {
+            video.dispatchEvent(new Event('cuechange'));
+        });
+
+        expect(await screen.findByTestId('player-anki-session-count')).toHaveTextContent('Sessão: 0 cards');
+
+        const firstWord = await mineToken(0, 'Criar card Anki');
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Sessão: 1 card');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #1 "${firstWord}" adicionado ao Anki.`);
+        expect(useAppStore.getState().notice).toEqual({ kind: 'info', message: `Card #1 "${firstWord}" adicionado ao Anki.` });
+
+        const secondWord = await mineToken(1, 'Criar card Anki');
+        expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Sessão: 2 cards');
+        expect(screen.getByTestId('anki-sent-bubble')).toHaveTextContent(`Card #2 "${secondWord}" adicionado ao Anki.`);
+    });
+
+    describe('draggable popup position memory', () => {
+        it('remembers popup position across words and episodes and resets on header double-click, disabling Anki, or reopening the player', async () => {
+            const user = userEvent.setup();
+            enableManualMining('en');
+            render(<AnimePlayer />);
+            const firstVideo = getVideo();
+            const stage = firstVideo.parentElement as HTMLElement;
+            attachMockTextTracks(firstVideo, [makeMockTrack('subtitle-Japanese', '猫と犬')]);
+            await subtitleOption('Japanese');
+            act(() => {
+                firstVideo.dispatchEvent(new Event('cuechange'));
+            });
+
+            const firstOverlay = await screen.findByTestId('subtitle-overlay');
+            fireEvent.click(within(firstOverlay).getAllByRole('button')[0] as HTMLElement);
+            const firstPopup = await screen.findByTestId('anki-mining-popup');
+            expect(firstPopup).not.toHaveClass('player__anki-popup--positioned');
+
+            dragPopupHeader(stage, firstPopup, screen.getByTestId('anki-mining-popup-header'), 300, -100);
+            expect(firstPopup).toHaveClass('player__anki-popup--positioned');
+            expect(firstPopup.style.left).toBe('100%');
+            expect(firstPopup.style.top).toBe('calc(0.25 * (100% - 0px))');
+
+            fireEvent.click(within(firstPopup).getByRole('button', { name: 'Close Anki popup' }));
+            expect(screen.queryByTestId('anki-mining-popup')).toBeNull();
+
+            fireEvent.click(within(firstOverlay).getAllByRole('button')[1] as HTMLElement);
+            const reopenedForNextWord = await screen.findByTestId('anki-mining-popup');
+            expect(reopenedForNextWord).toHaveClass('player__anki-popup--positioned');
+            expect(reopenedForNextWord.style.left).toBe('100%');
+            expect(reopenedForNextWord.style.top).toBe('calc(0.25 * (100% - 0px))');
+
+            await user.click(screen.getByRole('button', { name: 'NEXT EPISODE' }));
+            const secondVideo = getVideo();
+            attachMockTextTracks(secondVideo, [makeMockTrack('subtitle-Japanese', '鳥')]);
+            await subtitleOption('Japanese');
+            act(() => {
+                secondVideo.dispatchEvent(new Event('cuechange'));
+            });
+            const secondOverlay = await screen.findByTestId('subtitle-overlay');
+            fireEvent.click(within(secondOverlay).getAllByRole('button')[0] as HTMLElement);
+            const nextEpisodePopup = await screen.findByTestId('anki-mining-popup');
+            expect(nextEpisodePopup).toHaveClass('player__anki-popup--positioned');
+            expect(nextEpisodePopup.style.left).toBe('100%');
+            expect(nextEpisodePopup.style.top).toBe('calc(0.25 * (100% - 0px))');
+
+            fireEvent.doubleClick(screen.getByTestId('anki-mining-popup-header'));
+            expect(nextEpisodePopup).not.toHaveClass('player__anki-popup--positioned');
+
+            dragPopupHeader(stage, nextEpisodePopup, screen.getByTestId('anki-mining-popup-header'), -300, 100);
+            expect(nextEpisodePopup.style.left).toBe('0%');
+            expect(nextEpisodePopup.style.top).toBe('calc(0.75 * (100% - 0px))');
+
+            act(() => {
+                useAppStore.setState({ settings: { ...useAppStore.getState().settings, anki: { ...useAppStore.getState().settings.anki, enabled: false } } });
+            });
+            act(() => {
+                useAppStore.setState({ settings: { ...useAppStore.getState().settings, anki: { ...useAppStore.getState().settings.anki, enabled: true } } });
+            });
+            act(() => {
+                secondVideo.dispatchEvent(new Event('cuechange'));
+            });
+            const reenabledOverlay = await screen.findByTestId('subtitle-overlay');
+            fireEvent.click(within(reenabledOverlay).getAllByRole('button')[0] as HTMLElement);
+            const afterDisablePopup = await screen.findByTestId('anki-mining-popup');
+            expect(afterDisablePopup).not.toHaveClass('player__anki-popup--positioned');
+
+            dragPopupHeader(stage, afterDisablePopup, screen.getByTestId('anki-mining-popup-header'), 300, -100);
+            expect(afterDisablePopup.style.left).toBe('100%');
+
+            act(() => {
+                useAnimeStore.setState({ playing: null });
+            });
+            act(() => {
+                useAnimeStore.setState({ playing: { animeId: 5, episodeId: 1 } });
+            });
+            const reopenedVideo = getVideo();
+            attachMockTextTracks(reopenedVideo, [makeMockTrack('subtitle-Japanese', '猫')]);
+            await subtitleOption('Japanese');
+            act(() => {
+                reopenedVideo.dispatchEvent(new Event('cuechange'));
+            });
+            const reopenedOverlay = await screen.findByTestId('subtitle-overlay');
+            fireEvent.click(within(reopenedOverlay).getAllByRole('button')[0] as HTMLElement);
+            const afterReopenPopup = await screen.findByTestId('anki-mining-popup');
+            expect(afterReopenPopup).not.toHaveClass('player__anki-popup--positioned');
+        });
+    });
+
+    describe('mining seek step', () => {
+        it('seeks 2 seconds only when Anki mining is enabled with a Japanese subtitle and 5 seconds otherwise', async () => {
+            const user = userEvent.setup();
+            const sourceEnglish: AnimeSubtitleTrack = { id: 'subtitle-English', label: 'English', kind: 'source' };
+            mock.api.listAnimeSubtitles.mockResolvedValue([JAPANESE, sourceEnglish]);
+            render(<AnimePlayer />);
+            const video = getVideo();
+            Object.defineProperty(video, 'duration', { value: 120, configurable: true });
+            await subtitleOption('Japanese');
+
+            video.currentTime = 30;
+            fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(35);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('5s ❯❯');
+
+            enableManualMining('en');
+            await vi.waitFor(() => {
+                expect(screen.getByTestId('player-anki-session-count')).toBeInTheDocument();
+            });
+            video.currentTime = 30;
+            fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(32);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('2s ❯❯');
+
+            fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+            expect(video.currentTime).toBe(30);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('❮❮ 2s');
+
+            await user.selectOptions(openedSubtitleMenu(), 'subtitle-English');
+            video.currentTime = 30;
+            fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(35);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('5s ❯❯');
+
+            await user.selectOptions(openedSubtitleMenu(), 'subtitle-Japanese');
+            video.currentTime = 30;
+            fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+            expect(video.currentTime).toBe(28);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('❮❮ 2s');
+
+            act(() => {
+                useAppStore.setState({ settings: { ...useAppStore.getState().settings, anki: { ...useAppStore.getState().settings.anki, enabled: false } } });
+            });
+            video.currentTime = 30;
+            fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+            expect(video.currentTime).toBe(35);
+            expect(screen.getByTestId('player-skip')).toHaveTextContent('5s ❯❯');
+        });
+    });
+
+    describe('mined card viewer flow', () => {
+        it('opens the mined card viewer on single-word click without triggering lookup/audio, toggles to creation and back, and skips viewer on multi-token drag', async () => {
+            mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: ['猫'] });
+            mock.api.anki.minedNotes.mockResolvedValue({
+                ok: true,
+                notes: [
+                    {
+                        noteId: 50,
+                        modelName: 'AnkiMining',
+                        tags: ['anime'],
+                        expression: '猫',
+                        reading: 'ねこ',
+                        meaning: 'cat',
+                        note: '',
+                        sentence: '猫が寝る。',
+                        sentenceTranslation: 'The cat sleeps.',
+                        frequency: '300',
+                        pitch: '[1]',
+                        source: 'Naruto - Ep 1 @ 0:10',
+                        fields: [],
+                        media: []
+                    }
+                ]
+            });
+            enableManualMining('en');
+            useAppStore.setState({
+                settings: {
+                    ...useAppStore.getState().settings,
+                    anki: { ...useAppStore.getState().settings.anki, lookupMode: 'dictionary', wordAudioSource: 'none' }
+                }
+            });
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '猫と犬')]);
+            await subtitleOption('Japanese');
+            await vi.waitFor(() => {
+                expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const tokens = within(overlay).getAllByRole('button');
+            const cat = tokens[0] as HTMLElement;
+            const dog = tokens[2] as HTMLElement;
+
+            fireEvent.click(cat);
+            const minedPopup = await screen.findByTestId('anki-mined-popup');
+            expect(await screen.findByTestId('anki-mined-sentence')).toHaveTextContent('猫が寝る。');
+            expect(mock.api.anki.lookupDictionary).not.toHaveBeenCalled();
+            expect(mock.api.anki.aiLookup).not.toHaveBeenCalled();
+            expect(mock.api.anki.extractAudio).not.toHaveBeenCalled();
+            expect(mock.api.anki.synthesizeWordAudio).not.toHaveBeenCalled();
+
+            const stage = video.parentElement as HTMLElement;
+            dragPopupHeader(stage, minedPopup, screen.getByTestId('anki-mined-popup-header'), 300, -100);
+
+            fireEvent.click(screen.getByRole('button', { name: 'Mine again' }));
+            const createPopup = await screen.findByTestId('anki-mining-popup');
+            expect(createPopup).toHaveClass('player__anki-popup--positioned');
+            expect(createPopup.style.left).toBe('100%');
+            expect(mock.api.anki.extractAudio).toHaveBeenCalledTimes(1);
+
+            fireEvent.click(screen.getByRole('button', { name: 'View mined card' }));
+            expect(await screen.findByTestId('anki-mined-popup')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'Close Anki popup' }));
+
+            const originalElementFromPoint = document.elementFromPoint;
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return dog;
+                }
+            });
+            try {
+                fireEvent.pointerDown(cat, { button: 0, clientX: 10, clientY: 10 });
+                fireEvent.pointerMove(window, { clientX: 90, clientY: 10 });
+                fireEvent.pointerUp(window, { clientX: 90, clientY: 10 });
+            } finally {
+                Object.defineProperty(document, 'elementFromPoint', {
+                    configurable: true,
+                    value: originalElementFromPoint
+                });
+            }
+            expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+            expect(screen.queryByTestId('anki-mined-popup')).toBeNull();
+        });
+
+        it('opens the mined card viewer for the dictionary expression of a deinflected token and does not increment session count when addCard fails', async () => {
+            mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: ['食べる'] });
+            mock.api.anki.minedNotes.mockResolvedValue({
+                ok: true,
+                notes: [
+                    {
+                        noteId: 60,
+                        modelName: 'AnkiMining',
+                        tags: [],
+                        expression: '食べる',
+                        reading: 'たべる',
+                        meaning: 'to eat',
+                        note: '',
+                        sentence: '食べた。',
+                        sentenceTranslation: '',
+                        frequency: '',
+                        pitch: '',
+                        source: '',
+                        fields: [],
+                        media: []
+                    }
+                ]
+            });
+            mock.api.anki.addCard.mockResolvedValueOnce({ ok: false, error: { code: 'duplicate', message: 'dup' } });
+            enableManualMining('en');
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '食べた。')]);
+            await subtitleOption('Japanese');
+            await vi.waitFor(() => {
+                expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const buttons = within(overlay).getAllByRole('button');
+            const firstToken = buttons[0] as HTMLElement;
+            const secondToken = buttons[1] as HTMLElement;
+            fireEvent.click(firstToken);
+            expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'View mined: 食べる' })).toBeInTheDocument();
+            expect(mock.api.anki.minedNotes).not.toHaveBeenCalled();
+
+            const originalElementFromPoint = document.elementFromPoint;
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return secondToken;
+                }
+            });
+            try {
+                fireEvent.pointerDown(firstToken, { button: 0, clientX: 10, clientY: 10 });
+                fireEvent.pointerMove(window, { clientX: 60, clientY: 10 });
+                fireEvent.pointerUp(window, { clientX: 60, clientY: 10 });
+            } finally {
+                Object.defineProperty(document, 'elementFromPoint', {
+                    configurable: true,
+                    value: originalElementFromPoint
+                });
+            }
+            expect(await screen.findByTestId('anki-mined-popup')).toBeInTheDocument();
+            expect(mock.api.anki.minedNotes).toHaveBeenCalledWith({ expression: '食べる' });
+
+            fireEvent.click(screen.getByRole('button', { name: 'Mine again' }));
+            const createButton = await screen.findByRole('button', { name: 'Create Anki card' });
+            fireEvent.click(createButton);
+            expect(await screen.findByRole('alert')).toHaveTextContent('This note already exists in the selected deck.');
+            expect(screen.getByTestId('player-anki-session-count')).toHaveTextContent('Session: 0 cards');
+            expect(screen.queryByTestId('anki-sent-bubble')).toBeNull();
+        });
+
+        it('keeps an open popup open when Escape cancels a subtitle token drag', async () => {
+            enableManualMining('en');
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '猫と犬')]);
+            await subtitleOption('Japanese');
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const tokens = within(overlay).getAllByRole('button');
+            fireEvent.click(tokens[0] as HTMLElement);
+            expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+
+            fireEvent.pointerDown(tokens[2] as HTMLElement, { button: 0, clientX: 50, clientY: 10 });
+            expect(overlay).toHaveAttribute('data-dragging', 'true');
+            fireEvent.keyDown(window, { key: 'Escape' });
+            expect(overlay).not.toHaveAttribute('data-dragging');
+            expect(screen.getByTestId('anki-mining-popup')).toBeInTheDocument();
+        });
+
+        it('opens the mined card viewer when dragging across multiple tokens that match a mined expression', async () => {
+            mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: ['気をつける'] });
+            mock.api.anki.minedNotes.mockResolvedValue({
+                ok: true,
+                notes: [
+                    {
+                        noteId: 77,
+                        modelName: 'AnkiMining',
+                        tags: [],
+                        expression: '気をつける',
+                        reading: 'きをつける',
+                        meaning: 'to be careful',
+                        note: '',
+                        sentence: '気をつけて。',
+                        sentenceTranslation: '',
+                        frequency: '',
+                        pitch: '',
+                        source: '',
+                        fields: [],
+                        media: []
+                    }
+                ]
+            });
+            enableManualMining('en');
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '気をつけて。')]);
+            await subtitleOption('Japanese');
+            await vi.waitFor(() => {
+                expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const buttons = within(overlay).getAllByRole('button');
+            const firstToken = buttons[0] as HTMLElement;
+            const lastToken = buttons[buttons.length - 1] as HTMLElement;
+            const originalElementFromPoint = document.elementFromPoint;
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return lastToken;
+                }
+            });
+            try {
+                fireEvent.pointerDown(firstToken, { button: 0, clientX: 10, clientY: 10 });
+                fireEvent.pointerMove(window, { clientX: 120, clientY: 10 });
+                fireEvent.pointerUp(window, { clientX: 120, clientY: 10 });
+            } finally {
+                Object.defineProperty(document, 'elementFromPoint', {
+                    configurable: true,
+                    value: originalElementFromPoint
+                });
+            }
+
+            expect(await screen.findByTestId('anki-mined-popup')).toBeInTheDocument();
+            expect(mock.api.anki.minedNotes).toHaveBeenCalledWith({ expression: '気をつける' });
+        });
+
+        it('opens creation mode with a parent shortcut when clicking a sub-token of a mined phrase', async () => {
+            mock.api.anki.knownWords.mockResolvedValue({
+                ok: true,
+                deckName: 'Default',
+                fieldName: 'Expression',
+                words: ['お話にならない']
+            });
+            mock.api.anki.minedNotes.mockResolvedValue({
+                ok: true,
+                notes: [
+                    {
+                        noteId: 88,
+                        modelName: 'AnkiMining',
+                        tags: [],
+                        expression: 'お話にならない',
+                        reading: 'おはなしにならない',
+                        meaning: 'ridiculous',
+                        note: '',
+                        sentence: 'お話にならないよ',
+                        sentenceTranslation: '',
+                        frequency: '',
+                        pitch: '',
+                        source: '',
+                        fields: [],
+                        media: []
+                    }
+                ]
+            });
+            enableManualMining('en');
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', 'お話にならないよ')]);
+            await subtitleOption('Japanese');
+            await vi.waitFor(() => {
+                expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const buttons = within(overlay).getAllByRole('button');
+            const naiToken = buttons[3] as HTMLElement;
+            expect(naiToken).toHaveClass('player__subtitle-token--mined');
+
+            fireEvent.click(naiToken);
+            expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+            expect(screen.queryByTestId('anki-mined-popup')).toBeNull();
+            expect(mock.api.anki.minedNotes).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', { name: 'View mined: お話にならない' }));
+            expect(await screen.findByTestId('anki-mined-popup')).toBeInTheDocument();
+            expect(mock.api.anki.minedNotes).toHaveBeenCalledWith({ expression: 'お話にならない' });
+
+            fireEvent.click(screen.getByRole('button', { name: 'Mine again' }));
+            expect(await screen.findByTestId('anki-mining-popup')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'View mined: お話にならない' })).toBeInTheDocument();
+        });
+
+        it('does not add the inflected surface form to knownWords so clicking it again queries the saved dictionary expression', async () => {
+            mock.api.anki.knownWords.mockResolvedValue({ ok: true, deckName: 'Default', fieldName: 'Expression', words: [] });
+            mock.api.anki.lookupDictionary.mockResolvedValue({
+                ok: true,
+                hasDictionary: true,
+                entries: [
+                    {
+                        expression: '食べる',
+                        reading: 'たべる',
+                        meanings: ['to eat'],
+                        matchLength: 3,
+                        frequency: null,
+                        pitch: null
+                    }
+                ]
+            });
+            mock.api.anki.addCard.mockResolvedValue({ ok: true, noteId: 99 });
+            mock.api.anki.minedNotes.mockResolvedValue({
+                ok: true,
+                notes: [
+                    {
+                        noteId: 99,
+                        modelName: 'AnkiMining',
+                        tags: [],
+                        expression: '食べる',
+                        reading: 'たべる',
+                        meaning: 'to eat',
+                        note: '',
+                        sentence: '食べた。',
+                        sentenceTranslation: '',
+                        frequency: '',
+                        pitch: '',
+                        source: '',
+                        fields: [],
+                        media: []
+                    }
+                ]
+            });
+            enableManualMining('en');
+            useAppStore.setState((state) => {
+                return {
+                    settings: {
+                        ...state.settings,
+                        anki: {
+                            ...state.settings.anki,
+                            lookupMode: 'dictionary'
+                        }
+                    }
+                };
+            });
+            render(<AnimePlayer />);
+            const video = getVideo();
+            attachMockTextTracks(video, [makeMockTrack('subtitle-Japanese', '食べた。')]);
+            await subtitleOption('Japanese');
+            await vi.waitFor(() => {
+                expect(mock.api.anki.knownWords).toHaveBeenCalledTimes(1);
+            });
+            act(() => {
+                video.dispatchEvent(new Event('cuechange'));
+            });
+
+            const overlay = await screen.findByTestId('subtitle-overlay');
+            const buttons = within(overlay).getAllByRole('button');
+            const firstToken = buttons[0] as HTMLElement;
+            const secondToken = buttons[1] as HTMLElement;
+            const originalElementFromPoint = document.elementFromPoint;
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return secondToken;
+                }
+            });
+            try {
+                fireEvent.pointerDown(firstToken, { button: 0, clientX: 10, clientY: 10 });
+                fireEvent.pointerMove(window, { clientX: 60, clientY: 10 });
+                fireEvent.pointerUp(window, { clientX: 60, clientY: 10 });
+
+                expect(await screen.findByText('たべる')).toBeInTheDocument();
+                fireEvent.click(screen.getByRole('button', { name: 'Create Anki card' }));
+                expect(await screen.findByTestId('anki-sent-bubble')).toHaveTextContent('Card #1 "食べる" added to Anki.');
+
+                fireEvent.pointerDown(firstToken, { button: 0, clientX: 10, clientY: 10 });
+                fireEvent.pointerMove(window, { clientX: 60, clientY: 10 });
+                fireEvent.pointerUp(window, { clientX: 60, clientY: 10 });
+            } finally {
+                Object.defineProperty(document, 'elementFromPoint', {
+                    configurable: true,
+                    value: originalElementFromPoint
+                });
+            }
+
+            expect(await screen.findByTestId('anki-mined-popup')).toBeInTheDocument();
+            expect(mock.api.anki.minedNotes).toHaveBeenCalledWith({ expression: '食べる' });
+        });
     });
 });

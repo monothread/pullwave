@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ANKI_SETTINGS, type AnkiNote, type AnkiVoicevoxStatus } from '@shared/anki';
+import {
+    DEFAULT_ANKI_SETTINGS,
+    type AnkiMinedNotesResponse,
+    type AnkiNote,
+    type AnkiVoicevoxStatus
+} from '@shared/anki';
 import { IPC } from '@shared/constants';
 import { registerAnkiHandlers, type AnkiHandlerDependencies } from '@main/ipc/registerAnkiHandlers';
 import type { AnkiClient } from '@main/services/ankiConnect';
@@ -32,6 +37,12 @@ function harness(overrides: Partial<AnkiHandlerDependencies> = {}) {
         }),
         knownWords: vi.fn(async () => {
             return { ok: true as const, deckName: 'Default', fieldName: 'Expression', words: ['猫'] };
+        }),
+        minedNotes: vi.fn<AnkiClient['minedNotes']>(async () => {
+            return { ok: true, notes: [] };
+        }),
+        retrieveMediaFile: vi.fn<AnkiClient['retrieveMediaFile']>(async () => {
+            return { ok: false, error: { code: 'api', message: 'Not found' } };
         })
     };
     const dictionaryDb = {
@@ -765,6 +776,163 @@ describe('registerAnkiHandlers', () => {
             term: '猫',
             sentence: '猫。',
             targetLanguage: 'English'
+        });
+    });
+
+    it('handles minedNotes and mediaFile IPC channels with validation, allowlist, and shutdown guards', async () => {
+        const expectedNote = {
+            noteId: 5,
+            modelName: 'AnkiMining',
+            tags: ['anime'],
+            expression: '猫',
+            reading: 'ねこ',
+            meaning: 'cat',
+            note: '',
+            sentence: '猫が好き。',
+            sentenceTranslation: 'I like cats.',
+            frequency: '100',
+            pitch: '[1]',
+            source: 'Show - Ep 1',
+            fields: [],
+            media: [{ kind: 'image' as const, filename: 'shot.webp', fieldName: 'Picture' }]
+        };
+        const ctx = harness();
+        ctx.client.minedNotes.mockResolvedValueOnce({
+            ok: true,
+            notes: [expectedNote]
+        });
+        ctx.client.retrieveMediaFile.mockResolvedValueOnce({
+            ok: true,
+            filename: 'shot.webp',
+            mime: 'image/webp',
+            data: 'V0VC'
+        });
+
+        expect(await ctx.call(IPC.ankiMinedNotes, null)).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Invalid mined notes request.' }
+        });
+        expect(await ctx.call(IPC.ankiMinedNotes, { expression: 123 })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Invalid mined notes request.' }
+        });
+        expect(await ctx.call(IPC.ankiMinedNotes, { expression: '   ' })).toEqual({
+            ok: true,
+            notes: []
+        });
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: 'unlisted.webp' })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Media file not associated with a mined card.' }
+        });
+        expect(await ctx.call(IPC.ankiMinedNotes, { expression: '猫' })).toEqual({
+            ok: true,
+            notes: [expectedNote]
+        });
+        expect(ctx.client.minedNotes).toHaveBeenCalledWith('猫', DEFAULT_ANKI_SETTINGS, expect.any(AbortSignal));
+
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: '../evil.mp3' })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Invalid Anki media filename.' }
+        });
+        expect(await ctx.call(IPC.ankiMediaFile, [])).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Invalid media file request.' }
+        });
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: 'shot.webp' })).toEqual({
+            ok: true,
+            filename: 'shot.webp',
+            mime: 'image/webp',
+            data: 'V0VC'
+        });
+        expect(ctx.client.retrieveMediaFile).toHaveBeenCalledWith('shot.webp', expect.any(AbortSignal));
+
+        const nonLoopback = harness({
+            getSettings: () => {
+                return { ...DEFAULT_ANKI_SETTINGS, url: 'https://example.com' };
+            }
+        });
+        expect(await nonLoopback.call(IPC.ankiMinedNotes, { expression: '猫' })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'AnkiConnect URL must be a local loopback HTTP/HTTPS address.' }
+        });
+
+        await ctx.handle.shutdown();
+        expect(await ctx.call(IPC.ankiMinedNotes, { expression: '猫' })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Application is shutting down.' }
+        });
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: 'shot.webp' })).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Application is shutting down.' }
+        });
+    });
+
+    it('forwards entity-encoded expressions without double-normalizing and aborts active minedNotes on shutdown', async () => {
+        let capturedSignal: AbortSignal | undefined;
+        let resolveLookup: (value: AnkiMinedNotesResponse) => void = () => {
+            return undefined;
+        };
+        const ctx = harness();
+        ctx.client.minedNotes.mockImplementationOnce((_expression, _settings, signal) => {
+            capturedSignal = signal;
+            return new Promise<AnkiMinedNotesResponse>((resolve) => {
+                resolveLookup = resolve;
+            });
+        });
+
+        const pending = ctx.call(IPC.ankiMinedNotes, { expression: '&lt;b&gt;cat&lt;/b&gt;' });
+        expect(ctx.client.minedNotes).toHaveBeenCalledWith('&lt;b&gt;cat&lt;/b&gt;', DEFAULT_ANKI_SETTINGS, expect.any(AbortSignal));
+
+        const shutdownPromise = ctx.handle.shutdown();
+        expect(capturedSignal?.aborted).toBe(true);
+        resolveLookup({ ok: false, error: { code: 'connection', message: 'aborted' } });
+        await shutdownPromise;
+        expect(await pending).toEqual({ ok: false, error: { code: 'connection', message: 'aborted' } });
+    });
+
+    it('keeps all 220 media filenames from a single minedNotes response in the allowlist without evicting the newest note', async () => {
+        const notes = Array.from({ length: 11 }, (_note, noteIndex) => {
+            return {
+                noteId: 100 - noteIndex,
+                modelName: 'AnkiMining',
+                tags: [],
+                expression: '猫',
+                reading: '',
+                meaning: '',
+                note: '',
+                sentence: '',
+                sentenceTranslation: '',
+                frequency: '',
+                pitch: '',
+                source: '',
+                fields: [],
+                media: Array.from({ length: 20 }, (_media, mediaIndex) => {
+                    return {
+                        kind: 'image' as const,
+                        filename: `note${String(noteIndex)}_img${String(mediaIndex)}.png`,
+                        fieldName: 'Picture'
+                    };
+                })
+            };
+        });
+        const ctx = harness();
+        ctx.client.minedNotes.mockResolvedValueOnce({ ok: true, notes });
+        ctx.client.retrieveMediaFile.mockImplementation(async (filename) => {
+            return { ok: true, filename, mime: 'image/png', data: 'AAAA' };
+        });
+
+        expect(await ctx.call(IPC.ankiMinedNotes, { expression: '猫' })).toEqual({ ok: true, notes });
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: 'note0_img0.png' })).toEqual({
+            ok: true,
+            filename: 'note0_img0.png',
+            mime: 'image/png',
+            data: 'AAAA'
+        });
+        expect(await ctx.call(IPC.ankiMediaFile, { filename: 'note10_img19.png' })).toEqual({
+            ok: true,
+            filename: 'note10_img19.png',
+            mime: 'image/png',
+            data: 'AAAA'
         });
     });
 });

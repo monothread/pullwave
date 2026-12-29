@@ -85,4 +85,56 @@ describe('ankiKnown matcher', () => {
         expect(expandHighlightForExpression(sentence, tokens, [0, 1], '次')).toEqual([0, 1]);
         expect(expandHighlightForExpression(sentence, tokens, null, '断る')).toBeNull();
     });
+
+    it('returns the matched dictionary expression for exact, multi-token, and deinflected tokens', () => {
+        const matcher = createKnownWordMatcher(['猫', '食べる', '気をつける'], 1);
+        const sentence = '猫が食べた。気をつけて。';
+        const tokens = segmentSubtitleTokens(sentence);
+        const expressions = matcher.matchTokenExpressions(sentence, tokens);
+        const matched = tokens
+            .map((token, index) => {
+                return [token.text, expressions[index]];
+            })
+            .filter(([, expression]) => {
+                return expression !== null;
+            });
+
+        expect(matched).toEqual([
+            ['猫', '猫'],
+            ['食', '食べる'],
+            ['べた', '食べる'],
+            ['気', '気をつける'],
+            ['を', '気をつける'],
+            ['つけ', '気をつける'],
+            ['て', '気をつける']
+        ]);
+        expect(matcher.matchTokens(sentence, tokens)).toEqual([
+            true,
+            false,
+            true,
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            false
+        ]);
+        expect(matcher.matchExpression('  猫  ')).toBe('猫');
+        expect(matcher.matchExpression('食べた')).toBe('食べる');
+        expect(matcher.matchExpression('気をつけて')).toBe('気をつける');
+        expect(matcher.matchExpression('猫と犬')).toBeNull();
+        expect(matcher.matchExpression('   ')).toBeNull();
+
+        const spacedMatcher = createKnownWordMatcher(['pick up'], 1);
+        expect(spacedMatcher.matchExpression('pick\n  up')).toBe('pick up');
+
+        const repeatSentence = '食べる食べる';
+        const repeatTokens = segmentSubtitleTokens(repeatSentence);
+        const repeatSpans = matcher.matchTokenSpans(repeatSentence, repeatTokens);
+        expect(repeatSpans).toEqual([
+            { expression: '食べる', spanId: 0 },
+            { expression: '食べる', spanId: 1 }
+        ]);
+    });
 });

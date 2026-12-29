@@ -5,6 +5,8 @@ import {
     ANKI_FIELD_KEYS,
     ANKI_MAX_AUDIO_PADDING_MS,
     ANKI_MAX_MEANINGS,
+    ANKI_MAX_MINED_MEDIA_REFS,
+    ANKI_MAX_MINED_NOTES,
     ANKI_MAX_MEDIA_BASE64_BYTES,
     ANKI_MAX_NAME_LENGTH,
     ANKI_MAX_TAGS,
@@ -14,6 +16,7 @@ import {
     ANKI_TARGET_LANGUAGES,
     buildAnkiNote,
     formatAnkiNote,
+    isSafeAnkiRetrieveFilename,
     normalizeAnkiExpression,
     validateAnkiConnectUrl,
     type AnkiAddCardResponse,
@@ -29,6 +32,8 @@ import {
     type AnkiFieldMap,
     type AnkiKnownWordsResponse,
     type AnkiMediaFile,
+    type AnkiMediaFileResponse,
+    type AnkiMinedNotesResponse,
     type AnkiSettings,
     type AnkiVoicevoxStatus,
     type AnkiWordAudioResponse
@@ -334,6 +339,9 @@ export function registerAnkiHandlers(ipcMain: IpcMainLike, dependencies: AnkiHan
     let activeWordAudioController: AbortController | null = null;
     let activeAiController: AbortController | null = null;
     let activeVoicevoxController: AbortController | null = null;
+    const activeMinedControllers = new Set<AbortController>();
+    const allowedMediaFilenames = new Set<string>();
+    const MAX_ALLOWED_MEDIA_FILENAMES = ANKI_MAX_MINED_NOTES * ANKI_MAX_MINED_MEDIA_REFS;
     let activeVoicevoxInstall: Promise<AnkiVoicevoxStatus> | null = null;
     let shuttingDown = false;
     const inFlight = new Set<Promise<unknown>>();
@@ -356,6 +364,10 @@ export function registerAnkiHandlers(ipcMain: IpcMainLike, dependencies: AnkiHan
         activeWordAudioController?.abort();
         activeAiController?.abort();
         activeVoicevoxController?.abort();
+        for (const controller of activeMinedControllers) {
+            controller.abort();
+        }
+        activeMinedControllers.clear();
     };
 
     ipcMain.handle(IPC.ankiStatus, async (_event, url?: unknown, modelName?: unknown) => {
@@ -652,6 +664,85 @@ export function registerAnkiHandlers(ipcMain: IpcMainLike, dependencies: AnkiHan
         );
         knownWordsInFlight.set(cacheKey, job);
         return job;
+    });
+
+    ipcMain.handle(IPC.ankiMinedNotes, async (_event, rawRequest?: unknown): Promise<AnkiMinedNotesResponse> => {
+        if (shuttingDown) {
+            return { ok: false, error: { code: 'api', message: SHUTDOWN_ERROR } };
+        }
+        const request = asRecord(rawRequest);
+        if (request === null) {
+            return { ok: false, error: { code: 'api', message: 'Invalid mined notes request.' } };
+        }
+        const expression = request.expression;
+        if (typeof expression !== 'string') {
+            return { ok: false, error: { code: 'api', message: 'Invalid mined notes request.' } };
+        }
+        const boundedExpression = expression.slice(0, ANKI_MAX_TEXT_FIELD_LENGTH);
+        if (boundedExpression.trim().length === 0) {
+            return { ok: true, notes: [] };
+        }
+        const settings = dependencies.getSettings();
+        const targetUrl = validateAnkiConnectUrl(settings.url);
+        if (targetUrl === null) {
+            return { ok: false, error: { code: 'api', message: LOOPBACK_URL_ERROR } };
+        }
+        const controller = new AbortController();
+        activeMinedControllers.add(controller);
+        return track(
+            makeClient(targetUrl)
+                .minedNotes(boundedExpression, settings, controller.signal)
+                .then((response) => {
+                    if (response.ok) {
+                        for (const note of response.notes) {
+                            for (const ref of note.media) {
+                                if (allowedMediaFilenames.size >= MAX_ALLOWED_MEDIA_FILENAMES && !allowedMediaFilenames.has(ref.filename)) {
+                                    const oldest = allowedMediaFilenames.values().next().value;
+                                    if (oldest !== undefined) {
+                                        allowedMediaFilenames.delete(oldest);
+                                    }
+                                }
+                                allowedMediaFilenames.add(ref.filename);
+                            }
+                        }
+                    }
+                    return response;
+                })
+                .finally(() => {
+                    activeMinedControllers.delete(controller);
+                })
+        );
+    });
+
+    ipcMain.handle(IPC.ankiMediaFile, async (_event, rawRequest?: unknown): Promise<AnkiMediaFileResponse> => {
+        if (shuttingDown) {
+            return { ok: false, error: { code: 'api', message: SHUTDOWN_ERROR } };
+        }
+        const request = asRecord(rawRequest);
+        if (request === null) {
+            return { ok: false, error: { code: 'api', message: 'Invalid media file request.' } };
+        }
+        const filename = request.filename;
+        if (typeof filename !== 'string' || !isSafeAnkiRetrieveFilename(filename)) {
+            return { ok: false, error: { code: 'api', message: 'Invalid Anki media filename.' } };
+        }
+        if (!allowedMediaFilenames.has(filename)) {
+            return { ok: false, error: { code: 'api', message: 'Media file not associated with a mined card.' } };
+        }
+        const settings = dependencies.getSettings();
+        const targetUrl = validateAnkiConnectUrl(settings.url);
+        if (targetUrl === null) {
+            return { ok: false, error: { code: 'api', message: LOOPBACK_URL_ERROR } };
+        }
+        const controller = new AbortController();
+        activeMinedControllers.add(controller);
+        return track(
+            makeClient(targetUrl)
+                .retrieveMediaFile(filename, controller.signal)
+                .finally(() => {
+                    activeMinedControllers.delete(controller);
+                })
+        );
     });
 
     ipcMain.handle(IPC.ankiAiLookup, async (_event, rawRequest?: unknown): Promise<AnkiAiLookupResponse> => {

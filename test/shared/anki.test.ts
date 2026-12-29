@@ -6,13 +6,19 @@ import {
     ANKI_FRONT_TEMPLATE,
     ANKI_MAX_MEANINGS,
     DEFAULT_ANKI_SETTINGS,
+    ankiHtmlToPlainText,
+    ankiMediaCacheKey,
+    ankiMediaInfoOf,
     buildAnkiMiningModel,
     buildAnkiNote,
     escapeAnkiHtml,
+    extractAnkiMediaRefs,
     formatAnkiMeanings,
     formatAnkiNote,
     highlightAnkiSentence,
     highlightSubstringInHtml,
+    isSafeAnkiRetrieveFilename,
+    isValidAnkiBase64,
     normalizeAnkiExpression,
     pitchLabel,
     pitchPattern,
@@ -260,5 +266,84 @@ describe('shared anki helpers', () => {
         expect(normalizeAnkiExpression('A &amp; B&#x27;s')).toBe("A & B's");
         expect(normalizeAnkiExpression(`猫${'<rt>'.repeat(500)}`)).toBe('猫');
         expect(normalizeAnkiExpression(`猫${'['.repeat(500)}`)).toBe('');
+    });
+
+    it('validates retrieveMediaFile filenames, MIME types, base64, media refs, and linear-time HTML stripping', () => {
+        expect(isSafeAnkiRetrieveFilename('pullwave-123.mp3')).toBe(true);
+        expect(isSafeAnkiRetrieveFilename('rec.01_test.webp')).toBe(true);
+        expect(isSafeAnkiRetrieveFilename('日本語.png')).toBe(true);
+        expect(isSafeAnkiRetrieveFilename('audio (1).mp3')).toBe(true);
+        expect(isSafeAnkiRetrieveFilename('')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename(' leading.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('.hidden.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('../secret.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('a..b.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('dir/file.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('dir\\file.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('C:foo.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('foo\x80.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('foo\u202e3pm.exe.mp3')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('evil.exe')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('https://example.com/a.jpg')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename(`${'a'.repeat(200)}.mp3`)).toBe(false);
+
+        expect(isValidAnkiBase64('QUJD')).toBe(true);
+        expect(isValidAnkiBase64('QQ==')).toBe(true);
+        expect(isValidAnkiBase64('')).toBe(false);
+        expect(isValidAnkiBase64('not-base64!')).toBe(false);
+        expect(isValidAnkiBase64('AAA')).toBe(false);
+        expect(ankiMediaCacheKey('image', 'a.webp')).toBe('image\na.webp');
+
+        expect(ankiMediaInfoOf('pic.JPG')).toEqual({ kind: 'image', mime: 'image/jpeg' });
+        expect(ankiMediaInfoOf('pic.png')).toEqual({ kind: 'image', mime: 'image/png' });
+        expect(ankiMediaInfoOf('clip.opus')).toEqual({ kind: 'audio', mime: 'audio/ogg' });
+        expect(ankiMediaInfoOf('clip.m4a')).toEqual({ kind: 'audio', mime: 'audio/mp4' });
+        expect(ankiMediaInfoOf('../clip.mp3')).toBeNull();
+
+        expect(
+            extractAnkiMediaRefs(
+                '<!-- [sound:commented.mp3] --><script>[sound:js.mp3]<img src="fake.png"></script>[sound:word.mp3] [SOUND:upper.MP3] [sound:../bad.mp3] [sound:pic.jpg] <img v-bind:src="skip.jpg" data-src="lazy.jpg" alt="a > b" src="real.webp"> <img src=\'a&amp;b.webp\'> <img src=unquoted.png>',
+                'SentenceAudio'
+            )
+        ).toEqual([
+            { kind: 'audio', filename: 'word.mp3', fieldName: 'SentenceAudio' },
+            { kind: 'audio', filename: 'upper.MP3', fieldName: 'SentenceAudio' },
+            { kind: 'image', filename: 'real.webp', fieldName: 'SentenceAudio' },
+            { kind: 'image', filename: 'a&b.webp', fieldName: 'SentenceAudio' },
+            { kind: 'image', filename: 'unquoted.png', fieldName: 'SentenceAudio' }
+        ]);
+
+        expect(
+            ankiHtmlToPlainText(
+                '<style>.x{}</style><scr<script></script>ipt>alert(1)</script ><ruby>猫<rt>ねこ</rt ></ruby>が<b>好き</b><br>[sound:a.mp3]<img alt="a > b" src="b.jpg"><ol><li>cat</li><li>feline &amp; pet &mdash; &#x732B; &#xD800; &#127; &#128;</li></ol>'
+            )
+        ).toBe('ipt>alert(1)猫が好き\n• cat\n• feline & pet — 猫 &#xD800; &#127; &#128;');
+        expect(ankiHtmlToPlainText("x <y don't worry<br>line2<rt>kana</rt>")).toBe('x line2');
+        expect(ankiHtmlToPlainText('before<script>secret()')).toBe('before');
+        expect(ankiHtmlToPlainText('before<style>.hidden{display:none}')).toBe('before');
+        expect(ankiHtmlToPlainText('<ruby>漢<rp>(</rp><rt>かん</ruby>字')).toBe('漢字');
+        expect(normalizeAnkiExpression('&#65abc;')).toBe('&#65abc;');
+
+        const manyMedia = Array.from({ length: 25 }, (_item, index) => {
+            return `<img src="img_${String(index)}.png">`;
+        }).join('');
+        expect(extractAnkiMediaRefs(manyMedia, 'Picture')).toHaveLength(20);
+        expect(extractAnkiMediaRefs(`[img]`, 'Picture')).toEqual([]);
+        expect(extractAnkiMediaRefs(`<img src="${'&'.repeat(100)}&#65;.png">`, 'Picture')).toEqual([
+            { kind: 'image', filename: `${'&'.repeat(100)}A.png`, fieldName: 'Picture' }
+        ]);
+
+        expect(isValidAnkiBase64('A===')).toBe(false);
+        expect(isValidAnkiBase64('AA=A')).toBe(false);
+        expect(isValidAnkiBase64('A'.repeat(16 * 1024 * 1024 + 4))).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('test\u2066.png')).toBe(false);
+        expect(isSafeAnkiRetrieveFilename('test\u2069.png')).toBe(false);
+
+        expect(extractAnkiMediaRefs('[sound:'.repeat(20_000), 'Audio')).toEqual([]);
+        expect(extractAnkiMediaRefs(`${'< '.repeat(20_000)}>`, 'Audio')).toEqual([]);
+        expect(ankiHtmlToPlainText('<img '.repeat(20_000))).toHaveLength(4000);
+        expect(ankiHtmlToPlainText(`${'< '.repeat(20_000)}>`)).toHaveLength(4000);
+        expect(ankiHtmlToPlainText('&'.repeat(20_000))).toHaveLength(4000);
+        expect(ankiHtmlToPlainText(`${'&'.repeat(20_000)};`)).toHaveLength(4000);
     });
 });

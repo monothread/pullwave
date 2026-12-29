@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
     pitchLabel,
     type AnkiDictionaryEntry,
@@ -15,6 +15,9 @@ import {
     type ActiveSubtitleSelection
 } from './ankiCard';
 import { expandHighlightForExpression } from './ankiKnown';
+import { AnkiPopupShell, type AnkiPopupPosition } from './AnkiPopupShell';
+
+export type { AnkiPopupPosition } from './AnkiPopupShell';
 
 export interface CachedCueMedia {
     key: string;
@@ -43,6 +46,10 @@ interface AnkiMiningPopupProps {
     onCacheMedia: (media: CachedCueMedia) => void;
     cachedWordAudio?: CachedWordAudio | null;
     onCacheWordAudio?: (audio: CachedWordAudio) => void;
+    position?: AnkiPopupPosition | null;
+    onPositionChange?: (position: AnkiPopupPosition | null) => void;
+    onViewMined?: () => void;
+    viewMinedExpression?: string | null;
     onHighlightChange: (highlight: [number, number] | null) => void;
     onClose: () => void;
     onSent: (expression: string, surfaceTerm?: string) => void;
@@ -80,13 +87,19 @@ export function AnkiMiningPopup({
     onCacheMedia,
     cachedWordAudio = null,
     onCacheWordAudio,
+    position,
+    onPositionChange,
+    onViewMined,
+    viewMinedExpression,
     onHighlightChange,
     onClose,
     onSent
 }: AnkiMiningPopupProps) {
     const t = useTranslator();
-    const popupRef = useRef<HTMLDivElement | null>(null);
     const sendingRef = useRef(false);
+    const isSending = useCallback((): boolean => {
+        return sendingRef.current;
+    }, []);
     const expressionManuallyEditedRef = useRef(false);
     const mediaKey = cueMediaKeyOf(episodeId, selection, settings);
     const matchedCache = cachedMedia?.key === mediaKey ? cachedMedia : null;
@@ -234,14 +247,6 @@ export function AnkiMiningPopup({
             URL.revokeObjectURL(audioPreviewUrl);
         };
     }, [audioPreviewUrl]);
-
-    useEffect(() => {
-        const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        popupRef.current?.focus();
-        return () => {
-            previousFocus?.focus();
-        };
-    }, []);
 
     useEffect(() => {
         if (matchedCache !== null) {
@@ -436,23 +441,6 @@ export function AnkiMiningPopup({
         };
     }, [lookupMode, lookupKey, selection, settings.targetLanguage, episodeId, generatedSubtitleLabel, t, onHighlightChange]);
 
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key !== 'Escape' || sendingRef.current) {
-                return;
-            }
-            if (document.querySelector('.modal-backdrop, .player__settings') !== null) {
-                return;
-            }
-            event.stopPropagation();
-            onClose();
-        };
-        window.addEventListener('keydown', onKeyDown, true);
-        return () => {
-            window.removeEventListener('keydown', onKeyDown, true);
-        };
-    }, [onClose]);
-
     function resetLookupFields(): void {
         expressionManuallyEditedRef.current = false;
         setExpression(selection.term);
@@ -590,38 +578,28 @@ export function AnkiMiningPopup({
         })).size > 1;
     }, [dictEntries]);
 
-    return (
-        <div
-            ref={popupRef}
-            className="player__anki-popup"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('anki.popup.title')}
-            data-testid="anki-mining-popup"
-            tabIndex={-1}
-            onClick={(event) => {
-                event.stopPropagation();
-            }}
-            onDoubleClick={(event) => {
-                event.stopPropagation();
-            }}
-            onKeyDown={(event) => {
-                event.stopPropagation();
-            }}
-            onKeyUp={(event) => {
-                event.stopPropagation();
-            }}
-        >
-            <div className="player__anki-head">
-                <div className="player__anki-word-wrap">
-                    <span className="player__anki-word">{expression || selection.term}</span>
-                    {reading.length > 0 && <span className="player__anki-reading">{reading}</span>}
-                </div>
-                <button type="button" className="btn btn--small player__anki-close" aria-label={t('anki.popup.close')} disabled={sending} onClick={onClose}>
-                    ✕
-                </button>
+    const header = (
+        <>
+            <div className="player__anki-word-wrap">
+                <span className="player__anki-word">{expression || selection.term}</span>
+                {reading.length > 0 && <span className="player__anki-reading">{reading}</span>}
             </div>
+            <button type="button" className="btn btn--small player__anki-close" aria-label={t('anki.popup.close')} disabled={sending} onClick={onClose}>
+                ✕
+            </button>
+        </>
+    );
 
+    return (
+        <AnkiPopupShell
+            ariaLabel={t('anki.popup.title')}
+            testId="anki-mining-popup"
+            position={position}
+            onPositionChange={onPositionChange}
+            isEscapeDisabled={isSending}
+            onClose={onClose}
+            header={header}
+        >
             <div className="player__anki-body">
             <div className="player__anki-meta">
                 <div className="player__anki-toggle" role="group" aria-label={t('anki.settings.lookupMode')}>
@@ -651,7 +629,11 @@ export function AnkiMiningPopup({
                     {t('anki.status.offline')}
                 </p>
             )}
-            {loadingLookup && <p className="player__anki-status">{t('anki.lookup.loading')}</p>}
+            {loadingLookup && (
+                <p className="player__anki-status" role="status">
+                    {t('anki.lookup.loading')}
+                </p>
+            )}
             {lookupError !== null && !loadingLookup && (
                 <p className="field__warning player__anki-status" role="status">
                     {lookupError}
@@ -833,6 +815,13 @@ export function AnkiMiningPopup({
             )}
 
             <div className="player__anki-actions">
+                {onViewMined !== undefined && (
+                    <button type="button" className="btn btn--small" disabled={sending} onClick={onViewMined}>
+                        {viewMinedExpression !== undefined && viewMinedExpression !== null
+                            ? t('anki.mined.viewParentCard', { expression: viewMinedExpression })
+                            : t('anki.mined.viewCard')}
+                    </button>
+                )}
                 <button
                     type="button"
                     className="btn btn--small"
@@ -856,6 +845,6 @@ export function AnkiMiningPopup({
                     {sending ? t('anki.popup.sending') : t('anki.popup.createCard')}
                 </button>
             </div>
-        </div>
+        </AnkiPopupShell>
     );
 }

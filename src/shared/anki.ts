@@ -66,7 +66,28 @@ export const ANKI_MAX_TEXT_FIELD_LENGTH = 4000;
 export const ANKI_MAX_MEDIA_BASE64_BYTES = 16 * 1024 * 1024;
 export const ANKI_MAX_DECODED_MEDIA_BYTES = 12 * 1024 * 1024;
 export const ANKI_MAX_TAGS = 20;
+export const ANKI_MAX_MINED_NOTES = 20;
+export const ANKI_MAX_MINED_MEDIA_REFS = 20;
+export const ANKI_MAX_MINED_EXTRA_FIELDS = 20;
 export const ANKI_MEDIA_FILENAME_PATTERN = /^[a-zA-Z0-9_-]+\.(mp3|opus|wav|jpg|jpeg|webp)$/;
+export const ANKI_RETRIEVE_MEDIA_PATTERN = /\.(mp3|opus|wav|ogg|m4a|flac|jpg|jpeg|png|webp|gif)$/i;
+const NON_BASE64_CHAR = /[^A-Za-z0-9+/]/;
+const MAX_MEDIA_SCAN_LENGTH = 65_536;
+const MAX_HTML_PLAIN_SCAN_LENGTH = 65_536;
+
+const ANKI_MEDIA_MIME_BY_EXTENSION: Readonly<Record<string, { kind: 'image' | 'audio'; mime: string }>> = {
+    mp3: { kind: 'audio', mime: 'audio/mpeg' },
+    opus: { kind: 'audio', mime: 'audio/ogg' },
+    ogg: { kind: 'audio', mime: 'audio/ogg' },
+    wav: { kind: 'audio', mime: 'audio/wav' },
+    m4a: { kind: 'audio', mime: 'audio/mp4' },
+    flac: { kind: 'audio', mime: 'audio/flac' },
+    jpg: { kind: 'image', mime: 'image/jpeg' },
+    jpeg: { kind: 'image', mime: 'image/jpeg' },
+    png: { kind: 'image', mime: 'image/png' },
+    webp: { kind: 'image', mime: 'image/webp' },
+    gif: { kind: 'image', mime: 'image/gif' }
+};
 
 export const ANKI_CARD_CSS = [
     ".card { font-family: 'Noto Sans CJK JP', 'Yu Gothic UI', 'Yu Gothic', 'Meiryo', sans-serif; font-size: 20px; text-align: center; }",
@@ -202,6 +223,50 @@ export type AnkiKnownWordsResponse =
     | { ok: true; deckName: string; fieldName: string; words: string[] }
     | { ok: false; error: AnkiError };
 
+export interface AnkiMinedNoteMediaRef {
+    kind: 'image' | 'audio';
+    filename: string;
+    fieldName: string;
+}
+
+export interface AnkiMinedNoteField {
+    name: string;
+    value: string;
+}
+
+export interface AnkiMinedNote {
+    noteId: number;
+    modelName: string;
+    tags: string[];
+    expression: string;
+    reading: string;
+    meaning: string;
+    note: string;
+    sentence: string;
+    sentenceTranslation: string;
+    frequency: string;
+    pitch: string;
+    source: string;
+    fields: AnkiMinedNoteField[];
+    media: AnkiMinedNoteMediaRef[];
+}
+
+export interface AnkiMinedNotesRequest {
+    expression: string;
+}
+
+export type AnkiMinedNotesResponse =
+    | { ok: true; notes: AnkiMinedNote[] }
+    | { ok: false; error: AnkiError };
+
+export interface AnkiMediaFileRequest {
+    filename: string;
+}
+
+export type AnkiMediaFileResponse =
+    | { ok: true; filename: string; mime: string; data: string }
+    | { ok: false; error: AnkiError };
+
 export type AnkiAudioExtractRequest = {
     episodeId: number;
     startSeconds: number;
@@ -307,6 +372,8 @@ export interface AnkiApi {
     onVoicevoxState: (listener: (state: ToolState) => void) => () => void;
     addCard: (draft: AnkiCardDraft) => Promise<AnkiAddCardResponse>;
     knownWords: () => Promise<AnkiKnownWordsResponse>;
+    minedNotes: (request: AnkiMinedNotesRequest) => Promise<AnkiMinedNotesResponse>;
+    mediaFile: (request: AnkiMediaFileRequest) => Promise<AnkiMediaFileResponse>;
     aiLookup: (request: AnkiAiLookupRequest) => Promise<AnkiAiLookupResponse>;
     listDictionaries: () => Promise<AnkiDictionaryInfo[]>;
     importDictionary: () => Promise<AnkiDictionaryImportResponse>;
@@ -393,76 +460,104 @@ const FAST_CLEAN_PATTERN = /[<&[\s]/;
 const MAX_KNOWN_WORD_LENGTH = 64;
 const MAX_SCAN_INPUT_LENGTH = 4096;
 
+const HEX_DIGITS = /^[0-9a-fA-F]+$/;
+const DECIMAL_DIGITS = /^[0-9]+$/;
+
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+    nbsp: ' ',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    amp: '&',
+    mdash: '—',
+    ndash: '–',
+    hellip: '…',
+    rsquo: '’',
+    lsquo: '‘',
+    rdquo: '”',
+    ldquo: '“'
+};
+
+function isAllowedCodePoint(code: number): boolean {
+    if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) {
+        return false;
+    }
+    if (code >= 0xd800 && code <= 0xdfff) {
+        return false;
+    }
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+        return false;
+    }
+    return true;
+}
+
 function decodeNumericEntity(entity: string): string | null {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
-        const code = Number.parseInt(entity.slice(2), 16);
-        if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
-            return String.fromCodePoint(code);
+        const hex = entity.slice(2);
+        if (!HEX_DIGITS.test(hex)) {
+            return null;
         }
-        return null;
+        const code = Number.parseInt(hex, 16);
+        return isAllowedCodePoint(code) ? String.fromCodePoint(code) : null;
     }
     if (entity.startsWith('#')) {
-        const code = Number.parseInt(entity.slice(1), 10);
-        if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
-            return String.fromCodePoint(code);
+        const decimal = entity.slice(1);
+        if (!DECIMAL_DIGITS.test(decimal)) {
+            return null;
         }
-        return null;
+        const code = Number.parseInt(decimal, 10);
+        return isAllowedCodePoint(code) ? String.fromCodePoint(code) : null;
     }
-    if (entity === 'nbsp') {
-        return ' ';
-    }
-    if (entity === 'lt') {
-        return '<';
-    }
-    if (entity === 'gt') {
-        return '>';
-    }
-    if (entity === 'quot') {
-        return '"';
-    }
-    if (entity === 'apos') {
-        return "'";
-    }
-    if (entity === 'amp') {
-        return '&';
-    }
-    return null;
+    return Object.hasOwn(NAMED_HTML_ENTITIES, entity) ? (NAMED_HTML_ENTITIES[entity] ?? null) : null;
 }
 
 function findTagEnd(input: string, start: number): number {
     let quote = '';
+    let sawEquals = false;
     for (let index = start; index < input.length; index += 1) {
         const ch = input[index] as string;
         if (quote.length > 0) {
             if (ch === quote) {
                 quote = '';
             }
-        } else if (ch === '"' || ch === "'") {
+        } else if (sawEquals && (ch === '"' || ch === "'")) {
             quote = ch;
+            sawEquals = false;
+        } else if (ch === '=') {
+            sawEquals = true;
         } else if (ch === '>') {
             return index;
+        } else if (!/\s/.test(ch)) {
+            sawEquals = false;
         }
     }
     return -1;
 }
 
-function tagNameAt(input: string, openIndex: number): { closing: boolean; name: string; end: number } | null {
-    const end = findTagEnd(input, openIndex + 1);
-    if (end === -1) {
-        return null;
-    }
+function tagNameAt(input: string, openIndex: number): { closing: boolean; name: string; end: number } | 'eof' | null {
     let cursor = openIndex + 1;
+    if (cursor >= input.length) {
+        return 'eof';
+    }
     let closing = false;
     if (input[cursor] === '/') {
         closing = true;
         cursor += 1;
+        if (cursor >= input.length) {
+            return 'eof';
+        }
     }
     const nameStart = cursor;
-    while (cursor < end && /[a-zA-Z0-9]/.test(input[cursor] as string)) {
+    while (cursor < input.length && /[a-zA-Z0-9]/.test(input[cursor] as string)) {
         cursor += 1;
     }
     if (cursor === nameStart) {
         return null;
+    }
+    const end = findTagEnd(input, cursor);
+    if (end === -1) {
+        return 'eof';
     }
     return { closing, name: input.slice(nameStart, cursor).toLowerCase(), end };
 }
@@ -478,6 +573,7 @@ export function normalizeAnkiExpression(raw: string): string {
     let output = '';
     let skipDepth = 0;
     let lastWasSpace = true;
+    let noMoreTagEnds = false;
     let index = 0;
 
     const appendText = (chunk: string): void => {
@@ -506,7 +602,22 @@ export function normalizeAnkiExpression(raw: string): string {
                 index = commentEnd === -1 ? limit : commentEnd + 3;
                 continue;
             }
+            if (noMoreTagEnds) {
+                if (skipDepth === 0) {
+                    appendText(ch);
+                }
+                index += 1;
+                continue;
+            }
             const tag = tagNameAt(raw, index);
+            if (tag === 'eof') {
+                noMoreTagEnds = true;
+                if (skipDepth === 0) {
+                    appendText(ch);
+                }
+                index += 1;
+                continue;
+            }
             if (tag === null) {
                 if (skipDepth === 0) {
                     appendText(ch);
@@ -704,6 +815,337 @@ export function buildAnkiMiningModel(
             }
         ]
     };
+}
+
+export function ankiMediaCacheKey(kind: 'image' | 'audio', filename: string): string {
+    return `${kind}\n${filename}`;
+}
+
+export function isValidAnkiBase64(data: string): boolean {
+    if (data.length === 0 || data.length > ANKI_MAX_MEDIA_BASE64_BYTES || data.length % 4 !== 0) {
+        return false;
+    }
+    const padLength = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+    const body = padLength === 0 ? data : data.slice(0, data.length - padLength);
+    return !NON_BASE64_CHAR.test(body);
+}
+
+function hasControlOrPathSeparator(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (
+            code <= 0x1f ||
+            (code >= 0x7f && code <= 0x9f) ||
+            code === 0x2f ||
+            code === 0x5c ||
+            code === 0x3a ||
+            (code >= 0x202a && code <= 0x202e) ||
+            (code >= 0x2066 && code <= 0x2069)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export function isSafeAnkiRetrieveFilename(filename: string): boolean {
+    if (filename.length === 0 || filename.length > ANKI_MAX_NAME_LENGTH || filename.trim() !== filename) {
+        return false;
+    }
+    if (filename.startsWith('.') || filename.includes('..') || hasControlOrPathSeparator(filename)) {
+        return false;
+    }
+    return ANKI_RETRIEVE_MEDIA_PATTERN.test(filename);
+}
+
+export function ankiMediaInfoOf(filename: string): { kind: 'image' | 'audio'; mime: string } | null {
+    if (!isSafeAnkiRetrieveFilename(filename)) {
+        return null;
+    }
+    const dot = filename.lastIndexOf('.');
+    if (dot === -1) {
+        return null;
+    }
+    const extension = filename.slice(dot + 1).toLowerCase();
+    return Object.hasOwn(ANKI_MEDIA_MIME_BY_EXTENSION, extension) ? ANKI_MEDIA_MIME_BY_EXTENSION[extension] ?? null : null;
+}
+
+function decodeEntitiesInAttribute(raw: string): string {
+    let output = '';
+    let index = 0;
+    while (index < raw.length) {
+        const ch = raw[index] as string;
+        if (ch === '&') {
+            const windowEnd = Math.min(raw.length, index + 13);
+            const relSemi = raw.slice(index + 1, windowEnd).indexOf(';');
+            if (relSemi !== -1) {
+                const semiIndex = index + 1 + relSemi;
+                const decoded = decodeNumericEntity(raw.slice(index + 1, semiIndex));
+                if (decoded !== null) {
+                    output += decoded;
+                    index = semiIndex + 1;
+                    continue;
+                }
+            }
+        }
+        output += ch;
+        index += 1;
+    }
+    return output;
+}
+
+function readImgSrcAttribute(input: string, start: number, end: number): string | null {
+    let cursor = start;
+    while (cursor < end) {
+        while (cursor < end && /[\s/]/.test(input[cursor] as string)) {
+            cursor += 1;
+        }
+        const nameStart = cursor;
+        while (cursor < end && /[a-zA-Z0-9_:-]/.test(input[cursor] as string)) {
+            cursor += 1;
+        }
+        if (cursor === nameStart) {
+            cursor += 1;
+            continue;
+        }
+        const attrName = input.slice(nameStart, cursor).toLowerCase();
+        while (cursor < end && /\s/.test(input[cursor] as string)) {
+            cursor += 1;
+        }
+        if (cursor >= end || input[cursor] !== '=') {
+            continue;
+        }
+        cursor += 1;
+        while (cursor < end && /\s/.test(input[cursor] as string)) {
+            cursor += 1;
+        }
+        if (cursor >= end) {
+            return null;
+        }
+        let value: string;
+        const quote = input[cursor] as string;
+        if (quote === '"' || quote === "'") {
+            const closeQuote = input.indexOf(quote, cursor + 1);
+            if (closeQuote === -1 || closeQuote > end) {
+                return null;
+            }
+            value = input.slice(cursor + 1, closeQuote);
+            cursor = closeQuote + 1;
+        } else {
+            const valueStart = cursor;
+            while (cursor < end && !/\s/.test(input[cursor] as string)) {
+                cursor += 1;
+            }
+            value = input.slice(valueStart, cursor);
+        }
+        if (attrName === 'src') {
+            return decodeEntitiesInAttribute(value);
+        }
+    }
+    return null;
+}
+
+export function extractAnkiMediaRefs(raw: string, fieldName: string): AnkiMinedNoteMediaRef[] {
+    if (raw.length === 0) {
+        return [];
+    }
+    const input = raw.length > MAX_MEDIA_SCAN_LENGTH ? raw.slice(0, MAX_MEDIA_SCAN_LENGTH) : raw;
+    const refs: AnkiMinedNoteMediaRef[] = [];
+    const seen = new Set<string>();
+    const pushRef = (rawFilename: string, expectedKind: 'image' | 'audio'): void => {
+        if (refs.length >= ANKI_MAX_MINED_MEDIA_REFS) {
+            return;
+        }
+        const trimmed = rawFilename.trim();
+        const info = ankiMediaInfoOf(trimmed);
+        if (info === null || info.kind !== expectedKind) {
+            return;
+        }
+        const key = ankiMediaCacheKey(expectedKind, trimmed);
+        if (seen.has(key)) {
+            return;
+        }
+        seen.add(key);
+        refs.push({ kind: expectedKind, filename: trimmed, fieldName });
+    };
+    let skipTag: 'script' | 'style' | null = null;
+    let noMoreTagEnds = false;
+    let noMoreCloseBrackets = false;
+    let index = 0;
+    while (index < input.length && refs.length < ANKI_MAX_MINED_MEDIA_REFS) {
+        const ch = input[index] as string;
+        if (ch === '<') {
+            if (input.startsWith('<!--', index)) {
+                const commentEnd = input.indexOf('-->', index + 4);
+                index = commentEnd === -1 ? input.length : commentEnd + 3;
+                continue;
+            }
+            if (noMoreTagEnds) {
+                index += 1;
+                continue;
+            }
+            const tag = tagNameAt(input, index);
+            if (tag === 'eof') {
+                noMoreTagEnds = true;
+                index += 1;
+                continue;
+            }
+            if (tag === null) {
+                index += 1;
+                continue;
+            }
+            if (skipTag !== null) {
+                if (tag.closing && tag.name === skipTag) {
+                    skipTag = null;
+                }
+                index = tag.end + 1;
+                continue;
+            }
+            if (!tag.closing && (tag.name === 'script' || tag.name === 'style')) {
+                skipTag = tag.name;
+            } else if (!tag.closing && tag.name === 'img') {
+                const attrStart = index + 1 + tag.name.length;
+                const src = readImgSrcAttribute(input, attrStart, tag.end);
+                if (src !== null) {
+                    pushRef(src, 'image');
+                }
+            }
+            index = tag.end + 1;
+            continue;
+        }
+        if (skipTag === null && !noMoreCloseBrackets && ch === '[' && input.slice(index, index + 7).toLowerCase() === '[sound:') {
+            const closeBracket = input.indexOf(']', index + 7);
+            if (closeBracket === -1) {
+                noMoreCloseBrackets = true;
+                index += 7;
+                continue;
+            }
+            pushRef(input.slice(index + 7, closeBracket), 'audio');
+            index = closeBracket + 1;
+            continue;
+        }
+        index += 1;
+    }
+    return refs;
+}
+
+const BLOCK_END_TAGS = new Set(['p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+export function ankiHtmlToPlainText(raw: string): string {
+    if (raw.length === 0) {
+        return '';
+    }
+    const input = raw.length > MAX_HTML_PLAIN_SCAN_LENGTH ? raw.slice(0, MAX_HTML_PLAIN_SCAN_LENGTH) : raw;
+    let output = '';
+    let skipScriptOrStyle: 'script' | 'style' | null = null;
+    let skipRubyDepth = 0;
+    let noMoreTagEnds = false;
+    let noMoreCloseBrackets = false;
+    let index = 0;
+
+    while (index < input.length) {
+        const ch = input[index] as string;
+        if (ch === '<') {
+            if (input.startsWith('<!--', index)) {
+                const commentEnd = input.indexOf('-->', index + 4);
+                index = commentEnd === -1 ? input.length : commentEnd + 3;
+                continue;
+            }
+            if (noMoreTagEnds) {
+                if (skipScriptOrStyle === null && skipRubyDepth === 0) {
+                    output += ch;
+                }
+                index += 1;
+                continue;
+            }
+            const tag = tagNameAt(input, index);
+            if (tag === 'eof') {
+                noMoreTagEnds = true;
+                if (skipScriptOrStyle === null && skipRubyDepth === 0) {
+                    output += ch;
+                }
+                index += 1;
+                continue;
+            }
+            if (tag === null) {
+                if (skipScriptOrStyle === null && skipRubyDepth === 0) {
+                    output += ch;
+                }
+                index += 1;
+                continue;
+            }
+            if (skipScriptOrStyle !== null) {
+                if (tag.closing && tag.name === skipScriptOrStyle) {
+                    skipScriptOrStyle = null;
+                }
+                index = tag.end + 1;
+                continue;
+            }
+            if (!tag.closing && (tag.name === 'script' || tag.name === 'style')) {
+                skipScriptOrStyle = tag.name;
+            } else if (tag.name === 'rt' || tag.name === 'rp') {
+                if (tag.closing) {
+                    if (skipRubyDepth > 0) {
+                        skipRubyDepth -= 1;
+                    }
+                } else {
+                    skipRubyDepth += 1;
+                }
+            } else if (tag.closing && tag.name === 'ruby' && skipRubyDepth > 0) {
+                skipRubyDepth = 0;
+            } else if (skipRubyDepth === 0) {
+                if (tag.name === 'br' || (tag.closing && BLOCK_END_TAGS.has(tag.name))) {
+                    output += '\n';
+                } else if (!tag.closing && tag.name === 'li') {
+                    output += '• ';
+                }
+            }
+            index = tag.end + 1;
+            continue;
+        }
+        if (skipScriptOrStyle !== null || skipRubyDepth > 0) {
+            index += 1;
+            continue;
+        }
+        if (!noMoreCloseBrackets && ch === '[' && input.slice(index, index + 7).toLowerCase() === '[sound:') {
+            const closeBracket = input.indexOf(']', index + 7);
+            if (closeBracket === -1) {
+                noMoreCloseBrackets = true;
+                output += ch;
+                index += 1;
+            } else {
+                index = closeBracket + 1;
+            }
+            continue;
+        }
+        if (ch === '&') {
+            const windowEnd = Math.min(input.length, index + 13);
+            const semi = input.slice(index + 1, windowEnd).indexOf(';');
+            if (semi !== -1) {
+                const absSemi = index + 1 + semi;
+                const decoded = decodeNumericEntity(input.slice(index + 1, absSemi));
+                if (decoded !== null) {
+                    output += decoded;
+                    index = absSemi + 1;
+                    continue;
+                }
+            }
+        }
+        output += ch;
+        index += 1;
+    }
+
+    const cleaned = output
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) => {
+            return line.replace(/[ \t]+/g, ' ').trim();
+        })
+        .filter((line) => {
+            return line.length > 0;
+        })
+        .join('\n');
+    return cleaned.slice(0, ANKI_MAX_TEXT_FIELD_LENGTH);
 }
 
 function isSafeMediaFilename(filename: string): boolean {

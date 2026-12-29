@@ -643,6 +643,12 @@ export function createMockApi(): MockApiHandle {
         knownWords: vi.fn(async () => {
             return { ok: true, deckName: 'Default', fieldName: 'Expression', words: [] };
         }),
+        minedNotes: vi.fn(async () => {
+            return { ok: true, notes: [] };
+        }),
+        mediaFile: vi.fn(async () => {
+            return { ok: false, error: { code: 'api', message: 'Not found' } };
+        }),
         aiLookup: vi.fn(async () => {
             return { ok: false, reason: 'no-token' };
         }),

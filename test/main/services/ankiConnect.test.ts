@@ -236,4 +236,302 @@ describe('AnkiClient', () => {
             words: []
         });
     });
+
+    it('finds exact mined notes sorted newest-first, ignores substring false positives, and extracts extra fields, tags, and media refs', async () => {
+        const queries: string[] = [];
+        const fetchImpl = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { query?: string; notes?: number[] } };
+            if (request.action === 'findNotes') {
+                queries.push(request.params?.query ?? '');
+                return jsonResponse({ result: [10, 30, 20], error: null });
+            }
+            if (request.action === 'notesInfo') {
+                return jsonResponse({
+                    result: [
+                        {
+                            noteId: 30,
+                            modelName: 'AnkiMining',
+                            tags: ['anime', ''],
+                            fields: {
+                                Expression: { value: '<ruby>食<rt>た</rt></ruby>べる' },
+                                Reading: { value: 'たべる' },
+                                Meaning: { value: '<ol><li>to eat</li><li>to consume</li></ol>' },
+                                Note: { value: 'ichidan' },
+                                Sentence: { value: 'パンを<b>食べる</b>。' },
+                                SentenceTranslation: { value: 'Eat bread.' },
+                                SentenceAudio: { value: '[sound:line30.mp3][sound:word30.mp3]' },
+                                Picture: { value: '<img src="frame30.webp">' },
+                                Frequency: { value: '120' },
+                                Pitch: { value: '[2]' },
+                                Source: { value: 'Show - Ep 1 @ 0:12' },
+                                ExtraHint: { value: '<div>common</div>' }
+                            }
+                        },
+                        {
+                            noteId: 20,
+                            modelName: 'AnkiMining',
+                            tags: ['other'],
+                            fields: {
+                                Expression: { value: '食べるもの' },
+                                Reading: { value: 'たべるもの' }
+                            }
+                        },
+                        {
+                            noteId: 10,
+                            modelName: 'Custom',
+                            tags: [],
+                            fields: {
+                                Expression: { value: '食べる' },
+                                Reading: { value: 'たべる' },
+                                Meaning: { value: 'eat' }
+                            }
+                        }
+                    ],
+                    error: null
+                });
+            }
+            return jsonResponse({ result: null, error: null });
+        });
+        const client = new AnkiClient('http://127.0.0.1:8765', { fetchImpl, retries: 0 });
+        const result = await client.minedNotes('食べる', {
+            deckName: 'Anime "JP"',
+            fieldMap: DEFAULT_ANKI_SETTINGS.fieldMap
+        });
+
+        expect(queries).toEqual(['deck:"Anime \\"JP\\"" "Expression:*食べる*"']);
+        expect(result).toEqual({
+            ok: true,
+            notes: [
+                {
+                    noteId: 30,
+                    modelName: 'AnkiMining',
+                    tags: ['anime'],
+                    expression: '食べる',
+                    reading: 'たべる',
+                    meaning: '• to eat\n• to consume',
+                    note: 'ichidan',
+                    sentence: 'パンを食べる。',
+                    sentenceTranslation: 'Eat bread.',
+                    frequency: '120',
+                    pitch: '[2]',
+                    source: 'Show - Ep 1 @ 0:12',
+                    fields: [{ name: 'ExtraHint', value: 'common' }],
+                    media: [
+                        { kind: 'audio', filename: 'line30.mp3', fieldName: 'SentenceAudio' },
+                        { kind: 'audio', filename: 'word30.mp3', fieldName: 'SentenceAudio' },
+                        { kind: 'image', filename: 'frame30.webp', fieldName: 'Picture' }
+                    ]
+                },
+                {
+                    noteId: 10,
+                    modelName: 'Custom',
+                    tags: [],
+                    expression: '食べる',
+                    reading: 'たべる',
+                    meaning: 'eat',
+                    note: '',
+                    sentence: '',
+                    sentenceTranslation: '',
+                    frequency: '',
+                    pitch: '',
+                    source: '',
+                    fields: [],
+                    media: []
+                }
+            ]
+        });
+
+        expect(await client.minedNotes('   ', DEFAULT_ANKI_SETTINGS)).toEqual({ ok: true, notes: [] });
+    });
+
+    it('retrieves validated Anki media files and rejects unsafe filenames or missing files', async () => {
+        const fetchImpl = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { filename?: string } };
+            if (request.params?.filename === 'ok.mp3') {
+                return jsonResponse({ result: 'QUJD', error: null });
+            }
+            return jsonResponse({ result: false, error: null });
+        });
+        const client = new AnkiClient('http://127.0.0.1:8765', { fetchImpl, retries: 0 });
+
+        expect(await client.retrieveMediaFile('../secret.mp3')).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Invalid Anki media filename.' }
+        });
+        expect(fetchImpl).not.toHaveBeenCalled();
+
+        expect(await client.retrieveMediaFile('ok.mp3')).toEqual({
+            ok: true,
+            filename: 'ok.mp3',
+            mime: 'audio/mpeg',
+            data: 'QUJD'
+        });
+        expect(await client.retrieveMediaFile('missing.webp')).toEqual({
+            ok: false,
+            error: { code: 'api', message: 'Media file not found in Anki.' }
+        });
+    });
+
+    it('falls back to deck scan on ruby/wildcard misses, chunks oversized notesInfo batches, deduplicates note===meaning, and rejects invalid base64', async () => {
+        const queries: string[] = [];
+        const fetchImpl = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { query?: string; notes?: number[]; filename?: string } };
+            if (request.action === 'findNotes') {
+                const query = request.params?.query ?? '';
+                queries.push(query);
+                if (query.includes('*食べる*')) {
+                    return jsonResponse({ result: [], error: null });
+                }
+                return jsonResponse({ result: [1, 2], error: null });
+            }
+            if (request.action === 'notesInfo') {
+                const ids = request.params?.notes ?? [];
+                if (ids.length === 2) {
+                    return jsonResponse({ result: 'x'.repeat(2 * 1024 * 1024 + 10), error: null });
+                }
+                if (ids[0] === 2) {
+                    return jsonResponse({
+                        result: [
+                            {
+                                noteId: 2,
+                                modelName: 'Shared',
+                                tags: [],
+                                fields: {
+                                    Expression: { value: '<ruby>食<rt>た</rt></ruby>べる' },
+                                    Meaning: { value: 'eat' }
+                                }
+                            }
+                        ],
+                        error: null
+                    });
+                }
+                return jsonResponse({ result: [], error: null });
+            }
+            if (request.action === 'retrieveMediaFile') {
+                if (request.params?.filename === 'bad.mp3') {
+                    return jsonResponse({ result: 'not-base64!', error: null });
+                }
+                return jsonResponse({ result: 'A'.repeat(16 * 1024 * 1024), error: null });
+            }
+            return jsonResponse({ result: null, error: null });
+        });
+        const client = new AnkiClient('http://127.0.0.1:8765', { fetchImpl, retries: 0 });
+        const result = await client.minedNotes('食べる', {
+            deckName: 'Default',
+            fieldMap: { ...DEFAULT_ANKI_SETTINGS.fieldMap, expression: '   ', note: 'Meaning' }
+        });
+        expect(queries).toEqual(['deck:"Default" "Expression:*食べる*"', 'deck:"Default"']);
+        expect(result).toEqual({
+            ok: true,
+            notes: [
+                {
+                    noteId: 2,
+                    modelName: 'Shared',
+                    tags: [],
+                    expression: '食べる',
+                    reading: '',
+                    meaning: 'eat',
+                    note: '',
+                    sentence: '',
+                    sentenceTranslation: '',
+                    frequency: '',
+                    pitch: '',
+                    source: '',
+                    fields: [],
+                    media: []
+                }
+            ]
+        });
+
+        expect(await client.retrieveMediaFile('bad.mp3')).toEqual({
+            ok: false,
+            error: { code: 'invalid-response', message: 'Invalid media base64 payload.' }
+        });
+        const exactMax = await client.retrieveMediaFile('big.webp');
+        expect(exactMax.ok).toBe(true);
+        if (exactMax.ok) {
+            expect(exactMax.data.length).toBe(16 * 1024 * 1024);
+        }
+
+        const wildcardFetch = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { query?: string } };
+            if (request.action === 'findNotes') {
+                expect(request.params?.query).toBe('deck:"Default"');
+                return jsonResponse({ result: [], error: null });
+            }
+            return jsonResponse({ result: [], error: null });
+        });
+        const wildcardClient = new AnkiClient('http://127.0.0.1:8765', { fetchImpl: wildcardFetch, retries: 0 });
+        expect(await wildcardClient.minedNotes('foo_bar', DEFAULT_ANKI_SETTINGS)).toEqual({ ok: true, notes: [] });
+
+        const manyIds = Array.from({ length: 520 }, (_item, index) => {
+            return index + 1;
+        });
+        const fallbackFetch = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { notes?: number[] } };
+            if (request.action === 'findNotes') {
+                return jsonResponse({ result: [...manyIds, 1, 1], error: null });
+            }
+            if (request.action === 'notesInfo') {
+                const notes = (request.params?.notes ?? []).map((id) => {
+                    return {
+                        noteId: id,
+                        modelName: 'AnkiMining',
+                        tags: [],
+                        fields: {
+                            Expression: { value: id === 1 ? '一' : `一${String(id)}` }
+                        }
+                    };
+                });
+                return jsonResponse({ result: notes, error: null });
+            }
+            return jsonResponse({ result: null, error: null });
+        });
+        const fallbackClient = new AnkiClient('http://127.0.0.1:8765', { fetchImpl: fallbackFetch, retries: 0 });
+        const fallbackResult = await fallbackClient.minedNotes('一', DEFAULT_ANKI_SETTINGS);
+        expect(fallbackResult.ok).toBe(true);
+        if (fallbackResult.ok) {
+            expect(fallbackResult.notes.map((note) => {
+                return note.noteId;
+            })).toEqual([1]);
+        }
+
+        const abortController = new AbortController();
+        let retryAttempts = 0;
+        const retryFetch = vi.fn<AnkiFetch>(async () => {
+            retryAttempts += 1;
+            throw new TypeError('connection refused');
+        });
+        const retryClient = new AnkiClient('http://127.0.0.1:8765', {
+            fetchImpl: retryFetch,
+            retries: 2,
+            delayMs: 5,
+            sleep: async () => {
+                abortController.abort();
+            }
+        });
+        const retryResult = await retryClient.minedNotes('猫', DEFAULT_ANKI_SETTINGS, abortController.signal);
+        expect(retryResult).toEqual({
+            ok: false,
+            error: { code: 'connection', message: 'connection refused' }
+        });
+        expect(retryAttempts).toBe(1);
+
+        const oversizedFetch = vi.fn<AnkiFetch>(async () => {
+            return jsonResponse({ result: 'A'.repeat(16 * 1024 * 1024 + 4), error: null });
+        });
+        const oversizedClient = new AnkiClient('http://127.0.0.1:8765', { fetchImpl: oversizedFetch, retries: 0 });
+        expect(await oversizedClient.retrieveMediaFile('huge.webp')).toEqual({
+            ok: false,
+            error: { code: 'invalid-response', message: 'Response body exceeds size limit.' }
+        });
+
+        const starWildcardFetch = vi.fn<AnkiFetch>(async (_url, init) => {
+            const request = JSON.parse(init.body) as { action: string; params?: { query?: string } };
+            expect(request.params?.query).toBe('deck:"Default"');
+            return jsonResponse({ result: [], error: null });
+        });
+        const starWildcardClient = new AnkiClient('http://127.0.0.1:8765', { fetchImpl: starWildcardFetch, retries: 0 });
+        expect(await starWildcardClient.minedNotes('a*b', DEFAULT_ANKI_SETTINGS)).toEqual({ ok: true, notes: [] });
+    });
 });

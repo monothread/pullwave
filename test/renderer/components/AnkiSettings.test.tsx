@@ -48,6 +48,12 @@ function mockAnkiApi(overrides: Partial<AnkiApi> = {}) {
         knownWords: vi.fn(async () => {
             return { ok: true as const, deckName: 'Default', fieldName: 'Expression', words: [] };
         }),
+        minedNotes: vi.fn(async () => {
+            return { ok: true as const, notes: [] };
+        }),
+        mediaFile: vi.fn(async () => {
+            return { ok: false as const, error: { code: 'api' as const, message: 'Not found' } };
+        }),
         aiLookup: vi.fn(async () => {
             return { ok: false as const, reason: 'no-token' as const };
         }),

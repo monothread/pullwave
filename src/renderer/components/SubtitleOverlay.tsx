@@ -1,12 +1,22 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { buildSelectionForRange, segmentSubtitleTokens, stripVttTags, type ActiveSubtitleSelection } from './ankiCard';
-import { EMPTY_KNOWN_MATCHER, type KnownWordMatcher } from './ankiKnown';
+import { EMPTY_KNOWN_MATCHER, type KnownWordMatcher, type MatchedTokenSpan } from './ankiKnown';
 
 interface CueLine {
     text: string;
     startTime: number;
     endTime: number;
     isTop: boolean;
+}
+
+interface ParsedRow {
+    offset: number;
+    text: string;
+    tokens: ReturnType<typeof segmentSubtitleTokens>;
+}
+
+interface ParsedCueLine extends CueLine {
+    rows: ParsedRow[];
 }
 
 interface DragState {
@@ -130,6 +140,44 @@ function tokenBoundsAtPoint(clientX: number, clientY: number, expectedLineIndex:
     return { start, end };
 }
 
+function findContainingMinedExpression(
+    line: ParsedCueLine | undefined,
+    lineSpans: ReadonlyArray<ReadonlyArray<MatchedTokenSpan | null>> | undefined,
+    start: number,
+    end: number
+): string | null {
+    if (line === undefined || lineSpans === undefined || end <= start) {
+        return null;
+    }
+    let matchedRowIndex: number | null = null;
+    let matchedSpan: MatchedTokenSpan | null = null;
+    for (let rowIndex = 0; rowIndex < line.rows.length; rowIndex += 1) {
+        const row = line.rows[rowIndex] as ParsedRow;
+        const rowSpans = lineSpans[rowIndex];
+        if (rowSpans === undefined) {
+            continue;
+        }
+        for (let tokenIndex = 0; tokenIndex < row.tokens.length; tokenIndex += 1) {
+            const token = row.tokens[tokenIndex] as ParsedRow['tokens'][number];
+            const absStart = row.offset + token.start;
+            const absEnd = row.offset + token.end;
+            if (absStart < end && absEnd > start) {
+                const span = rowSpans[tokenIndex] ?? null;
+                if (span === null) {
+                    return null;
+                }
+                if (matchedSpan === null) {
+                    matchedSpan = span;
+                    matchedRowIndex = rowIndex;
+                } else if (matchedRowIndex !== rowIndex || matchedSpan.spanId !== span.spanId) {
+                    return null;
+                }
+            }
+        }
+    }
+    return matchedSpan !== null ? matchedSpan.expression : null;
+}
+
 export const SubtitleOverlay = memo(function SubtitleOverlay({
     video,
     selectedSubtitle,
@@ -142,6 +190,23 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
     const [drag, setDrag] = useState<DragState | null>(null);
     const dragRef = useRef<DragState | null>(null);
     const suppressClickRef = useRef(false);
+    const suppressClickTimerRef = useRef<number | null>(null);
+    const knownMatcherRef = useRef(knownMatcher);
+    const parsedRef = useRef<ParsedCueLine[]>([]);
+    const minedSpansRef = useRef<Array<Array<Array<MatchedTokenSpan | null>>>>([]);
+
+    useLayoutEffect(() => {
+        knownMatcherRef.current = knownMatcher;
+    }, [knownMatcher]);
+
+    useEffect(() => {
+        return () => {
+            if (suppressClickTimerRef.current !== null) {
+                window.clearTimeout(suppressClickTimerRef.current);
+                suppressClickTimerRef.current = null;
+            }
+        };
+    }, []);
 
     useEffect(() => {
         const element = video.current;
@@ -168,13 +233,23 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
     }, [video, selectedSubtitle]);
 
     const selectToken = useCallback(
-        (line: CueLine, start: number, end: number): void => {
+        (lineIndex: number, line: CueLine, start: number, end: number): void => {
             const timing = liveCueTiming(video.current, selectedSubtitle, line);
             const selection = buildSelectionForRange(line.text, start, end, timing.startTime, timing.endTime);
             if (selection !== null) {
                 video.current?.pause();
                 copySelectedText(selection.term);
-                onSelect(selection);
+                const exactMined = knownMatcherRef.current.matchExpression(line.text.slice(start, end));
+                if (exactMined !== null) {
+                    onSelect({ ...selection, minedExpression: exactMined });
+                    return;
+                }
+                const liveLine = parsedRef.current[lineIndex];
+                const isSameCue = liveLine !== undefined && liveLine.text === line.text;
+                const parentMined = isSameCue
+                    ? findContainingMinedExpression(liveLine, minedSpansRef.current[lineIndex], start, end)
+                    : null;
+                onSelect(parentMined !== null ? { ...selection, parentMinedExpression: parentMined } : selection);
             }
         },
         [video, selectedSubtitle, onSelect]
@@ -206,6 +281,19 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
             dragRef.current = next;
             setDrag(next);
         };
+        const scheduleSuppressClear = (shouldSuppress: boolean): void => {
+            if (suppressClickTimerRef.current !== null) {
+                window.clearTimeout(suppressClickTimerRef.current);
+                suppressClickTimerRef.current = null;
+            }
+            suppressClickRef.current = shouldSuppress;
+            if (shouldSuppress) {
+                suppressClickTimerRef.current = window.setTimeout(() => {
+                    suppressClickTimerRef.current = null;
+                    suppressClickRef.current = false;
+                }, 0);
+            }
+        };
         const finishDrag = (event: globalThis.PointerEvent): void => {
             const active = dragRef.current;
             dragRef.current = null;
@@ -214,20 +302,22 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
                 return;
             }
             const releasedOnToken = event.target instanceof Element && event.target.closest('[data-token-start]') !== null;
-            suppressClickRef.current = releasedOnToken;
+            scheduleSuppressClear(releasedOnToken);
             const start = Math.min(active.anchorStart, active.currentStart);
             const end = Math.max(active.anchorEnd, active.currentEnd);
-            selectToken(active.line, start, end);
+            selectToken(active.lineIndex, active.line, start, end);
         };
         const cancelDrag = (): void => {
+            const wasDragging = dragRef.current !== null;
             dragRef.current = null;
             setDrag(null);
-            suppressClickRef.current = false;
+            scheduleSuppressClear(wasDragging);
         };
         const onKeyDown = (event: globalThis.KeyboardEvent): void => {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
+                event.stopImmediatePropagation();
                 cancelDrag();
             }
         };
@@ -259,24 +349,39 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
         });
     }, [lines]);
 
-    const minedFlags = useMemo(() => {
+    const minedSpans = useMemo(() => {
         return parsed.map((line) => {
             return line.rows.map((row) => {
-                return knownMatcher.matchTokens(row.text, row.tokens);
+                return knownMatcher.matchTokenSpans(row.text, row.tokens);
             });
         });
     }, [parsed, knownMatcher]);
+
+    useLayoutEffect(() => {
+        parsedRef.current = parsed;
+        minedSpansRef.current = minedSpans;
+    }, [parsed, minedSpans]);
 
     if (selectedSubtitle === null || parsed.length === 0) {
         return null;
     }
 
-    function startDrag(lineIndex: number, line: CueLine, start: number, end: number, event: PointerEvent<HTMLSpanElement>): void {
+    function startDrag(
+        lineIndex: number,
+        line: CueLine,
+        start: number,
+        end: number,
+        event: PointerEvent<HTMLSpanElement>
+    ): void {
         if (event.button !== 0) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
+        if (suppressClickTimerRef.current !== null) {
+            window.clearTimeout(suppressClickTimerRef.current);
+            suppressClickTimerRef.current = null;
+        }
         suppressClickRef.current = false;
         const next: DragState = {
             lineIndex,
@@ -290,11 +395,17 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
         setDrag(next);
     }
 
-    function onTokenKeyDown(line: CueLine, start: number, end: number, event: KeyboardEvent<HTMLSpanElement>): void {
+    function onTokenKeyDown(
+        lineIndex: number,
+        line: CueLine,
+        start: number,
+        end: number,
+        event: KeyboardEvent<HTMLSpanElement>
+    ): void {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             event.stopPropagation();
-            selectToken(line, start, end);
+            selectToken(lineIndex, line, start, end);
         }
     }
 
@@ -306,6 +417,7 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
             <div
                 className={`player__subtitle-overlay${top ? ' player__subtitle-overlay--top' : ''}`}
                 data-testid={top && bottomIndices.length > 0 ? 'subtitle-overlay-top' : 'subtitle-overlay'}
+                data-dragging={isDragging ? 'true' : undefined}
                 onClick={stopMouse}
                 onDoubleClick={stopMouse}
             >
@@ -319,13 +431,14 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
                     return (
                         <div key={`${String(lineIndex)}-${line.text}`} className="player__subtitle-cue">
                             {line.rows.map((row, rowIndex) => {
-                                const rowFlags = minedFlags[lineIndex]?.[rowIndex];
+                                const rowSpans = minedSpans[lineIndex]?.[rowIndex];
                                 return (
                                     <div key={`${String(rowIndex)}-${String(row.offset)}`} className="player__subtitle-line">
                                         {row.tokens.map((token, tokenIndex) => {
                                             const absStart = row.offset + token.start;
                                             const absEnd = row.offset + token.end;
-                                            const mined = rowFlags?.[tokenIndex] === true;
+                                            const minedSpan = rowSpans?.[tokenIndex] ?? null;
+                                            const mined = minedSpan !== null;
                                             const highlighted =
                                                 dragRange !== null
                                                     ? absStart < dragRange[1] && absEnd > dragRange[0]
@@ -359,15 +472,19 @@ export const SubtitleOverlay = memo(function SubtitleOverlay({
                                                         startDrag(lineIndex, line, absStart, absEnd, event);
                                                     }}
                                                     onKeyDown={(event) => {
-                                                        onTokenKeyDown(line, absStart, absEnd, event);
+                                                        onTokenKeyDown(lineIndex, line, absStart, absEnd, event);
                                                     }}
                                                     onClick={(event) => {
                                                         event.stopPropagation();
                                                         if (suppressClickRef.current) {
-                                                            suppressClickRef.current = false;
+                                                            if (suppressClickTimerRef.current !== null) {
+            window.clearTimeout(suppressClickTimerRef.current);
+            suppressClickTimerRef.current = null;
+        }
+        suppressClickRef.current = false;
                                                             return;
                                                         }
-                                                        selectToken(line, absStart, absEnd);
+                                                        selectToken(lineIndex, line, absStart, absEnd);
                                                     }}
                                                 >
                                                     {token.text}

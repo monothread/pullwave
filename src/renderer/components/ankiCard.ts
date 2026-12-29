@@ -15,6 +15,8 @@ export interface ActiveSubtitleSelection {
     highlight: [number, number] | null;
     cueStart: number;
     cueEnd: number;
+    minedExpression?: string | null;
+    parentMinedExpression?: string | null;
 }
 
 interface SegmentPart {

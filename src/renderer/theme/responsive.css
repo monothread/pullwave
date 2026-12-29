@@ -254,6 +254,10 @@
         white-space: normal;
     }
 
+    .player__stage {
+        --player-controls-height: 92px;
+    }
+
     .player__controls {
         flex-wrap: wrap;
         row-gap: 8px;

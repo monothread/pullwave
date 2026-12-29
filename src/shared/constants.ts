@@ -152,6 +152,8 @@ export const IPC = {
     ankiVoicevoxInstall: 'anki:voicevox-install',
     ankiAddCard: 'anki:add-card',
     ankiKnownWords: 'anki:known-words',
+    ankiMinedNotes: 'anki:mined-notes',
+    ankiMediaFile: 'anki:media-file',
     ankiAiLookup: 'anki:ai-lookup',
     ankiDictList: 'anki:dict-list',
     ankiDictImport: 'anki:dict-import',

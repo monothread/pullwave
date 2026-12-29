@@ -23,7 +23,8 @@ import { subtitleDisplayNames } from './subtitleName';
 import { SubtitleGenerateDialog } from './SubtitleGenerateDialog';
 import { SubtitleTranslateDialog } from './SubtitleTranslateDialog';
 import { SubtitleOverlay } from './SubtitleOverlay';
-import { AnkiMiningPopup, type CachedCueMedia, type CachedWordAudio } from './AnkiMiningPopup';
+import { AnkiMinedCardPopup } from './AnkiMinedCardPopup';
+import { AnkiMiningPopup, type AnkiPopupPosition, type CachedCueMedia, type CachedWordAudio } from './AnkiMiningPopup';
 import { useAnkiKnownWords } from '../hooks/useAnkiKnownWords';
 import { useAnkiStatus } from '../hooks/useAnkiStatus';
 import type { ActiveSubtitleSelection } from './ankiCard';
@@ -31,8 +32,11 @@ import { formatClock, VideoControls } from './VideoControls';
 import { AutoNextPanel } from './AutoNextPanel';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 import { animeErrorKey, isWatched, nextDownloadedEpisode, previousDownloadedEpisode, resumePosition, type PlayableEpisode } from './animeText';
+import { countText } from './countText';
 
 export const SAVE_INTERVAL_SECONDS = 5;
+export const MINING_SEEK_STEP_SECONDS = 2;
+const SESSION_COUNT_KEYS = { one: 'anki.session.one', many: 'anki.session.many' } as const;
 
 function findTrackByOptionId(tracks: readonly AnimeSubtitleTrack[], optionId: string | null): AnimeSubtitleTrack | undefined {
     if (optionId === null) {
@@ -63,9 +67,23 @@ interface PlayerViewProps {
     title: string;
     headSlot: HTMLElement | null;
     stageSlot: HTMLElement | null;
+    sessionCardCount: number;
+    onCardSent: () => number;
+    ankiPopupPosition: AnkiPopupPosition | null;
+    onAnkiPopupPositionChange: (position: AnkiPopupPosition | null) => void;
 }
 
-function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewProps) {
+function PlayerView({
+    anime,
+    episode,
+    title,
+    headSlot,
+    stageSlot,
+    sessionCardCount,
+    onCardSent,
+    ankiPopupPosition,
+    onAnkiPopupPositionChange
+}: PlayerViewProps) {
     const t = useTranslator();
     const language = useAppLanguage();
     const preferredLanguage = usePreferredSubtitleLanguage();
@@ -134,14 +152,28 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
         ankiSettings.fieldMap.expression
     );
     const [ankiSelection, setAnkiSelection] = useState<ActiveSubtitleSelection | null>(null);
+    const [ankiViewMode, setAnkiViewMode] = useState<'view' | 'create'>('create');
     const [ankiHighlight, setAnkiHighlight] = useState<[number, number] | null>(null);
-    const [ankiSentBubble, setAnkiSentBubble] = useState<{ word: string; id: number } | null>(null);
+    const [ankiSentBubble, setAnkiSentBubble] = useState<{ word: string; count: number } | null>(null);
     const [ankiCache, setAnkiCache] = useState<CachedCueMedia | null>(null);
     const [ankiWordAudioCache, setAnkiWordAudioCache] = useState<CachedWordAudio | null>(null);
-    const ankiSentCountRef = useRef(0);
     const ankiSelectionRef = useRef<ActiveSubtitleSelection | null>(null);
     const subtitleRef = useRef<string | null>(subtitle);
     const activeAnkiSelection = miningEnabled ? ankiSelection : null;
+    const activeMinedExpression =
+        activeAnkiSelection !== null &&
+        typeof activeAnkiSelection.minedExpression === 'string' &&
+        activeAnkiSelection.minedExpression.length > 0
+            ? activeAnkiSelection.minedExpression
+            : null;
+    const activeParentMinedExpression =
+        activeMinedExpression === null &&
+        activeAnkiSelection !== null &&
+        typeof activeAnkiSelection.parentMinedExpression === 'string' &&
+        activeAnkiSelection.parentMinedExpression.length > 0
+            ? activeAnkiSelection.parentMinedExpression
+            : null;
+    const activeViewableMinedExpression = activeMinedExpression ?? activeParentMinedExpression;
     useEffect(() => {
         subtitleRef.current = subtitle;
     }, [subtitle]);
@@ -317,6 +349,8 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     const handleSelectSubtitle = useCallback((selection: ActiveSubtitleSelection): void => {
         setAnkiSelection(selection);
         setAnkiHighlight(selection.highlight);
+        const isMinedSingleWord = typeof selection.minedExpression === 'string' && selection.minedExpression.length > 0;
+        setAnkiViewMode(isMinedSingleWord ? 'view' : 'create');
     }, []);
 
     const activeGeneratedSubtitleLabel = activeTrack?.kind === 'generated' ? activeTrack.label : null;
@@ -342,6 +376,17 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                             data-testid="player-anki-status"
                         >
                             {t(`anki.status.${ankiStatus.state}`)}
+                        </span>
+                    )}
+                    {ankiEnabled && (miningEnabled || sessionCardCount > 0) && (
+                        <span
+                            className={`player__anki-status-badge player__anki-session-badge${
+                                sessionCardCount > 0 ? ' player__anki-session-badge--active' : ''
+                            }`}
+                            role="status"
+                            data-testid="player-anki-session-count"
+                        >
+                            {countText(t, sessionCardCount, SESSION_COUNT_KEYS)}
                         </span>
                     )}
                     {previous && (
@@ -457,7 +502,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
             )}
             {ankiEnabled && ankiSentBubble !== null && (
                 <span
-                    key={ankiSentBubble.id}
+                    key={ankiSentBubble.count}
                     className="player__anki-toast"
                     role="status"
                     data-testid="anki-sent-bubble"
@@ -465,10 +510,23 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                         setAnkiSentBubble(null);
                     }}
                 >
-                    {t('anki.popup.sent', { word: ankiSentBubble.word })}
+                    {t('anki.popup.sent', { count: ankiSentBubble.count, word: ankiSentBubble.word })}
                 </span>
             )}
-            {activeAnkiSelection !== null && (
+            {activeAnkiSelection !== null && ankiViewMode === 'view' && activeViewableMinedExpression !== null && (
+                <AnkiMinedCardPopup
+                    key={`mined:${activeViewableMinedExpression}:${String(episode.id)}:${activeAnkiSelection.cueStart.toFixed(3)}`}
+                    expression={activeViewableMinedExpression}
+                    ankiOffline={ankiStatus.state === 'offline'}
+                    position={ankiPopupPosition}
+                    onPositionChange={onAnkiPopupPositionChange}
+                    onMineAgain={() => {
+                        setAnkiViewMode('create');
+                    }}
+                    onClose={handleCloseAnki}
+                />
+            )}
+            {activeAnkiSelection !== null && (ankiViewMode === 'create' || activeViewableMinedExpression === null) && (
                 <AnkiMiningPopup
                     key={`${String(episode.id)}:${activeAnkiSelection.cueStart.toFixed(3)}:${activeAnkiSelection.cueEnd.toFixed(3)}:${activeAnkiSelection.sentence}:${activeAnkiSelection.term}:${String(activeAnkiSelection.highlight?.[0] ?? 0)}:${String(activeAnkiSelection.highlight?.[1] ?? 0)}`}
                     video={video}
@@ -483,18 +541,25 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                     onCacheMedia={handleCacheMedia}
                     cachedWordAudio={ankiWordAudioCache}
                     onCacheWordAudio={handleCacheWordAudio}
+                    position={ankiPopupPosition}
+                    onPositionChange={onAnkiPopupPositionChange}
+                    onViewMined={
+                        activeViewableMinedExpression !== null
+                            ? () => {
+                                  setAnkiViewMode('view');
+                              }
+                            : undefined
+                    }
+                    viewMinedExpression={activeParentMinedExpression}
                     onHighlightChange={setAnkiHighlight}
                     onClose={handleCloseAnki}
-                    onSent={(expression, surfaceTerm) => {
+                    onSent={(expression) => {
                         addKnownWord(expression);
-                        if (surfaceTerm !== undefined && surfaceTerm.trim().length > 0 && surfaceTerm.trim() !== expression.trim()) {
-                            addKnownWord(surfaceTerm);
-                        }
                         setAnkiSelection(null);
                         setAnkiHighlight(null);
-                        ankiSentCountRef.current += 1;
-                        setAnkiSentBubble({ word: expression, id: ankiSentCountRef.current });
-                        setNotice({ kind: 'info', message: t('anki.popup.sent', { word: expression }) });
+                        const cardNumber = onCardSent();
+                        setAnkiSentBubble({ word: expression, count: cardNumber });
+                        setNotice({ kind: 'info', message: t('anki.popup.sent', { count: cardNumber, word: expression }) });
                     }}
                 />
             )}
@@ -505,6 +570,7 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
                 onSelectSubtitle={chooseSubtitle}
                 hideNativeSubtitle={miningEnabled}
                 overlayOpen={activeAnkiSelection !== null}
+                seekStepSeconds={miningEnabled ? MINING_SEEK_STEP_SECONDS : undefined}
                 autoNext={{ enabled: autoNext, onToggle: toggleAutoNext }}
                 preview={{ kind: 'file', url: videoUrl }}
                 subtitleManager={{
@@ -580,10 +646,60 @@ function PlayerView({ anime, episode, title, headSlot, stageSlot }: PlayerViewPr
     );
 }
 
-export function AnimePlayer() {
-    const t = useTranslator();
+interface PlayerSessionProps {
+    anime: LibraryAnime;
+    episode: AnimeEpisodeRecord;
+    title: string;
+}
+
+function PlayerSession({ anime, episode, title }: PlayerSessionProps) {
     const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
     const [stageSlot, setStageSlot] = useState<HTMLElement | null>(null);
+    const [sessionCardCount, setSessionCardCount] = useState(0);
+    const [ankiPopupPosition, setAnkiPopupPosition] = useState<AnkiPopupPosition | null>(null);
+    const sessionCardCountRef = useRef(0);
+
+    useEffect(() => {
+        return useAppStore.subscribe((state, prevState) => {
+            if (prevState.settings.anki.enabled && !state.settings.anki.enabled) {
+                sessionCardCountRef.current = 0;
+                setSessionCardCount(0);
+                setAnkiPopupPosition(null);
+            }
+        });
+    }, []);
+
+    const recordSentCard = useCallback((): number => {
+        sessionCardCountRef.current += 1;
+        const nextCount = sessionCardCountRef.current;
+        setSessionCardCount(nextCount);
+        return nextCount;
+    }, []);
+
+    return (
+        <div className="player" role="dialog" aria-modal="true" aria-label={title}>
+            <div className="player__box">
+                <div ref={setHeadSlot} className="player__slot" />
+                <div ref={setStageSlot} className="player__stage" />
+            </div>
+            <PlayerView
+                key={episode.id}
+                anime={anime}
+                episode={episode}
+                title={title}
+                headSlot={headSlot}
+                stageSlot={stageSlot}
+                sessionCardCount={sessionCardCount}
+                onCardSent={recordSentCard}
+                ankiPopupPosition={ankiPopupPosition}
+                onAnkiPopupPositionChange={setAnkiPopupPosition}
+            />
+        </div>
+    );
+}
+
+export function AnimePlayer() {
+    const t = useTranslator();
     const playing = useAnimeStore((state) => {
         return state.playing;
     });
@@ -600,13 +716,5 @@ export function AnimePlayer() {
         return null;
     }
     const title = t('anime.job.title', { title: anime.title, episode: episode.number });
-    return (
-        <div className="player" role="dialog" aria-modal="true" aria-label={title}>
-            <div className="player__box">
-                <div ref={setHeadSlot} className="player__slot" />
-                <div ref={setStageSlot} className="player__stage" />
-            </div>
-            <PlayerView key={episode.id} anime={anime} episode={episode} title={title} headSlot={headSlot} stageSlot={stageSlot} />
-        </div>
-    );
+    return <PlayerSession anime={anime} episode={episode} title={title} />;
 }

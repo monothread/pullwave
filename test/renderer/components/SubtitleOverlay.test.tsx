@@ -320,4 +320,418 @@ describe('SubtitleOverlay', () => {
         expect(bottomOverlay.className).not.toContain('player__subtitle-overlay--top');
         expect(bottomOverlay.textContent).toBe('会話です');
     });
+
+    it('passes minedExpression on single-token click or key press, suppresses click after Escape cancels drag, and omits it on multi-token drag', () => {
+        const video = document.createElement('video');
+        const track = {
+            id: 'jp-track',
+            activeCues: [{ text: '猫と犬', startTime: 1, endTime: 3, line: 'auto', snapToLines: false }]
+        };
+        Object.defineProperty(video, 'textTracks', {
+            value: Object.assign([track], {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+        video.pause = vi.fn();
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = video;
+        const onSelect = vi.fn();
+        const matcher = createKnownWordMatcher(['猫'], 1);
+
+        render(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={matcher}
+                onSelect={onSelect}
+            />
+        );
+
+        const tokens = screen.getAllByRole('button');
+        const cat = tokens[0] as HTMLElement;
+        const dog = tokens[2] as HTMLElement;
+
+        fireEvent.click(cat);
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: '猫',
+            lookupText: '猫と犬',
+            sentence: '猫と犬',
+            highlight: [0, 1],
+            cueStart: 1,
+            cueEnd: 3,
+            minedExpression: '猫'
+        });
+
+        fireEvent.keyDown(cat, { key: 'Enter' });
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: '猫',
+            lookupText: '猫と犬',
+            sentence: '猫と犬',
+            highlight: [0, 1],
+            cueStart: 1,
+            cueEnd: 3,
+            minedExpression: '猫'
+        });
+
+        fireEvent.keyDown(cat, { key: ' ' });
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: '猫',
+            lookupText: '猫と犬',
+            sentence: '猫と犬',
+            highlight: [0, 1],
+            cueStart: 1,
+            cueEnd: 3,
+            minedExpression: '猫'
+        });
+
+        const callsBeforeCancel = onSelect.mock.calls.length;
+        fireEvent.pointerDown(cat, { button: 0, clientX: 10, clientY: 10 });
+        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.click(cat);
+        expect(onSelect).toHaveBeenCalledTimes(callsBeforeCancel);
+
+        const originalElementFromPoint = document.elementFromPoint;
+        Object.defineProperty(document, 'elementFromPoint', {
+            configurable: true,
+            value: () => {
+                return dog;
+            }
+        });
+        try {
+            fireEvent.pointerDown(cat, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 90, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 90, clientY: 10 });
+        } finally {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: originalElementFromPoint
+            });
+        }
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: '猫と犬',
+            lookupText: '猫と犬',
+            sentence: '猫と犬',
+            highlight: [0, 3],
+            cueStart: 1,
+            cueEnd: 3
+        });
+    });
+
+    it('passes minedExpression when a multi-token drag selection matches a mined expression exactly or via deinflection', () => {
+        const video = document.createElement('video');
+        const track = {
+            id: 'jp-track',
+            activeCues: [{ text: '猫と犬。食べた。', startTime: 1, endTime: 3, line: 'auto', snapToLines: false }]
+        };
+        Object.defineProperty(video, 'textTracks', {
+            value: Object.assign([track], {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+        video.pause = vi.fn();
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = video;
+        const onSelect = vi.fn();
+        const matcher = createKnownWordMatcher(['猫と犬', '食べる'], 1);
+
+        render(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={matcher}
+                onSelect={onSelect}
+            />
+        );
+
+        const buttons = screen.getAllByRole('button');
+        const cat = buttons[0] as HTMLElement;
+        const dog = buttons[2] as HTMLElement;
+        const eatStart = buttons[3] as HTMLElement;
+        const eatEnd = buttons[4] as HTMLElement;
+
+        const originalElementFromPoint = document.elementFromPoint;
+        try {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return dog;
+                }
+            });
+            fireEvent.pointerDown(cat, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 90, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 90, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: '猫と犬',
+                lookupText: '猫と犬。食べた。',
+                sentence: '猫と犬。食べた。',
+                highlight: [0, 3],
+                cueStart: 1,
+                cueEnd: 3,
+                minedExpression: '猫と犬'
+            });
+
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return eatEnd;
+                }
+            });
+            fireEvent.pointerDown(eatStart, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 90, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 90, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: '食べた',
+                lookupText: '食べた。',
+                sentence: '猫と犬。食べた。',
+                highlight: [4, 7],
+                cueStart: 1,
+                cueEnd: 3,
+                minedExpression: '食べる'
+            });
+        } finally {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: originalElementFromPoint
+            });
+        }
+    });
+
+    it('matches minedExpression strictly to the selected span and passes parentMinedExpression for sub-selections', () => {
+        const video = document.createElement('video');
+        const track = {
+            id: 'jp-track',
+            activeCues: [{ text: 'お話にならないよ', startTime: 1, endTime: 4, line: 'auto', snapToLines: false }]
+        };
+        Object.defineProperty(video, 'textTracks', {
+            value: Object.assign([track], {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+        video.pause = vi.fn();
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = video;
+        const onSelect = vi.fn();
+        const phraseOnlyMatcher = createKnownWordMatcher(['お話にならない'], 1);
+
+        const { rerender } = render(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={phraseOnlyMatcher}
+                onSelect={onSelect}
+            />
+        );
+
+        const buttons = screen.getAllByRole('button');
+        const startToken = buttons[0] as HTMLElement;
+        const niToken = buttons[1] as HTMLElement;
+        const naiToken = buttons[3] as HTMLElement;
+        const yoToken = buttons[4] as HTMLElement;
+
+        expect(startToken).toHaveClass('player__subtitle-token--mined');
+        expect(niToken).toHaveClass('player__subtitle-token--mined');
+        expect(buttons[2] as HTMLElement).toHaveClass('player__subtitle-token--mined');
+        expect(naiToken).toHaveClass('player__subtitle-token--mined');
+        expect(yoToken).not.toHaveClass('player__subtitle-token--mined');
+
+        fireEvent.click(naiToken);
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: 'ない',
+            lookupText: 'ないよ',
+            sentence: 'お話にならないよ',
+            highlight: [5, 7],
+            cueStart: 1,
+            cueEnd: 4,
+            parentMinedExpression: 'お話にならない'
+        });
+
+        fireEvent.keyDown(naiToken, { key: 'Enter' });
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: 'ない',
+            lookupText: 'ないよ',
+            sentence: 'お話にならないよ',
+            highlight: [5, 7],
+            cueStart: 1,
+            cueEnd: 4,
+            parentMinedExpression: 'お話にならない'
+        });
+
+        fireEvent.keyDown(naiToken, { key: ' ' });
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: 'ない',
+            lookupText: 'ないよ',
+            sentence: 'お話にならないよ',
+            highlight: [5, 7],
+            cueStart: 1,
+            cueEnd: 4,
+            parentMinedExpression: 'お話にならない'
+        });
+
+        const originalElementFromPoint = document.elementFromPoint;
+        try {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return naiToken;
+                }
+            });
+            fireEvent.pointerDown(niToken, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 70, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 70, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: 'にならない',
+                lookupText: 'にならないよ',
+                sentence: 'お話にならないよ',
+                highlight: [2, 7],
+                cueStart: 1,
+                cueEnd: 4,
+                parentMinedExpression: 'お話にならない'
+            });
+
+            fireEvent.pointerDown(startToken, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 90, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 90, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: 'お話にならない',
+                lookupText: 'お話にならないよ',
+                sentence: 'お話にならないよ',
+                highlight: [0, 7],
+                cueStart: 1,
+                cueEnd: 4,
+                minedExpression: 'お話にならない'
+            });
+
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return yoToken;
+                }
+            });
+            fireEvent.pointerDown(startToken, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 110, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 110, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: 'お話にならないよ',
+                lookupText: 'お話にならないよ',
+                sentence: 'お話にならないよ',
+                highlight: [0, 8],
+                cueStart: 1,
+                cueEnd: 4
+            });
+        } finally {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: originalElementFromPoint
+            });
+        }
+
+        const bothMatcher = createKnownWordMatcher(['お話にならない', 'ない'], 2);
+        rerender(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={bothMatcher}
+                onSelect={onSelect}
+            />
+        );
+        fireEvent.click(naiToken);
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: 'ない',
+            lookupText: 'ないよ',
+            sentence: 'お話にならないよ',
+            highlight: [5, 7],
+            cueStart: 1,
+            cueEnd: 4,
+            minedExpression: 'ない'
+        });
+    });
+
+    it('does not attach parentMinedExpression when dragging across two separate occurrences or rows of the same mined word', () => {
+        const video = document.createElement('video');
+        const track = {
+            id: 'jp-track',
+            activeCues: [{ text: '食べる食べる\n食べる', startTime: 1, endTime: 4, line: 'auto', snapToLines: false }]
+        };
+        Object.defineProperty(video, 'textTracks', {
+            value: Object.assign([track], {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+        video.pause = vi.fn();
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = video;
+        const onSelect = vi.fn();
+        const matcher = createKnownWordMatcher(['食べる'], 1);
+
+        render(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={matcher}
+                onSelect={onSelect}
+            />
+        );
+
+        const buttons = screen.getAllByRole('button');
+        const first = buttons[0] as HTMLElement;
+        const second = buttons[1] as HTMLElement;
+        const third = buttons[2] as HTMLElement;
+        const originalElementFromPoint = document.elementFromPoint;
+        try {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return second;
+                }
+            });
+            fireEvent.pointerDown(first, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 70, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 70, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: '食べる食べる',
+                lookupText: '食べる食べる\n食べる',
+                sentence: '食べる食べる\n食べる',
+                highlight: [0, 6],
+                cueStart: 1,
+                cueEnd: 4
+            });
+
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return third;
+                }
+            });
+            fireEvent.pointerDown(second, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 70, clientY: 40 });
+            fireEvent.pointerUp(window, { clientX: 70, clientY: 40 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: '食べる\n食べる',
+                lookupText: '食べる\n食べる',
+                sentence: '食べる食べる\n食べる',
+                highlight: [3, 10],
+                cueStart: 1,
+                cueEnd: 4
+            });
+        } finally {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: originalElementFromPoint
+            });
+        }
+    });
 });
