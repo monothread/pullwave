@@ -6,6 +6,7 @@ import { useSubtitleStyle } from '../hooks/useSubtitleStyle';
 import { useSeekPreview } from '../hooks/useSeekPreview';
 import { useVideoBuffer } from '../hooks/useVideoBuffer';
 import { useTranslator } from '../i18n/useTranslator';
+import { useStorageStore } from '../store/storageStore';
 import { seekHover, type SeekHover } from './seekHover';
 import { hasPlayerSettings, PlayerSettings, type AutoNextSetting, type SubtitleManagerSetting, type SubtitleOption } from './PlayerSettings';
 import { SubtitleManagerDialog } from './SubtitleManagerDialog';
@@ -239,7 +240,10 @@ export function VideoControls({ video, subtitles, selectedSubtitle, onSelectSubt
     const [offsetBubble, setOffsetBubble] = useState<OffsetBubble | null>(null);
     const bubbleCount = useRef(0);
     const { loading, bufferedPercent } = useVideoBuffer(video);
-    const hidden = useFullscreenIdle(video) && !settingsOpen && !overlayOpen;
+    const storageFullOpen = useStorageStore((state) => {
+        return state.storageFull !== null;
+    });
+    const hidden = useFullscreenIdle(video) && !settingsOpen && !overlayOpen && !storageFullOpen;
     useRangeLimits(video, range);
 
     useEffect(() => {

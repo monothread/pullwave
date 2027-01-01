@@ -15,7 +15,12 @@ function pointerOverBar(event: MouseEvent, area: HTMLElement, bar: HTMLElement |
     return event.clientY >= top && event.clientY - top <= hoverZoneHeight(bar);
 }
 
-export function useReaderFullscreenBar(area: () => HTMLElement, bar: RefObject<HTMLElement | null>, active: boolean, pinned: boolean): boolean {
+export interface ReaderFullscreenBarState {
+    hidden: boolean;
+    hovering: boolean;
+}
+
+export function useReaderFullscreenBarState(area: () => HTMLElement, bar: RefObject<HTMLElement | null>, active: boolean, pinned: boolean): ReaderFullscreenBarState {
     const [hidden, setHidden] = useState(false);
     const [hovering, setHovering] = useState(false);
     const [wasActive, setWasActive] = useState(active);
@@ -91,5 +96,12 @@ export function useReaderFullscreenBar(area: () => HTMLElement, bar: RefObject<H
         };
     }, [active, pinned, hovering, hidden]);
 
-    return active && !pinned && !hovering && hidden;
+    return {
+        hidden: active && !pinned && !hovering && hidden,
+        hovering: active && hovering
+    };
+}
+
+export function useReaderFullscreenBar(area: () => HTMLElement, bar: RefObject<HTMLElement | null>, active: boolean, pinned: boolean): boolean {
+    return useReaderFullscreenBarState(area, bar, active, pinned).hidden;
 }

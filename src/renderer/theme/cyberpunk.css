@@ -1516,6 +1516,8 @@ body::after {
 
 .reader__flow { display: flex; flex-direction: column; gap: 8px; }
 .app__main:fullscreen { background: var(--bg); }
+.app__main:fullscreen:has(> .reader[data-cursor-hidden='true']):not(:has(> .modal-backdrop)),
+.app__main:fullscreen:has(> .reader[data-cursor-hidden='true']):not(:has(> .modal-backdrop)) * { cursor: none; }
 @media (orientation: portrait) {
     .app__main:fullscreen:has(.reader__scroll, .reader__stage) { padding-inline: 0; }
     .app__main:fullscreen:has(.reader__scroll, .reader__stage) .reader__bar { padding-inline: 12px; }

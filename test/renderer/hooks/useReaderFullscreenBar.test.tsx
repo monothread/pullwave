@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createRef, type RefObject } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { READER_BAR_HIDE_MS, READER_BAR_HOVER_MIN_PX, useReaderFullscreenBar } from '@renderer/hooks/useReaderFullscreenBar';
+import { READER_BAR_HIDE_MS, READER_BAR_HOVER_MIN_PX, useReaderFullscreenBar, useReaderFullscreenBarState } from '@renderer/hooks/useReaderFullscreenBar';
 
 interface Harness {
     area: HTMLDivElement;
@@ -360,5 +360,36 @@ describe('useReaderFullscreenBar', () => {
         expect(removeArea.mock.calls).toEqual(addArea.mock.calls);
         expect(removeBar.mock.calls).toEqual(addBar.mock.calls);
         expect(vi.getTimerCount()).toBe(0);
+    });
+});
+
+describe('useReaderFullscreenBarState', () => {
+    it('reports hovering only while active and pointing over the bar or top hover zone', () => {
+        const { area, barRef, getArea } = makeHarness();
+        const { result, rerender } = renderHook(
+            ({ active }: { active: boolean }) => {
+                return useReaderFullscreenBarState(getArea, barRef, active, false);
+            },
+            { initialProps: { active: false } }
+        );
+        expect(result.current).toEqual({ hidden: false, hovering: false });
+
+        rerender({ active: true });
+        expect(result.current).toEqual({ hidden: false, hovering: false });
+
+        moveMouse(area, 20);
+        expect(result.current).toEqual({ hidden: false, hovering: true });
+        advance(READER_BAR_HIDE_MS * 2);
+        expect(result.current).toEqual({ hidden: false, hovering: true });
+
+        moveMouse(area, 300);
+        expect(result.current).toEqual({ hidden: false, hovering: false });
+        advance(READER_BAR_HIDE_MS);
+        expect(result.current).toEqual({ hidden: true, hovering: false });
+
+        moveMouse(area, 20);
+        expect(result.current).toEqual({ hidden: false, hovering: true });
+        rerender({ active: false });
+        expect(result.current).toEqual({ hidden: false, hovering: false });
     });
 });

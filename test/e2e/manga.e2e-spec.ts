@@ -3365,6 +3365,64 @@ test.describe('manga section', () => {
             .toBe('1');
     });
 
+    test('hides the cursor after 5 seconds in fullscreen, keeps it visible while hovering the bar, shows it again when moving the mouse anywhere, and restores it when leaving fullscreen', async () => {
+        const { reader } = await openWebtoon();
+        const bar = reader.locator('.reader__bar');
+        const cursorsOf = async (): Promise<{ area: string; scroll: string; button: string }> => {
+            return reader.evaluate((element) => {
+                const area = element.closest('.app__main');
+                const scroll = element.querySelector('.reader__scroll');
+                const button = element.querySelector('.reader__auto');
+                if (area === null || scroll === null || button === null) {
+                    throw new Error('Expected .app__main, .reader__scroll, and .reader__auto to be present');
+                }
+                return {
+                    area: getComputedStyle(area).cursor,
+                    scroll: getComputedStyle(scroll).cursor,
+                    button: getComputedStyle(button).cursor
+                };
+            });
+        };
+
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+        expect(await cursorsOf()).toEqual({ area: 'default', scroll: 'default', button: 'pointer' });
+
+        await session.page.mouse.move(400, 500);
+        await reader.getByRole('img').nth(1).dblclick();
+        await expect(reader.getByTestId('reader-scroll')).toHaveAttribute('data-fullscreen', 'true');
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+
+        await session.page.waitForTimeout(3500);
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'true', { timeout: 5000 });
+        await expect(bar).toHaveAttribute('data-hidden', 'true');
+        await expect.poll(cursorsOf).toEqual({ area: 'none', scroll: 'none', button: 'none' });
+
+        await session.page.mouse.move(420, 520);
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+        await expect(bar).toHaveAttribute('data-hidden', 'true');
+        expect(await cursorsOf()).toEqual({ area: 'default', scroll: 'default', button: 'pointer' });
+
+        await session.page.waitForTimeout(3500);
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'true', { timeout: 5000 });
+        await expect.poll(cursorsOf).toEqual({ area: 'none', scroll: 'none', button: 'none' });
+
+        await session.page.mouse.move(420, 16);
+        await expect(bar).toHaveAttribute('data-hidden', 'false');
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+        await session.page.waitForTimeout(5500);
+        await expect(bar).toHaveAttribute('data-hidden', 'false');
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+
+        await session.page.keyboard.press('Escape');
+        await expect(reader.getByTestId('reader-scroll')).toHaveAttribute('data-fullscreen', 'false');
+        await expect(reader).toHaveAttribute('data-cursor-hidden', 'false');
+        await expect.poll(cursorsOf).toEqual({ area: 'default', scroll: 'default', button: 'pointer' });
+    });
+
     test('keeps the notices at the bottom right of the window over the reader, hides them while the reader is in fullscreen, and shows them there again when it leaves it', async () => {
         const { reader } = await openWebtoon();
         const { page } = session;

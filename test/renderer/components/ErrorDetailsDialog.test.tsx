@@ -60,6 +60,20 @@ describe('ErrorDetailsDialog', () => {
         expect(dialog.parentElement?.parentElement).toBe(document.body);
     });
 
+    it('portals into the fullscreen element when one is active', () => {
+        const stage = document.createElement('div');
+        document.body.appendChild(stage);
+        Object.defineProperty(document, 'fullscreenElement', { value: stage, configurable: true });
+        try {
+            setup();
+            const dialog = screen.getByRole('dialog');
+            expect(dialog.parentElement?.parentElement).toBe(stage);
+        } finally {
+            Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+            stage.remove();
+        }
+    });
+
     it('lists what is known of the error, one fact beside its name, in order', () => {
         setup();
         const rows = Array.from(document.querySelectorAll('.error-details__row')).map((row) => {

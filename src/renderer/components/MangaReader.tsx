@@ -9,6 +9,7 @@ import { useScrolledDown } from '../hooks/useScrolledDown';
 import { useTranslator } from '../i18n/useTranslator';
 import { playUiSound } from '../sound/uiSound';
 import { useMangaStore } from '../store/mangaStore';
+import { useStorageStore } from '../store/storageStore';
 import { useUiPrefsStore } from '../store/uiPrefsStore';
 import { NumberField, SelectField, ToggleField } from './fields';
 import { MangaCloudflareNotice } from './MangaCloudflareNotice';
@@ -45,8 +46,9 @@ import { ReaderChapterZone } from './ReaderChapterZone';
 import { ReaderPagePicker } from './ReaderPagePicker';
 import { chapterStartScrollTop, restingBarBottom, zoneHeight } from './chapterZones';
 import { noop, scrollToTopSmoothly } from '../hooks/smoothScroll';
+import { useAreaIdle } from '../hooks/useFullscreenIdle';
 import { useReaderFullscreen } from '../hooks/useReaderFullscreen';
-import { useReaderFullscreenBar } from '../hooks/useReaderFullscreenBar';
+import { READER_BAR_HIDE_MS, useReaderFullscreenBarState } from '../hooks/useReaderFullscreenBar';
 import { useReadingSpotKeeper } from '../hooks/useReadingSpotKeeper';
 import { alignPageToBar, isInJumpWindow, type JumpAnchor, useJumpAnchor } from '../hooks/useJumpAnchor';
 
@@ -432,9 +434,15 @@ export function MangaReader() {
         }
     }, [reader.status, reader.pages, lastShown, continuous]);
 
+    const storageFullOpen = useStorageStore((state) => {
+        return state.storageFull !== null;
+    });
+    const overlayOpen = settingsOpen || pagePickerOpen;
     const zonesOn = continuous && reader.status === 'ready' && total > 0;
     const fullscreen = useReaderFullscreen(scroller, reader.status !== 'closed');
-    const barHidden = useReaderFullscreenBar(scroller, barRef, fullscreen.active, settingsOpen || pagePickerOpen);
+    const barState = useReaderFullscreenBarState(scroller, barRef, fullscreen.active, overlayOpen);
+    const barHidden = barState.hidden;
+    const cursorHidden = useAreaIdle(scroller, fullscreen.active && !overlayOpen && !storageFullOpen && !barState.hovering, READER_BAR_HIDE_MS);
     useReadingSpotKeeper(scroller, flowRef, zonesOn);
     const topThreshold = useCallback(() => {
         return TOP_BUTTON_THRESHOLD + startTopRef.current;
@@ -853,7 +861,7 @@ export function MangaReader() {
     }
 
     return (
-        <section ref={sectionRef} className="manga__reader reader" aria-label={t('manga.reader.aria')}>
+        <section ref={sectionRef} className="manga__reader reader" data-cursor-hidden={cursorHidden} aria-label={t('manga.reader.aria')}>
             <header ref={barRef} className="reader__bar" data-hidden={barHidden}>
                 <button type="button" className="btn btn--small btn--ghost" onClick={closeReader}>
                     {t('manga.reader.close')}

@@ -101,6 +101,6 @@ export function ErrorDetailsDialog({ report, onClose }: ErrorDetailsDialogProps)
                 </div>
             </div>
         </div>,
-        document.body
+        document.fullscreenElement ?? document.body
     );
 }

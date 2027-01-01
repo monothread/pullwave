@@ -8,6 +8,7 @@ import type { PlaybackRange } from '@renderer/components/playbackRange';
 import type { SubtitleManagerSetting } from '@renderer/components/PlayerSettings';
 import { VideoControls, formatClock, formatClockWithMilliseconds, type SubtitleOption } from '@renderer/components/VideoControls';
 import type { SeekPreviewSource } from '@renderer/components/seekPreview';
+import { useStorageStore } from '@renderer/store/storageStore';
 
 const seekPreview = vi.hoisted(() => {
     return { frame: null as HTMLCanvasElement | null, calls: [] as Array<[SeekPreviewSource | undefined, number | null]> };
@@ -1069,6 +1070,43 @@ describe('VideoControls', () => {
             expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
 
             fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+            expect(controls()).toHaveAttribute('data-hidden', 'true');
+        });
+
+        it('keeps the controls visible while the storage full dialog is open in fullscreen', () => {
+            vi.useFakeTimers();
+            const { video } = setup();
+            const stage = video.parentElement;
+            if (!(stage instanceof HTMLElement)) {
+                throw new Error('Expected video parent element');
+            }
+            Object.defineProperty(document, 'fullscreenElement', { value: stage, configurable: true });
+            act(() => {
+                document.dispatchEvent(new Event('fullscreenchange'));
+            });
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(controls()).toHaveAttribute('data-hidden', 'true');
+
+            try {
+                act(() => {
+                    useStorageStore.setState({
+                        storageFull: {
+                            section: 'anime',
+                            volumeId: null,
+                            volumeLabel: 'Library',
+                            freeBytes: 100,
+                            requiredBytes: 1000
+                        }
+                    });
+                });
+                expect(controls()).toHaveAttribute('data-hidden', 'false');
+            } finally {
+                act(() => {
+                    useStorageStore.setState({ storageFull: null });
+                });
+            }
             expect(controls()).toHaveAttribute('data-hidden', 'true');
         });
 

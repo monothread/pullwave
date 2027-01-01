@@ -7,6 +7,7 @@ import { MangaReader } from '@renderer/components/MangaReader';
 import { loadLastChapter, loadLastPosition, loadProgress, loadReaderPrefs, saveLastPosition, PREFS_KEY, progressKey, saveProgress, saveReaderPrefs } from '@renderer/components/readerPrefs';
 import { useAppStore } from '@renderer/store/appStore';
 import { useMangaStore, type MangaReaderState, type ReaderChapter } from '@renderer/store/mangaStore';
+import { useStorageStore } from '@renderer/store/storageStore';
 import { makeChapterRecord, makeLibraryManga } from '../../helpers/mangaFixtures';
 import { installMockApi, type MockApiHandle } from '../../helpers/mockApi';
 import { installFakeFullscreen, type FakeFullscreen } from '../../helpers/fakeFullscreen';
@@ -23,6 +24,7 @@ vi.mock('@renderer/sound/uiSound', () => {
 let mock: MockApiHandle;
 const initialApp = useAppStore.getState();
 const initialManga = useMangaStore.getState();
+const initialStorage = useStorageStore.getState();
 
 const CHAPTERS: ReaderChapter[] = [
     { remoteId: 1, libraryChapterId: null, name: 'Chapter 1', number: 1 },
@@ -48,6 +50,7 @@ beforeEach(() => {
     mock.api.manga.readPages.mockResolvedValue({ ok: true, value: { pages: PAGES, local: false, missing: [] } });
     useAppStore.setState({ ...initialApp, settings: DEFAULT_SETTINGS, toasts: [] });
     useMangaStore.setState({ ...initialManga });
+    useStorageStore.setState({ ...initialStorage, storageFull: null });
 });
 
 describe('MangaReader the bar', () => {
@@ -2859,6 +2862,261 @@ describe('MangaReader fullscreen', () => {
                 vi.advanceTimersByTime(5000);
             });
             expect(bar).toHaveAttribute('data-hidden', 'true');
+        });
+    });
+
+    describe('the cursor in fullscreen', () => {
+        function requireElement(parent: ParentNode, selector: string): HTMLElement {
+            const element = parent.querySelector(selector);
+            if (!(element instanceof HTMLElement)) {
+                throw new Error(`Expected element matching ${selector}`);
+            }
+            return element;
+        }
+
+        function readerElement(): HTMLElement {
+            return screen.getByRole('region', { name: 'Reader' });
+        }
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('keeps the cursor visible outside of fullscreen even after 5 seconds', async () => {
+            await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(10000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+        });
+
+        it('hides the cursor after 5 seconds in fullscreen, shows it again on any mouse movement on a child without showing the bar, and hides it after another 5 seconds', async () => {
+            const main = await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const bar = requireElement(main, '.reader__bar');
+            const scroll = screen.getByTestId('reader-scroll');
+            fireEvent.doubleClick(scroll);
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+            expect(bar).toHaveAttribute('data-hidden', 'true');
+
+            fireEvent.mouseMove(scroll, { clientY: 300 });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            expect(bar).toHaveAttribute('data-hidden', 'true');
+
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('restarts the countdown on mouse movement anywhere inside the fullscreen area', async () => {
+            await renderInMode('webtoon');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const scroll = screen.getByTestId('reader-scroll');
+            fireEvent.doubleClick(scroll);
+
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            fireEvent.mouseMove(scroll, { clientY: 350 });
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(2000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('keeps the cursor visible while hovering the top bar and hides it 5 seconds after leaving the bar', async () => {
+            const main = await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const bar = requireElement(main, '.reader__bar');
+            fireEvent.doubleClick(screen.getByTestId('reader-scroll'));
+            fireEvent.mouseMove(bar, { clientY: 16 });
+            act(() => {
+                vi.advanceTimersByTime(10000);
+            });
+            expect(bar).toHaveAttribute('data-hidden', 'false');
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+
+            fireEvent.mouseMove(main, { clientY: 300 });
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('hides the cursor in single mode and shows it immediately when leaving fullscreen', async () => {
+            await renderInMode('single');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const stage = stageOf200();
+            fireEvent.doubleClick(stage, { clientX: 100 });
+            act(() => {
+                vi.advanceTimersByTime(5000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+
+            fireEvent.doubleClick(stage, { clientX: 100 });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+        });
+
+        it('keeps the cursor visible while reader settings are open and waits a fresh 5 seconds after they close', async () => {
+            await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            fireEvent.doubleClick(screen.getByTestId('reader-scroll'));
+            act(() => {
+                vi.advanceTimersByTime(5000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+
+            fireEvent.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(10000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+
+            fireEvent.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('keeps the cursor visible while the page picker is open and waits a fresh 5 seconds after closing it with Escape', async () => {
+            const main = await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const pageButton = requireElement(main, '.reader__page');
+            fireEvent.doubleClick(screen.getByTestId('reader-scroll'));
+            act(() => {
+                vi.advanceTimersByTime(5000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+
+            fireEvent.click(pageButton);
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(10000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+
+            fireEvent.keyDown(window, { key: 'Escape' });
+            expect(pageButton).toHaveAttribute('aria-expanded', 'false');
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('keeps the cursor visible while the storage full dialog is open and waits a fresh 5 seconds after dismissing it', async () => {
+            await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            fireEvent.doubleClick(screen.getByTestId('reader-scroll'));
+            act(() => {
+                vi.advanceTimersByTime(5000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+
+            act(() => {
+                useStorageStore.setState({
+                    storageFull: {
+                        section: 'manga',
+                        volumeId: null,
+                        volumeLabel: 'Library',
+                        freeBytes: 100,
+                        requiredBytes: 1000
+                    }
+                });
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(10000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+
+            act(() => {
+                useStorageStore.setState({ storageFull: null });
+            });
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+        });
+
+        it('keeps auto-hiding the cursor across chapter changes and mode switches in fullscreen', async () => {
+            const main = await renderInMode('vertical');
+            vi.useFakeTimers();
+            const readerSection = readerElement();
+            const bar = requireElement(main, '.reader__bar');
+            fireEvent.doubleClick(screen.getByTestId('reader-scroll'));
+            act(() => {
+                open({ status: 'loading', index: 2, pages: [] });
+            });
+            act(() => {
+                open({ status: 'ready', index: 2 });
+            });
+            act(() => {
+                vi.advanceTimersByTime(5000);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
+
+            fireEvent.mouseMove(main, { clientY: 16 });
+            expect(bar).toHaveAttribute('data-hidden', 'false');
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            fireEvent.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+            fireEvent.change(screen.getByLabelText('Reading mode'), { target: { value: 'single' } });
+            fireEvent.click(screen.getByRole('button', { name: 'READER SETTINGS' }));
+            expect(screen.getByTestId('reader-stage')).toBeInTheDocument();
+            fireEvent.mouseMove(main, { clientY: 300 });
+            act(() => {
+                vi.advanceTimersByTime(4999);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'false');
+            act(() => {
+                vi.advanceTimersByTime(1);
+            });
+            expect(readerSection).toHaveAttribute('data-cursor-hidden', 'true');
         });
     });
 

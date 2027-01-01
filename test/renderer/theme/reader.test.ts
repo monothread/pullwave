@@ -106,6 +106,25 @@ describe('the reader in fullscreen', () => {
         expect(styleOf(cyberpunk, '.app__main:fullscreen')).toEqual({ background: 'var(--bg)' });
     });
 
+    it('hides the cursor across the fullscreen area and all descendants when the reader is idle and no modal is open', () => {
+        expect(styleOf(cyberpunk, ".app__main:fullscreen:has(> .reader[data-cursor-hidden='true']):not(:has(> .modal-backdrop))")).toEqual({ cursor: 'none' });
+        expect(styleOf(cyberpunk, ".app__main:fullscreen:has(> .reader[data-cursor-hidden='true']):not(:has(> .modal-backdrop)) *")).toEqual({ cursor: 'none' });
+    });
+
+    it('has no !important cursor declaration in any theme stylesheet', () => {
+        const stylesheets = ['cyberpunk.css', 'themes.css', 'responsive.css', 'console.css', 'bp-shell.css', 'bp-home.css', 'bp-library.css', 'bp-downloads.css', 'bp-fun.css'];
+        const importantCursor: string[] = [];
+        stylesheets.forEach((name) => {
+            readStylesheet(name).rules.forEach((rule) => {
+                const cursor = rule.declarations['cursor'];
+                if (cursor !== undefined && cursor.includes('!important')) {
+                    importantCursor.push(`${name}: ${rule.selector}`);
+                }
+            });
+        });
+        expect(importantCursor).toEqual([]);
+    });
+
     describe('on a screen standing up', () => {
         const PORTRAIT = '@media (orientation: portrait)';
 
