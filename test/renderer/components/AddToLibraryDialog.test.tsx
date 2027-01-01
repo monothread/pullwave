@@ -189,29 +189,68 @@ describe('AddToLibraryDialog', () => {
     });
 
     describe('an order typed by hand that the series uses', () => {
-        it('is not allowed: the window says so, with the next order, and the anime cannot be confirmed', async () => {
+        it('warns that existing orders will shift up by 1 and still allows confirming', async () => {
             const user = userEvent.setup();
-            const { dialog, onConfirm } = setup({ series: 'Frieren', season: 2 });
+            const { dialog, onConfirm, onClose } = setup({ series: 'Frieren', season: 2 });
 
             await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
             await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '3');
 
-            expect(dialog.getByRole('alert')).toHaveTextContent('Order 3 is already used by another anime of the series. Use 4, the next one.');
-            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+            expect(dialog.getByRole('status')).toHaveTextContent('Order 3 is already used. Existing orders from 3 upward will move up by 1.');
+            expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
             await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
-            expect(onConfirm).not.toHaveBeenCalled();
+            expect(onConfirm).toHaveBeenCalledWith({ series: 'Frieren', season: 3, seasonName: '' });
+            expect(onClose).toHaveBeenCalledTimes(1);
         });
 
-        it('is allowed again once the order is changed', async () => {
+        it('clears the shift notice once a free order is chosen', async () => {
             const user = userEvent.setup();
             const { dialog } = setup({ series: 'Frieren', season: 2 });
             await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
             await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '1');
-            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+            expect(dialog.getByRole('status')).toHaveTextContent('Order 1 is already used. Existing orders from 1 upward will move up by 1.');
 
             await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
             await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '4');
 
+            expect(dialog.queryByRole('status')).not.toBeInTheDocument();
+            expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
+        });
+
+        it('allows shifting 98 to 99 without overflow and blocks shifting when 99 is already at or after target', async () => {
+            const user = userEvent.setup();
+            let used: number[] = [98];
+            const usedOrders = vi.fn((): readonly number[] => {
+                return used;
+            });
+            const onConfirm = vi.fn(async (): Promise<boolean> => {
+                return true;
+            });
+            const onClose = vi.fn();
+            render(<AddToLibraryDialog initial={{ series: 'Full', season: 1 }} suggestions={['Full']} usedOrders={usedOrders} onConfirm={onConfirm} onClose={onClose} />);
+            const dialog = within(screen.getByRole('dialog', { name: 'Add to the library' }));
+            await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
+            await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '98');
+            expect(dialog.getByRole('status')).toHaveTextContent('Order 98 is already used. Existing orders from 98 upward will move up by 1.');
+            expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
+
+            used = [1, 2, 99];
+            await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
+            await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '2');
+
+            expect(dialog.getByRole('alert')).toHaveTextContent('Cannot shift orders because one would exceed 99.');
+            expect(dialog.queryByRole('status')).not.toBeInTheDocument();
+            expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+            await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
+            expect(onConfirm).not.toHaveBeenCalled();
+            expect(onClose).not.toHaveBeenCalled();
+            expect(celebrateMock).not.toHaveBeenCalled();
+
+            await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
+            await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '3');
             expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
             expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
         });

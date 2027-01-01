@@ -20,6 +20,7 @@ import type {
 } from '@shared/anime';
 import { ANIME_AUTO_RETRY_INTERVAL_MS, ANIME_AUTO_RETRY_MAX_ATTEMPTS, ANIME_JOIN_STEP, isSiteClosed, isUnavailableSource, NOT_MATCHED_ERROR } from '@shared/anime';
 import { CONCURRENT_DOWNLOADS } from '@shared/constants';
+import { sameSeries } from '@shared/series';
 import type { DownloadPart, Settings } from '@shared/types';
 import type { AnimeDb, EpisodeAutoRetryRecord } from './animeDb';
 import {
@@ -29,6 +30,7 @@ import {
     animeFolderOf,
     episodeDownloadDirectory,
     episodeFolderOf,
+    pathKey,
     seasonDownloadDirectory
 } from './animeFiles';
 import type { AniDownloadHandle, AniDownloadOptions } from './aniCliService';
@@ -57,6 +59,7 @@ export interface AnimeQueueDependencies {
     onJobsUpdate?: (jobs: AnimeJob[]) => void;
     onLibraryChanged: () => void;
     onLibraryEntryChanged: (animeId: number) => void;
+    onSeriesShifted?: (animeIds: number[]) => void;
     onHeldChange?: (held: boolean) => void;
     removeDirectory?: (path: string) => void;
     removeFile?: (path: string) => void;
@@ -104,6 +107,8 @@ export const TOO_MANY_WAIT_MS = 60_000;
 export const AUTO_RETRY_BUSY_WAIT_MS = 60_000;
 const LOCAL_PROBLEM = new RegExp(`${NO_SPACE_ERROR.source}|permission denied|read-only file system|input\\/output error|\\beio\\b|\\benodev\\b|no such device|device not configured`, 'i');
 const FINAL_ERRORS: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>(['BLOCKED', 'HELPER_MISSING', 'HELPER_FAILED', 'NO_RESULTS', 'NOT_MATCHED', 'NO_SOURCES', 'NO_SERVERS', 'EPISODE_NOT_RELEASED', 'INVALID_SELECTION', 'BINARY_MISSING']);
+
+class SeasonOverflowError extends Error {}
 
 function isNoSpaceError(error: AniError): boolean {
     return isNoSpaceMessage(error.raw);
@@ -162,44 +167,82 @@ export class AnimeDownloadQueue {
     }
 
     enqueue(request: AnimeDownloadRequest): LibraryAnime | null {
-        const { anime, episodesToQueue } = this.deps.db.transaction(() => {
-            const saved = this.deps.db.upsertAnime({ title: request.title, query: request.query, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: this.deps.sourceProvider?.() ?? null });
-            if (request.series && request.season) {
-                this.deps.db.setSeries(saved.id, request.series, request.season, request.seasonName === undefined ? saved.seasonName : request.seasonName);
-            }
-            const toQueue: AnimeEpisodeRecord[] = [];
-            request.episodes.forEach((number) => {
-                const episode = this.deps.db.ensureEpisode(saved.id, number);
-                if (episode.status !== 'done' && !this.isActiveJob(episode.id)) {
-                    this.deps.db.clearAutoRetrySchedule(episode.id);
-                    toQueue.push(episode);
+        let refreshIds: number[] = [];
+        let outcome: { anime: AnimeRecord; episodesToQueue: AnimeEpisodeRecord[] };
+        try {
+            outcome = this.deps.db.transaction(() => {
+                const saved = this.deps.db.upsertAnime({ title: request.title, query: request.query, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: this.deps.sourceProvider?.() ?? null });
+                if (request.series && request.season) {
+                    const sameExistingSeries = saved.series !== null && sameSeries(saved.series, request.series);
+                    const nextSeasonName =
+                        request.seasonName !== undefined ? request.seasonName : sameExistingSeries ? saved.seasonName : null;
+                    const placed = this.deps.db.placeSeries(saved.id, request.series, request.season, nextSeasonName);
+                    if (!placed.ok) {
+                        throw new SeasonOverflowError();
+                    }
+                    const changedSelf =
+                        !sameExistingSeries || saved.season !== request.season || saved.seasonName !== nextSeasonName;
+                    refreshIds = changedSelf ? [saved.id, ...placed.shiftedIds] : placed.shiftedIds;
                 }
+                const toQueue: AnimeEpisodeRecord[] = [];
+                request.episodes.forEach((number) => {
+                    const episode = this.deps.db.ensureEpisode(saved.id, number);
+                    if (episode.status !== 'done' && !this.isActiveJob(episode.id)) {
+                        this.deps.db.clearAutoRetrySchedule(episode.id);
+                        toQueue.push(episode);
+                    }
+                });
+                return { anime: saved, episodesToQueue: toQueue };
             });
-            return { anime: saved, episodesToQueue: toQueue };
-        });
-        const queued = episodesToQueue.map((episode) => {
-            return this.registerQueuedJob(anime, episode);
+        } catch (error) {
+            if (error instanceof SeasonOverflowError) {
+                return null;
+            }
+            throw error;
+        }
+        if (refreshIds.length > 0) {
+            this.deps.onSeriesShifted?.(refreshIds);
+        }
+        const queued = outcome.episodesToQueue.map((episode) => {
+            return this.registerQueuedJob(outcome.anime, episode);
         });
         this.emitJobs(queued);
         this.deps.onLibraryChanged();
         this.pump();
-        return this.deps.db.getLibraryAnime(anime.id);
+        return this.deps.db.getLibraryAnime(outcome.anime.id);
     }
 
     addToLibrary(request: AnimeAddRequest): AnimeAddResponse {
-        const known = this.deps.db.findAnime(request.title, request.sourceId, this.deps.sourceProvider?.() ?? null);
-        const joins = known === null && request.series !== null && request.season !== null;
-        if (joins && this.deps.db.seasonTaken(request.series as string, request.season as number, 0)) {
-            return { ok: false, reason: 'season-taken', suggested: this.deps.db.firstFreeSeason(request.series as string) };
-        }
-        const anime = this.deps.db.transaction(() => {
-            const saved = this.deps.db.upsertAnime({ title: request.title, query: request.query, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: this.deps.sourceProvider?.() ?? null });
-            if (joins) {
-                this.deps.db.setSeries(saved.id, request.series, request.season, request.seasonName);
+        let shiftedIds: number[] = [];
+        let anime: AnimeRecord;
+        try {
+            anime = this.deps.db.transaction(() => {
+                const provider = this.deps.sourceProvider?.() ?? null;
+                const known = this.deps.db.findAnimeForUpsert({ title: request.title, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: provider });
+                const joins = known === null && request.series !== null && request.season !== null;
+                if (joins && !this.deps.db.canPlaceSeries(request.series as string, request.season as number, 0)) {
+                    throw new SeasonOverflowError();
+                }
+                const saved = this.deps.db.upsertAnime({ title: request.title, query: request.query, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: provider });
+                if (joins) {
+                    const placed = this.deps.db.placeSeries(saved.id, request.series, request.season, request.seasonName);
+                    if (!placed.ok) {
+                        throw new SeasonOverflowError();
+                    }
+                    shiftedIds = placed.shiftedIds;
+                }
+                this.deps.db.registerEpisodes(saved.id, request.episodes);
+                return saved;
+            });
+        } catch (error) {
+            if (error instanceof SeasonOverflowError) {
+                return { ok: false, reason: 'season-overflow' };
             }
-            this.deps.db.registerEpisodes(saved.id, request.episodes);
-            return saved;
-        });
+            throw error;
+        }
+        if (shiftedIds.length > 0) {
+            this.deps.onSeriesShifted?.(shiftedIds);
+        }
         this.deps.onLibraryChanged();
         return { ok: true, anime: this.deps.db.getLibraryAnime(anime.id) as LibraryAnime };
     }
@@ -1293,10 +1336,51 @@ export class AnimeDownloadQueue {
         };
     }
 
+    private foldersOfOtherAnime(animeId: number, platform: NodeJS.Platform): Set<string> {
+        const folders = new Set<string>();
+        this.deps.db.list().forEach((other) => {
+            if (other.id === animeId) {
+                return;
+            }
+            other.episodes.forEach((episode) => {
+                if (episode.status === 'done' && episode.filePath !== null) {
+                    folders.add(pathKey(animeFolderOf(episode.filePath, episode.number, platform), platform));
+                }
+            });
+        });
+        this.pendingReplacements.forEach((replacement) => {
+            if (replacement.animeId !== animeId) {
+                folders.add(pathKey(animeFolderOf(replacement.filePath, replacement.episodeNumber, platform), platform));
+            }
+        });
+        this.downloadDirs.forEach((dir, episodeId) => {
+            const job = this.jobs.get(episodeId);
+            if (job !== undefined && job.animeId !== animeId) {
+                folders.add(pathKey((platform === 'win32' ? win32 : posix).dirname(dir), platform));
+            }
+        });
+        return folders;
+    }
+
+    private freeSeriesDirectory(anime: AnimeRecord, baseDirectory: string, series: string, season: number, platform: NodeJS.Platform): string {
+        const preferred = seasonDownloadDirectory(baseDirectory, series, season, anime.title, platform);
+        const taken = this.foldersOfOtherAnime(anime.id, platform);
+        if (!taken.has(pathKey(preferred, platform))) {
+            return preferred;
+        }
+        for (let slot = 1; slot <= taken.size + 1; slot += 1) {
+            const candidate = seasonDownloadDirectory(baseDirectory, series, slot, anime.title, platform);
+            if (!taken.has(pathKey(candidate, platform))) {
+                return candidate;
+            }
+        }
+        return seasonDownloadDirectory(baseDirectory, series, taken.size + 2, anime.title, platform);
+    }
+
     private newAnimeDirectory(anime: AnimeRecord, settings: Settings, platform: NodeJS.Platform): string {
         const baseDirectory = this.deps.baseDirectory?.() ?? animeBaseDirectory(settings, this.deps.defaultDownloadDir, platform);
         if (anime.series !== null && anime.season !== null) {
-            return seasonDownloadDirectory(baseDirectory, anime.series, anime.season, anime.title, platform);
+            return this.freeSeriesDirectory(anime, baseDirectory, anime.series, anime.season, platform);
         }
         return animeDownloadDirectory(baseDirectory, anime.title, platform);
     }

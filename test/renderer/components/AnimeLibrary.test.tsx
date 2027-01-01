@@ -662,16 +662,67 @@ describe('AnimeLibrary', () => {
             ).toEqual(['SAVE', 'CANCEL']);
         });
 
-        it('says why the order was refused, with the one it could take, and keeps the editor open', async () => {
+        it('shows a shift notice when editing to an order used by another season, excludes its own order, and keeps SAVE enabled', async () => {
             const user = userEvent.setup();
             const setSeries = vi.fn(async () => {
-                return { ok: false as const, reason: 'season-taken' as const, suggested: 3 };
+                return { ok: true as const };
+            });
+            useAnimeStore.setState({ library: SERIES_LIBRARY, setSeries });
+            render(<AnimeLibrary />);
+            const editor = await openSeasonEditor(user, 2);
+            expect(within(editor).queryByRole('status')).not.toBeInTheDocument();
+            expect(within(editor).queryByRole('alert')).not.toBeInTheDocument();
+            await user.clear(within(editor).getByRole('spinbutton', { name: 'Order' }));
+            await user.type(within(editor).getByRole('spinbutton', { name: 'Order' }), '1');
+            expect(within(editor).getByRole('status')).toHaveTextContent('Order 1 is already used. Existing orders from 1 upward will move up by 1.');
+            expect(within(editor).queryByRole('alert')).not.toBeInTheDocument();
+            expect(within(editor).getByRole('button', { name: 'SAVE' })).toBeEnabled();
+            await user.clear(within(editor).getByRole('spinbutton', { name: 'Order' }));
+            await user.type(within(editor).getByRole('spinbutton', { name: 'Order' }), '2');
+            expect(within(editor).queryByRole('status')).not.toBeInTheDocument();
+            await user.clear(within(editor).getByRole('spinbutton', { name: 'Order' }));
+            await user.type(within(editor).getByRole('spinbutton', { name: 'Order' }), '1');
+            await user.click(within(editor).getByRole('button', { name: 'SAVE' }));
+            expect(setSeries).toHaveBeenCalledWith(40, 'Frieren', 1, null);
+            expect(screen.queryByRole('group', { name: /^EDIT SEASON: / })).not.toBeInTheDocument();
+        });
+
+        it('blocks SAVE client-side when shifting would push a season past 99 and clears stale alerts on edit', async () => {
+            const user = userEvent.setup();
+            const setSeries = vi.fn();
+            const fullLibrary = [
+                ...SERIES_LIBRARY,
+                makeAnime([makeEpisode({ id: 99 })], { id: 99, title: 'Frieren Final', series: 'Frieren', season: 99 })
+            ];
+            useAnimeStore.setState({ library: fullLibrary, setSeries });
+            render(<AnimeLibrary />);
+            const editor = await openSeasonEditor(user, 2);
+            await user.clear(within(editor).getByRole('spinbutton', { name: 'Order' }));
+            await user.type(within(editor).getByRole('spinbutton', { name: 'Order' }), '100');
+            await user.click(within(editor).getByRole('button', { name: 'SAVE' }));
+            expect(within(editor).getByRole('alert')).toHaveTextContent('Give an order from 1 to 99 and a name of up to 60 characters.');
+
+            await user.clear(within(editor).getByRole('spinbutton', { name: 'Order' }));
+            await user.type(within(editor).getByRole('spinbutton', { name: 'Order' }), '1');
+            expect(within(editor).getAllByRole('alert')).toHaveLength(1);
+            expect(within(editor).getByRole('alert')).toHaveTextContent('Cannot shift orders because one would exceed 99.');
+            expect(within(editor).queryByRole('status')).not.toBeInTheDocument();
+            expect(within(editor).getByRole('button', { name: 'SAVE' })).toBeDisabled();
+            expect(setSeries).not.toHaveBeenCalled();
+        });
+
+        it('says why the order was refused when shifting would overflow, and keeps the editor open', async () => {
+            const user = userEvent.setup();
+            const setSeries = vi.fn(async () => {
+                return { ok: false as const, reason: 'season-overflow' as const };
             });
             useAnimeStore.setState({ library: SERIES_LIBRARY, setSeries });
             render(<AnimeLibrary />);
             const editor = await openSeasonEditor(user, 2);
             await user.click(within(editor).getByRole('button', { name: 'SAVE' }));
-            expect(screen.getByRole('alert')).toHaveTextContent('Order 2 is already used by another anime of the series. Use 3, the next one.');
+            expect(setSeries).toHaveBeenCalledWith(40, 'Frieren', 2, null);
+            expect(screen.getByRole('alert')).toHaveTextContent('Cannot shift orders because one would exceed 99.');
+            expect(within(editor).getByRole('button', { name: 'SAVE' })).toBeEnabled();
             expect(screen.getByRole('group', { name: 'EDIT SEASON: Frieren Season 2' })).toBeInTheDocument();
         });
 

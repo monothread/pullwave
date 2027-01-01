@@ -1063,8 +1063,9 @@ describe('AnimeDetail', () => {
                 makeAnime([], { id: 3, title: 'Bleach', series: 'Bleach', season: 7 })
             ];
 
-            it('is not allowed: the window says so, with the next order, and the anime cannot be confirmed', async () => {
+            it('warns that existing orders will shift up by 1 and still allows confirming', async () => {
                 const user = userEvent.setup();
+                mock.api.addAnimeToLibrary.mockResolvedValue({ ok: true, anime: makeAnime([makeEpisode({ id: 1, status: 'idle' })], { title: 'Cyberpunk: Edgerunners', series: 'Frieren', season: 3 }) });
                 open(['1']);
                 useAnimeStore.setState({ library: IN_SERIES });
                 render(<AnimeSearch />);
@@ -1074,13 +1075,22 @@ describe('AnimeDetail', () => {
                 await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
                 await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '3');
 
-                expect(dialog.getByRole('alert')).toHaveTextContent('Order 3 is already used by another anime of the series. Use 4, the next one.');
-                expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+                expect(dialog.getByRole('status')).toHaveTextContent('Order 3 is already used. Existing orders from 3 upward will move up by 1.');
+                expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+                expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
                 await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
-                expect(mock.api.addAnimeToLibrary).not.toHaveBeenCalled();
+                expect(mock.api.addAnimeToLibrary).toHaveBeenCalledWith({
+                    title: 'Cyberpunk: Edgerunners',
+                    query: 'cyberpunk',
+                    index: 1,
+                    episodes: ['1'],
+                    series: 'FRIEREN',
+                    season: 3,
+                    seasonName: null
+                });
             });
 
-            it('is allowed again once another order is chosen', async () => {
+            it('clears the shift notice once a free order is chosen', async () => {
                 const user = userEvent.setup();
                 mock.api.addAnimeToLibrary.mockResolvedValue({ ok: true, anime: makeAnime([makeEpisode({ id: 1, status: 'idle' })], { title: 'Cyberpunk: Edgerunners', series: 'Frieren', season: 4 }) });
                 open(['1']);
@@ -1091,11 +1101,13 @@ describe('AnimeDetail', () => {
                 await user.type(dialog.getByRole('textbox', { name: 'Series' }), 'Frieren');
                 await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
                 await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '1');
-                expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+                expect(dialog.getByRole('status')).toHaveTextContent('Order 1 is already used. Existing orders from 1 upward will move up by 1.');
+                expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
 
                 await user.clear(dialog.getByRole('spinbutton', { name: 'Order' }));
                 await user.type(dialog.getByRole('spinbutton', { name: 'Order' }), '4');
 
+                expect(dialog.queryByRole('status')).not.toBeInTheDocument();
                 expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
                 expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
                 await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
@@ -1240,14 +1252,24 @@ describe('AnimeDetail', () => {
             expect(screen.getByRole('dialog')).toBeInTheDocument();
         });
 
-        it('says which order the series could take when the one that was typed is already used, adds nothing and keeps the window open to change it', async () => {
+        it('says why shifting failed when it would exceed 99, adds nothing and keeps the window open to change it', async () => {
             const user = userEvent.setup();
-            mock.api.addAnimeToLibrary.mockResolvedValue({ ok: false, reason: 'season-taken', suggested: 4 });
+            mock.api.addAnimeToLibrary.mockResolvedValue({ ok: false, reason: 'season-overflow' });
             open(['1']);
             render(<AnimeSearch />);
             const dialog = await openDialog(user);
             await user.click(dialog.getByRole('button', { name: 'CONFIRM' }));
-            expect(useAppStore.getState().notice).toEqual({ kind: 'error', message: 'Order 1 is already used by another anime of the series. Use 4, the next one.' });
+            expect(mock.api.addAnimeToLibrary).toHaveBeenCalledWith({
+                title: 'Cyberpunk: Edgerunners',
+                query: 'cyberpunk',
+                index: 1,
+                episodes: ['1'],
+                series: 'Cyberpunk: Edgerunners',
+                season: 1,
+                seasonName: null
+            });
+            expect(useAppStore.getState().notice).toEqual({ kind: 'error', message: 'Cannot shift orders because one would exceed 99.' });
+            expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
             expect(screen.getByRole('dialog')).toBeInTheDocument();
             expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
             expect(useAnimeStore.getState().library).toEqual([]);

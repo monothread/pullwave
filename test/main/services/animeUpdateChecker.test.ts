@@ -6,6 +6,7 @@ import {
     AnimeUpdateChecker,
     BACKOFF_LIMIT_MS,
     CHECK_INTERVAL_MS,
+    FINISHED_GRACE_MS,
     FIRST_CHECK_DELAY_MS,
     type AnimeUpdateCheckerDependencies
 } from '@main/services/animeUpdateChecker';
@@ -49,9 +50,9 @@ interface Setup {
     addAnime: (title: string, query: string, searchIndex: number) => number;
 }
 
-function setup(overrides: Partial<AnimeUpdateCheckerDependencies> = {}): Setup {
+function setup(overrides: Partial<AnimeUpdateCheckerDependencies> = {}, clock: { now: number } = { now: NOW }): Setup {
     const db = new AnimeDb(':memory:', () => {
-        return NOW;
+        return clock.now;
     });
     const results: Record<string, AnimeSearchResult[]> = {};
     const lists: Record<string, string[]> = {};
@@ -2054,6 +2055,205 @@ describe('AnimeUpdateChecker the anime whose releases are over', () => {
             [{ running: true, origin: 'auto', done: 1, total: 2, current: 'One Piece' }],
             [IDLE]
         ]);
+    });
+
+    describe('the grace window after an ongoing anime ends', () => {
+        it('keeps checking an anime that transitioned from ongoing to finished until the grace window expires', async () => {
+            const clock = { now: NOW };
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                }
+            }, clock);
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Seitokai', 'seitokai', 1, ['11'], ['11', '12']);
+            context.db.saveAiring(id, 191656, 'ongoing');
+            clock.now = NOW + 1000;
+            context.db.saveAiring(id, 191656, 'finished');
+            context.resolveStream.mockResolvedValueOnce(failed(NO_SOURCES));
+
+            const first = await context.checker.checkNow('auto');
+            expect(first).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.search.mock.calls).toEqual([['seitokai', 1]]);
+            expect(context.episodes.mock.calls).toEqual([['seitokai', 1, undefined]]);
+            expect(context.resolveStream.mock.calls).toEqual([[{ query: 'seitokai', index: 1, episode: '12' }]]);
+            expect(context.db.getEpisodeByNumber(id, '12')).toBeNull();
+            expect(context.download).not.toHaveBeenCalled();
+
+            clock.now = NOW + 1000 + FINISHED_GRACE_MS - 1;
+            const second = await context.checker.checkNow('auto');
+            expect(second).toEqual({ ok: true, count: 1, titles: ['Seitokai'], failed: 0, skipped: 0 });
+            expect(context.search).toHaveBeenCalledTimes(2);
+            expect(context.download).toHaveBeenCalledTimes(1);
+            expect(context.download).toHaveBeenCalledWith(id, ['12']);
+            expect(context.onNewEpisodes).toHaveBeenCalledWith({ count: 1, titles: ['Seitokai'] });
+            expect(context.onLibraryChanged).toHaveBeenCalledTimes(1);
+
+            clock.now = NOW + 1000 + FINISHED_GRACE_MS;
+            const third = await context.checker.checkNow('auto');
+            expect(third).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.search).toHaveBeenCalledTimes(2);
+        });
+
+        it('checks an anime in the same run when beforeCheck transitions it from ongoing to finished', async () => {
+            const clock = { now: NOW };
+            const order: string[] = [];
+            const holder: { db?: AnimeDb; animeId?: number } = {};
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                },
+                beforeCheck: async () => {
+                    order.push('before');
+                    if (holder.db !== undefined && holder.animeId !== undefined) {
+                        holder.db.saveAiring(holder.animeId, 20, 'finished');
+                    }
+                }
+            }, clock);
+            const id = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2']);
+            holder.db = context.db;
+            holder.animeId = id;
+            context.db.saveAiring(id, 20, 'ongoing');
+            context.search.mockImplementation(async (query) => {
+                order.push(`search ${query}`);
+                return done([{ index: 2, title: 'Bleach' }]);
+            });
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(order).toEqual(['before', 'search bleach']);
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 0, skipped: 0 });
+            expect(context.db.getAnime(id)?.airing).toEqual({ status: 'finished', override: null, complete: true });
+            expect(context.db.airingFinishedTimes()).toEqual(new Map([[id, NOW]]));
+        });
+
+        it('stops checking during the grace window when the user marks the anime complete', async () => {
+            const clock = { now: NOW };
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                }
+            }, clock);
+            const id = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2']);
+            context.db.saveAiring(id, 20, 'ongoing');
+            context.db.saveAiring(id, 20, 'finished');
+            context.db.setAiringOverride(id, 'complete');
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(context.db.airingFinishedTimes()).toEqual(new Map([[id, NOW]]));
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.search).not.toHaveBeenCalled();
+        });
+
+        it('continues checking after the grace window expires when the user marks the anime ongoing', async () => {
+            const clock = { now: NOW };
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                }
+            }, clock);
+            context.flags.autoDownload = true;
+            const id = readOnce(context, 'Bleach', 'bleach', 2, ['1'], ['1', '2']);
+            context.db.saveAiring(id, 20, 'ongoing');
+            context.db.saveAiring(id, 20, 'finished');
+            context.db.setAiringOverride(id, 'ongoing');
+            clock.now = NOW + FINISHED_GRACE_MS;
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(context.db.airingFinishedTimes()).toEqual(new Map([[id, NOW]]));
+            expect(response).toEqual({ ok: true, count: 1, titles: ['Bleach'], failed: 0, skipped: 0 });
+            expect(context.search.mock.calls).toEqual([['bleach', 2]]);
+            expect(context.download).toHaveBeenCalledWith(id, ['2']);
+        });
+
+        it('skips an anime that was already finished when first matched even inside the first 7 days', async () => {
+            const clock = { now: NOW };
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                }
+            }, clock);
+            const id = readOnce(context, 'Kill la Kill', 'kill la kill', 1, ['24'], ['24', '25']);
+            context.db.saveAiring(id, 18679, 'finished');
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(context.db.airingFinishedTimes()).toEqual(new Map());
+            expect(response).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.search).not.toHaveBeenCalled();
+        });
+
+        it('applies the grace window per anime in a mixed library, reports progress only for checked anime, and updates lastCheck', async () => {
+            const clock = { now: NOW };
+            const onProgress = vi.fn<(state: AnimeCheckState) => void>();
+            const writes: number[] = [];
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                },
+                onProgress,
+                lastCheck: {
+                    read: () => {
+                        return null;
+                    },
+                    write: (time) => {
+                        writes.push(time);
+                    }
+                }
+            }, clock);
+            const preFinished = readOnce(context, 'Pre Finished', 'pre', 1, ['1'], ['1', '2']);
+            const expired = readOnce(context, 'Expired', 'expired', 1, ['1'], ['1', '2']);
+            const overridden = readOnce(context, 'Overridden', 'overridden', 1, ['1'], ['1', '2']);
+            const inGrace = readOnce(context, 'In Grace', 'grace', 1, ['1'], ['1', '2']);
+            const ongoing = readOnce(context, 'Ongoing', 'ongoing', 1, ['1'], ['1', '2']);
+            context.db.saveAiring(preFinished, 1, 'finished');
+            context.db.saveAiring(expired, 2, 'ongoing');
+            context.db.saveAiring(expired, 2, 'finished');
+            context.db.saveAiring(ongoing, 5, 'ongoing');
+            clock.now = NOW + FINISHED_GRACE_MS;
+            context.db.saveAiring(inGrace, 4, 'ongoing');
+            context.db.saveAiring(inGrace, 4, 'finished');
+            context.db.saveAiring(overridden, 3, 'ongoing');
+            context.db.saveAiring(overridden, 3, 'finished');
+            context.db.setAiringOverride(overridden, 'complete');
+
+            const response = await context.checker.checkNow('auto');
+
+            expect(response).toEqual({ ok: true, count: 2, titles: ['In Grace', 'Ongoing'], failed: 0, skipped: 0 });
+            expect(context.search.mock.calls).toEqual([
+                ['grace', 1],
+                ['ongoing', 1]
+            ]);
+            expect(onProgress.mock.calls).toEqual([
+                [{ running: true, origin: 'auto', done: 0, total: 2, current: 'In Grace' }],
+                [{ running: true, origin: 'auto', done: 1, total: 2, current: 'Ongoing' }],
+                [IDLE]
+            ]);
+            expect(writes).toEqual([NOW + FINISHED_GRACE_MS]);
+        });
+
+        it('applies the same grace window for manual checkNow runs and bounds backward clock skew', async () => {
+            const clock = { now: NOW };
+            const context = setup({
+                now: () => {
+                    return clock.now;
+                }
+            }, clock);
+            const id = readOnce(context, 'Seitokai', 'seitokai', 1, ['11'], ['11', '12']);
+            context.db.saveAiring(id, 191656, 'ongoing');
+            context.db.saveAiring(id, 191656, 'finished');
+
+            clock.now = NOW - 10_000;
+            const smallSkew = await context.checker.checkNow('manual');
+            expect(smallSkew).toEqual({ ok: true, count: 1, titles: ['Seitokai'], failed: 0, skipped: 0 });
+
+            clock.now = NOW - FINISHED_GRACE_MS;
+            const largeSkew = await context.checker.checkNow('manual');
+            expect(largeSkew).toEqual({ ok: true, count: 0, titles: [], failed: 0, skipped: 0 });
+            expect(context.search).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('what is known about them, brought up to date before each check', () => {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { celebrateLibraryAdd } from '../fx/libraryAdd';
 import { useTranslator } from '../i18n/useTranslator';
-import { nextFreeOrder, orderFor } from './animeText';
+import { orderFor } from './animeText';
 import { SeriesFields } from './SeriesFields';
-import type { SeriesChoice } from '@shared/series';
+import { isValidSeason, MAX_SEASON, willShiftSeasons, type SeriesChoice } from '@shared/series';
 
 const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled])';
 
@@ -28,8 +28,8 @@ export function AddToLibraryDialog({ initial, suggestions, usedOrders, onConfirm
     const [busy, setBusy] = useState(false);
     const dialogRef = useRef<HTMLDivElement>(null);
     const used = usedIn(series);
-    const taken = used.includes(season);
-    const suggestedOrder = nextFreeOrder(used);
+    const invalidOrder = series.trim().length > 0 && !isValidSeason(season);
+    const { shifts, overflow } = willShiftSeasons(used, season);
 
     useEffect(() => {
         const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -45,7 +45,7 @@ export function AddToLibraryDialog({ initial, suggestions, usedOrders, onConfirm
     }
 
     async function confirm(): Promise<void> {
-        if (taken) {
+        if (overflow) {
             return;
         }
         setBusy(true);
@@ -106,9 +106,19 @@ export function AddToLibraryDialog({ initial, suggestions, usedOrders, onConfirm
                     onSeasonChange={setSeason}
                     onSeasonNameChange={setSeasonName}
                 />
-                {taken && (
+                {invalidOrder && (
                     <p className="field__warning" role="alert">
-                        {t('anime.series.error.taken', { order: season, suggested: suggestedOrder })}
+                        {t('anime.season.error.invalid')}
+                    </p>
+                )}
+                {overflow && (
+                    <p className="field__warning" role="alert">
+                        {t('anime.series.error.overflow', { max: MAX_SEASON })}
+                    </p>
+                )}
+                {shifts && !overflow && (
+                    <p className="field__hint" role="status">
+                        {t('anime.series.notice.shift', { order: season })}
                     </p>
                 )}
                 <div className="modal__actions">
@@ -118,7 +128,7 @@ export function AddToLibraryDialog({ initial, suggestions, usedOrders, onConfirm
                     <button
                         type="button"
                         className="btn btn--small btn--primary"
-                        disabled={busy || taken}
+                        disabled={busy || overflow}
                         onClick={() => {
                             void confirm();
                         }}

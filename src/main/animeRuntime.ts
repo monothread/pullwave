@@ -279,6 +279,25 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         return probeAniCli(probeService, onStep);
     };
     let migrating = false;
+    const refreshMetadata = (episodeId: number): void => {
+        if (isEpisodeOffline(episodeId)) {
+            return;
+        }
+        const episode = db.getEpisode(episodeId);
+        if (episode?.filePath !== null && episode?.filePath !== undefined && isOfflinePath(episode.filePath)) {
+            return;
+        }
+        refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
+    };
+    const refreshSeriesMetadata = (animeIds: readonly number[]): void => {
+        animeIds.forEach((animeId) => {
+            db.getLibraryAnime(animeId)?.episodes.forEach((episode) => {
+                if (episode.status === 'done') {
+                    refreshMetadata(episode.id);
+                }
+            });
+        });
+    };
     const queue = new AnimeDownloadQueue({
         db,
         sourceProvider: currentProvider,
@@ -338,6 +357,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
         onLibraryEntryChanged: (animeId) => {
             options.send(IPC.eventAnimeLibraryEntry, animeId);
         },
+        onSeriesShifted: refreshSeriesMetadata,
         onHeldChange: (held) => {
             options.send(IPC.eventAnimeQueueHeld, held);
         },
@@ -691,16 +711,7 @@ export function createAnimeRuntime(options: AnimeRuntimeOptions): AnimeRuntime |
             fileExists: (path) => {
                 return fileSize(path) !== null;
             },
-            refreshMetadata: (episodeId) => {
-                if (isEpisodeOffline(episodeId)) {
-                    return;
-                }
-                const episode = db.getEpisode(episodeId);
-                if (episode?.filePath !== null && episode?.filePath !== undefined && isOfflinePath(episode.filePath)) {
-                    return;
-                }
-                refreshEpisodeMetadata(db, episodeId, options.subtitleFiles ?? defaultSubtitleFileSystem, options.platform);
-            },
+            refreshMetadata,
             checkAudio: async () => {
                 if (checkingAudio) {
                     return { ok: false, reason: 'busy' };

@@ -1980,6 +1980,25 @@ describe('createAnimeRuntime', () => {
             runtime?.handlers.refreshMetadata(episode.id);
             expect(JSON.parse(readFileSync(join(folder, 'pullwave.json'), 'utf-8'))).toMatchObject({ title: 'Naruto', searchIndex: 1, number: '1' });
         });
+
+        it('refreshes sidecar metadata for done episodes of shifted anime and skips non-done episodes', () => {
+            const { root, options: given } = options();
+            const runtime = open(given);
+            const db = runtime?.db as AnimeDb;
+            const folder = join(root, 'Frieren', 'Season 1', 'Episode 1');
+            mkdirSync(folder, { recursive: true });
+            const video = join(folder, 'Frieren Episode 1.mp4');
+            writeFileSync(video, 'x');
+            const first = db.upsertAnime({ title: 'Frieren', query: 'frieren', searchIndex: 1 });
+            db.setSeries(first.id, 'Frieren', 1);
+            const doneEpisode = db.ensureEpisode(first.id, '1');
+            db.markDone(doneEpisode.id, video, 1);
+            db.registerEpisodes(first.id, ['2']);
+
+            const added = runtime?.queue.addToLibrary({ title: 'Frieren OVA', query: 'frieren ova', index: 2, episodes: ['1'], series: 'Frieren', season: 1, seasonName: 'OVA' });
+            expect(added).toMatchObject({ ok: true, anime: { series: 'Frieren', season: 1, seasonName: 'OVA' } });
+            expect(JSON.parse(readFileSync(join(folder, 'pullwave.json'), 'utf-8'))).toMatchObject({ title: 'Frieren', series: 'Frieren', season: 2, number: '1' });
+        });
     });
 
     describe('checking the audio of the downloaded episodes', () => {

@@ -9,7 +9,7 @@ import { AnimeCover } from './AnimeCover';
 import { SeriesCover } from './SeriesCover';
 import { AnimeRemove } from './AnimeRemove';
 import { ConfirmButton } from './ConfirmButton';
-import { cleanSeasonName, cleanSeriesName, foldSeries, isValidSeason, MAX_SEASON, MAX_SEASON_NAME_LENGTH, sameSeries } from '@shared/series';
+import { cleanSeasonName, cleanSeriesName, foldSeries, isValidSeason, MAX_SEASON, MAX_SEASON_NAME_LENGTH, sameSeries, willShiftSeasons } from '@shared/series';
 import { NumberField, SelectField, TextField } from './fields';
 import { formatBytes, formatDuration } from './jobStatus';
 import { RowLink } from './RowLink';
@@ -220,13 +220,15 @@ function EpisodeRow({ anime, episode, t }: EpisodeRowProps) {
     );
 }
 
-function SeasonEditor({ anime, series, t, onClose }: { anime: LibraryAnime; series: string; t: Translator; onClose: () => void }) {
+function SeasonEditor({ anime, series, otherOrders, t, onClose }: { anime: LibraryAnime; series: string; otherOrders: readonly number[]; t: Translator; onClose: () => void }) {
     const setSeries = useAnimeStore((state) => {
         return state.setSeries;
     });
     const [season, setSeason] = useState(anime.season ?? 1);
     const [seasonName, setSeasonName] = useState(anime.seasonName ?? '');
     const [problem, setProblem] = useState<string | null>(null);
+    const { shifts, overflow } = willShiftSeasons(otherOrders, season);
+    const overflowMessage = t('anime.series.error.overflow', { max: MAX_SEASON });
 
     async function save(): Promise<void> {
         const name = cleanSeasonName(seasonName);
@@ -234,12 +236,16 @@ function SeasonEditor({ anime, series, t, onClose }: { anime: LibraryAnime; seri
             setProblem(t('anime.season.error.invalid'));
             return;
         }
+        if (overflow) {
+            setProblem(overflowMessage);
+            return;
+        }
         const response = await setSeries(anime.id, series, season, name);
         if (response.ok) {
             onClose();
             return;
         }
-        setProblem(response.reason === 'season-taken' ? t('anime.series.error.taken', { order: season, suggested: response.suggested }) : t('anime.season.error.invalid'));
+        setProblem(response.reason === 'season-overflow' ? overflowMessage : t('anime.season.error.invalid'));
     }
 
     return (
@@ -251,13 +257,33 @@ function SeasonEditor({ anime, series, t, onClose }: { anime: LibraryAnime; seri
                     placeholder={t('anime.season.namePlaceholder', { number: season })}
                     onChange={(value) => {
                         setSeasonName(value.slice(0, MAX_SEASON_NAME_LENGTH));
+                        setProblem(null);
                     }}
                 />
             </div>
             <div className="field-row series-fields">
-                <NumberField label={t('anime.season.label')} value={season} min={1} max={MAX_SEASON} onChange={setSeason} />
+                <NumberField
+                    label={t('anime.season.label')}
+                    value={season}
+                    min={1}
+                    max={MAX_SEASON}
+                    onChange={(value) => {
+                        setSeason(value);
+                        setProblem(null);
+                    }}
+                />
             </div>
-            {problem !== null && (
+            {overflow && (
+                <p className="field__warning" role="alert">
+                    {overflowMessage}
+                </p>
+            )}
+            {shifts && !overflow && (
+                <p className="field__hint" role="status">
+                    {t('anime.series.notice.shift', { order: season })}
+                </p>
+            )}
+            {problem !== null && !(overflow && problem === overflowMessage) && (
                 <p className="field__warning" role="alert">
                     {problem}
                 </p>
@@ -266,6 +292,7 @@ function SeasonEditor({ anime, series, t, onClose }: { anime: LibraryAnime; seri
                 <button
                     type="button"
                     className="btn btn--small btn--primary"
+                    disabled={overflow}
                     onClick={() => {
                         void save();
                     }}
@@ -433,7 +460,7 @@ function ContinueWatchingButton({ anime, t }: { anime: LibraryAnime; t: Translat
     );
 }
 
-function SeasonView({ anime, seriesName, t, onBack }: { anime: LibraryAnime; seriesName: string; t: Translator; onBack: () => void }) {
+function SeasonView({ anime, seriesName, otherOrders, t, onBack }: { anime: LibraryAnime; seriesName: string; otherOrders: readonly number[]; t: Translator; onBack: () => void }) {
     const removeAnime = useAnimeStore((state) => {
         return state.removeAnime;
     });
@@ -502,6 +529,7 @@ function SeasonView({ anime, seriesName, t, onBack }: { anime: LibraryAnime; ser
                     <SeasonEditor
                         anime={anime}
                         series={anime.series}
+                        otherOrders={otherOrders}
                         t={t}
                         onClose={() => {
                             setEditing(false);
@@ -670,10 +698,14 @@ function SeriesView({ group, t, onBack, onRenamed }: { group: LibraryGroup; t: T
         return downloadedCount(anime) > 0;
     });
     if (openSeason) {
+        const otherOrders = group.entries.flatMap((entry) => {
+            return entry.id !== openSeason.id && entry.season !== null ? [entry.season] : [];
+        });
         return (
             <SeasonView
                 anime={openSeason}
                 seriesName={name}
+                otherOrders={otherOrders}
                 t={t}
                 onBack={() => {
                     hideSeason();

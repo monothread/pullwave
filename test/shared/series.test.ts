@@ -1,4 +1,4 @@
-import { cleanSeasonName, cleanSeriesName, foldSeries, isValidSeason, MAX_SEASON, MAX_SEASON_NAME_LENGTH, MAX_SERIES_LENGTH, sameSeries, suggestSeries } from '@shared/series';
+import { cleanSeasonName, cleanSeriesName, foldSeries, isValidSeason, MAX_SEASON, MAX_SEASON_NAME_LENGTH, MAX_SERIES_LENGTH, sameSeries, shiftOrders, suggestSeries, willShiftSeasons } from '@shared/series';
 
 describe('constants', () => {
     it('allows a name of 100 characters and seasons from 1 to 99', () => {
@@ -100,5 +100,83 @@ describe('cleanSeasonName', () => {
         expect(cleanSeasonName('   ')).toBeNull();
         expect(cleanSeasonName('a'.repeat(60))).toBe('a'.repeat(60));
         expect(cleanSeasonName('a'.repeat(61))).toBeUndefined();
+    });
+});
+
+describe('willShiftSeasons', () => {
+    it('does not shift when the target order is unused or the list is empty', () => {
+        expect(willShiftSeasons([], 1)).toEqual({ shifts: false, overflow: false });
+        expect(willShiftSeasons([1, 2], 99)).toEqual({ shifts: false, overflow: false });
+        expect(willShiftSeasons([1, 2, 3, 5, 99], 4)).toEqual({ shifts: false, overflow: false });
+    });
+
+    it('shifts without overflow when all colliding and following orders stay within MAX_SEASON, including 98 to 99', () => {
+        expect(willShiftSeasons([1, 2, 3, 4, 5, 6, 7], 4)).toEqual({ shifts: true, overflow: false });
+        expect(willShiftSeasons([98], 98)).toEqual({ shifts: true, overflow: false });
+    });
+
+    it('reports overflow when shifting would push an order past MAX_SEASON', () => {
+        expect(willShiftSeasons([1, 2, 99], 2)).toEqual({ shifts: true, overflow: true });
+        expect(willShiftSeasons([99], 99)).toEqual({ shifts: true, overflow: true });
+    });
+});
+
+describe('shiftOrders', () => {
+    it('shifts matching series entries at or after the target order by 1 when the target is taken, including across gaps', () => {
+        const items = [
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'show', season: 3 },
+            { id: 3, series: 'SHOW', season: 4 },
+            { id: 4, series: 'Show', season: 6 },
+            { id: 5, series: 'Other', season: 4 },
+            { id: 6, series: 'Show', season: null },
+            { id: 7, series: null, season: null }
+        ];
+        expect(shiftOrders(items, 'Show', 4, 99)).toEqual([
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'show', season: 3 },
+            { id: 3, series: 'SHOW', season: 5 },
+            { id: 4, series: 'Show', season: 7 },
+            { id: 5, series: 'Other', season: 4 },
+            { id: 6, series: 'Show', season: null },
+            { id: 7, series: null, season: null }
+        ]);
+    });
+
+    it('never shifts exceptId when moving upward or downward into an occupied order', () => {
+        const items = [
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'Show', season: 2 },
+            { id: 3, series: 'Show', season: 3 },
+            { id: 5, series: 'Show', season: 5 }
+        ];
+        expect(shiftOrders(items, 'Show', 2, 5)).toEqual([
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'Show', season: 3 },
+            { id: 3, series: 'Show', season: 4 },
+            { id: 5, series: 'Show', season: 5 }
+        ]);
+        expect(shiftOrders(items, 'Show', 2, 1)).toEqual([
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'Show', season: 3 },
+            { id: 3, series: 'Show', season: 4 },
+            { id: 5, series: 'Show', season: 6 }
+        ]);
+    });
+
+    it('leaves all entries untouched when empty, when the target order is free, only held by exceptId, or would overflow', () => {
+        expect(shiftOrders([], 'Show', 1, 1)).toEqual([]);
+        const items = [
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'Show', season: 2 },
+            { id: 3, series: 'Show', season: 4 }
+        ];
+        expect(shiftOrders(items, 'Show', 3, 99)).toEqual(items);
+        expect(shiftOrders(items, 'Show', 2, 2)).toEqual(items);
+        const withMax = [
+            { id: 1, series: 'Show', season: 1 },
+            { id: 2, series: 'Show', season: 99 }
+        ];
+        expect(shiftOrders(withMax, 'Show', 1, 99)).toEqual(withMax);
     });
 });

@@ -41,7 +41,7 @@ function setup(
     const downloads: Download[] = [];
     const updates: AnimeJob[] = [];
     const heldChanges: boolean[] = [];
-    const state = { settings: { ...DEFAULT_SETTINGS, ...restSettings }, libraryChanges: 0, entryChanges: [] as number[], directories: [] as string[], files: { ...files }, downloaded: [] as number[] };
+    const state = { settings: { ...DEFAULT_SETTINGS, ...restSettings }, libraryChanges: 0, entryChanges: [] as number[], shifted: [] as number[][], directories: [] as string[], files: { ...files }, downloaded: [] as number[] };
     const ensureDirectory = vi.fn((path: string) => {
         state.directories.push(path);
     });
@@ -114,6 +114,9 @@ function setup(
         },
         onLibraryEntryChanged: (animeId) => {
             state.entryChanges.push(animeId);
+        },
+        onSeriesShifted: (animeIds) => {
+            state.shifted.push(animeIds);
         },
         onHeldChange: (held) => {
             heldChanges.push(held);
@@ -1559,11 +1562,13 @@ describe('AnimeDownloadQueue series', () => {
         expect(downloads[0]?.options.downloadDir).toBe(join('/media', 'My Naruto', 'Episode 2'));
     });
 
-    it('does not join the anime when the season is taken by another anime of the series', () => {
-        const { queue, db } = setup();
+    it('shifts the existing anime up when enqueue joins at an occupied season', () => {
+        const { queue, db, state } = setup();
         queue.enqueue({ ...SERIES_REQUEST, title: 'Frieren', season: 2, episodes: ['1'] });
         queue.enqueue({ ...SERIES_REQUEST, episodes: ['1'] });
-        expect(db.getAnime(2)).toMatchObject({ title: 'Frieren Season 2', series: null, season: null });
+        expect(db.getAnime(1)).toMatchObject({ title: 'Frieren', series: 'Frieren', season: 3 });
+        expect(db.getAnime(2)).toMatchObject({ title: 'Frieren Season 2', series: 'Frieren', season: 2 });
+        expect(state.shifted).toEqual([[1], [2, 1]]);
     });
 });
 
@@ -2147,13 +2152,22 @@ describe('AnimeDownloadQueue with the id of the source', () => {
         ]);
     });
 
-    it('does not take a season that is taken for the season of the other anime with the same title', () => {
-        const { queue, db } = setup();
+    it('shifts an existing season up when a second anime with the same title takes its order', () => {
+        const { queue, db, state } = setup();
         const request = { query: 'nisekoi', audio: 'sub' as const, episodes: ['1'], seasonName: null };
-        queue.addToLibrary({ ...request, title: FIRST.title, index: 1, sourceId: FIRST.sourceId, series: 'Nisekoi', season: 1 });
+        const first = queue.addToLibrary({ ...request, title: FIRST.title, index: 1, sourceId: FIRST.sourceId, series: 'Nisekoi', season: 1 });
+        expect(first).toMatchObject({ ok: true, anime: { title: FIRST.title, series: 'Nisekoi', season: 1 } });
         const response = queue.addToLibrary({ ...request, title: FIRST.title, index: 2, sourceId: SECOND.sourceId, series: 'Nisekoi', season: 1 });
-        expect(response).toEqual({ ok: false, reason: 'season-taken', suggested: 2 });
-        expect(db.list()).toHaveLength(1);
+        expect(response).toMatchObject({ ok: true, anime: { title: 'Nisekoi: False Love (season 2)', series: 'Nisekoi', season: 1 } });
+        expect(
+            db.list().map((anime) => {
+                return [anime.title, anime.series, anime.season];
+            })
+        ).toEqual([
+            ['Nisekoi: False Love', 'Nisekoi', 2],
+            ['Nisekoi: False Love (season 2)', 'Nisekoi', 1]
+        ]);
+        expect(state.shifted).toEqual([[1]]);
     });
 
     it('keeps the anime when ani-cli moves to another site: it is added again with the new id and is still one, with its episodes and its series', () => {
@@ -2240,7 +2254,7 @@ describe('AnimeDownloadQueue.addToLibrary', () => {
         expect(db.getAnime(1)).toMatchObject({ series: 'Naruto Series', season: 2, seasonName: 'The second' });
     });
 
-    it('refuses a season the series already has for that audio, saves nothing, and says the next free one', () => {
+    it('shifts existing seasons up when the requested order is already used in the series and reports the shifted ids', () => {
         const { queue, db, state } = setup();
         queue.addToLibrary(addition({ title: 'Frieren', series: 'Frieren', season: 1 }));
         queue.addToLibrary(addition({ title: 'Frieren 3', series: 'frieren', season: 3 }));
@@ -2248,9 +2262,101 @@ describe('AnimeDownloadQueue.addToLibrary', () => {
 
         const response = queue.addToLibrary(addition({ title: 'Frieren 2', series: 'FRIEREN', season: 1 }));
 
-        expect(response).toEqual({ ok: false, reason: 'season-taken', suggested: 4 });
-        expect(db.findAnime('Frieren 2')).toBeNull();
+        expect(response).toMatchObject({ ok: true, anime: { title: 'Frieren 2', series: 'Frieren', season: 1 } });
+        expect(
+            db.list().map((anime) => {
+                return [anime.title, anime.series, anime.season];
+            })
+        ).toEqual([
+            ['Frieren', 'Frieren', 2],
+            ['Frieren 2', 'Frieren', 1],
+            ['Frieren 3', 'Frieren', 4]
+        ]);
+        expect(state.shifted).toEqual([[2, 1]]);
+        expect(state.libraryChanges).toBe(changes + 1);
+    });
+
+    it('refuses adding when shifting existing orders would exceed MAX_SEASON and leaves the library unchanged', () => {
+        const { queue, db, state } = setup();
+        queue.addToLibrary(addition({ title: 'Frieren', series: 'Frieren', season: 1 }));
+        queue.addToLibrary(addition({ title: 'Frieren 99', series: 'Frieren', season: 99 }));
+        const changes = state.libraryChanges;
+
+        const response = queue.addToLibrary(addition({ title: 'Frieren OVA', series: 'Frieren', season: 1 }));
+
+        expect(response).toEqual({ ok: false, reason: 'season-overflow' });
+        expect(db.findAnime('Frieren OVA')).toBeNull();
+        expect(
+            db.list().map((anime) => {
+                return [anime.title, anime.season];
+            })
+        ).toEqual([
+            ['Frieren', 1],
+            ['Frieren 99', 99]
+        ]);
+        expect(state.shifted).toEqual([]);
         expect(state.libraryChanges).toBe(changes);
+    });
+
+    it('rolls back enqueue without queueing episodes or mutating an existing anime when shifting would exceed MAX_SEASON', () => {
+        const { queue, db, state, downloads, updates } = setup();
+        queue.addToLibrary(addition({ title: 'Frieren', series: 'Frieren', season: 1 }));
+        queue.addToLibrary(addition({ title: 'Frieren 99', series: 'Frieren', season: 99 }));
+        const existing = db.upsertAnime({ title: 'Existing', query: 'old-query', searchIndex: 5 });
+        const changes = state.libraryChanges;
+
+        const newAttempt = queue.enqueue({ title: 'Frieren OVA', query: 'frieren ova', index: 3, episodes: ['1'], series: 'Frieren', season: 1 });
+        expect(newAttempt).toBeNull();
+        expect(db.findAnime('Frieren OVA')).toBeNull();
+
+        const moveAttempt = queue.enqueue({ title: 'Existing', query: 'new-query', index: 9, episodes: ['1'], series: 'Frieren', season: 1 });
+        expect(moveAttempt).toBeNull();
+        expect(db.getAnime(existing.id)).toMatchObject({ query: 'old-query', searchIndex: 5, series: null, season: null });
+        expect(
+            db.list().map((anime) => {
+                return [anime.title, anime.season];
+            })
+        ).toEqual([
+            ['Existing', null],
+            ['Frieren', 1],
+            ['Frieren 99', 99]
+        ]);
+        expect(queue.list()).toEqual([]);
+        expect(downloads).toEqual([]);
+        expect(updates).toEqual([]);
+        expect(state.shifted).toEqual([]);
+        expect(state.libraryChanges).toBe(changes);
+    });
+
+    it('does not collide with a shifted anime folder on disk when downloading a newly inserted season', () => {
+        const { queue, db, downloads } = setup();
+        const existing = db.upsertAnime({ title: 'Frieren', query: 'frieren', searchIndex: 1 });
+        db.setSeries(existing.id, 'Frieren', 1);
+        const ep1 = db.ensureEpisode(existing.id, '1');
+        const oldVideo = join(DOWNLOADS, 'Pullwave Anime', 'Frieren', 'Season 1', 'Episode 1', 'Frieren Episode 1.mp4');
+        db.markDone(ep1.id, oldVideo, 1024);
+
+        const placed = db.placeSeries(db.upsertAnime({ title: 'Frieren OVA', query: 'frieren ova', searchIndex: 2 }).id, 'Frieren', 1);
+        expect(placed).toEqual({ ok: true, shiftedIds: [existing.id] });
+
+        queue.enqueue({ title: 'Frieren OVA', query: 'frieren ova', index: 2, episodes: ['1'], series: 'Frieren', season: 1 });
+        expect(downloads[0]?.options.downloadDir).toBe(join(DOWNLOADS, 'Pullwave Anime', 'Frieren', 'Season 2', 'Episode 1'));
+    });
+
+    it('keeps legacy anime with a different non-zero searchIndex separate when adding a sourced anime with the same title', () => {
+        const { queue, db } = setup();
+        queue.addToLibrary(addition({ title: 'Foo', query: 'foo', index: 1, series: 'Foo', season: 1 }));
+        const response = queue.addToLibrary({ title: 'Foo', query: 'foo', index: 5, sourceId: 'src-1', episodes: ['1'], series: 'Foo', season: 1, seasonName: 'Remake' });
+        expect(response).toMatchObject({ ok: true, anime: { series: 'Foo', season: 1, seasonName: 'Remake' } });
+        expect(db.list()).toHaveLength(2);
+        expect(
+            db.list().map((anime) => {
+                return [anime.series, anime.season, anime.seasonName];
+            })
+        ).toEqual([
+            ['Foo', 2, null],
+            ['Foo', 1, 'Remake']
+        ]);
     });
 
     it('allows the same season for the other audio of the series', () => {

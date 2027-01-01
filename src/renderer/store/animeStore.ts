@@ -3,7 +3,7 @@ import { useFxStore } from '../fx/fxStore';
 import { batchNavigation } from '../navigation/navigationBatch';
 import type { AniError, AnimeAiringOverride, AnimeCheckState, AnimeHistoryEntry, AnimeHistoryRequest, AnimeMigrationFailure, AnimeMigrationProgress, AnimeMigrationResponse, AnimeRenameSeriesResponse, AnimeSeriesResponse, AnimeJob, AnimeProgressUpdate, AnimeRecord, AnimeScheduleEntry, AnimeSearchResult, AnimeStatus, AnimeStream, AnimeStreamRequest, AnimeUpdateEntry, LibraryAnime, SubtitleGenerationJob, SubtitleTranslationJob } from '@shared/anime';
 import { IDLE_CHECK_STATE } from '@shared/anime';
-import { cleanSeasonName, cleanSeriesName, isValidSeason, sameSeries, type SeriesChoice } from '@shared/series';
+import { cleanSeasonName, cleanSeriesName, isValidSeason, MAX_SEASON, sameSeries, shiftOrders, type SeriesChoice } from '@shared/series';
 import { resolveTimeZone, zonedDayLimits } from '@shared/timezone';
 import type { MessageKey, MessageParams } from '@shared/i18n/core';
 import { createTranslator } from '../i18n/catalogs';
@@ -919,13 +919,20 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
             });
             if (response.ok) {
                 set((state) => {
-                    return { library: upsertEntry(state.library, response.anime) };
+                    const alreadyInLibrary = state.library.some((entry) => {
+                        return entry.id === response.anime.id;
+                    });
+                    const shifted =
+                        joined !== null && !alreadyInLibrary && response.anime.series !== null && response.anime.season !== null
+                            ? shiftOrders(state.library, response.anime.series, response.anime.season, response.anime.id)
+                            : state.library;
+                    return { library: upsertEntry(shifted, response.anime) };
                 });
                 notify('info', translateNow('anime.notice.added', { title: response.anime.title, count: response.anime.episodes.length }));
                 return true;
             }
-            if (response.reason === 'season-taken') {
-                notify('error', translateNow('anime.series.error.taken', { order: joined?.season ?? 1, suggested: response.suggested }));
+            if (response.reason === 'season-overflow') {
+                notify('error', translateNow('anime.series.error.overflow', { max: MAX_SEASON }));
             } else {
                 notify('error', translateNow(response.reason === 'busy' ? 'anime.add.error.busy' : 'anime.add.error.invalid'));
             }
@@ -961,16 +968,18 @@ export const useAnimeStore = create<AnimeState>((set, get) => {
         setSeries: async (animeId, series, season, seasonName) => {
             const response = await window.api.setAnimeSeries(animeId, series, season, seasonName);
             if (response.ok) {
+                const cleanedName = seasonName === null ? null : (cleanSeasonName(seasonName) ?? null);
                 set((state) => {
+                    const shifted = series !== null && season !== null ? shiftOrders(state.library, series, season, animeId) : state.library;
                     const canonical =
                         series === null
                             ? null
-                            : (state.library.find((anime) => {
+                            : (shifted.find((anime) => {
                                   return anime.id !== animeId && anime.series !== null && sameSeries(anime.series, series);
                               })?.series ?? series);
                     return {
-                        library: state.library.map((anime) => {
-                            return anime.id === animeId ? { ...anime, series: canonical, season, seasonName } : anime;
+                        library: shifted.map((anime) => {
+                            return anime.id === animeId ? { ...anime, series: canonical, season, seasonName: cleanedName } : anime;
                         })
                     };
                 });

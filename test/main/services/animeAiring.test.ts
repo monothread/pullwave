@@ -191,6 +191,21 @@ describe('AnimeAiringService matching the anime to AniList', () => {
         expect(db.airingStates()).toEqual([{ id, title: 'Naruto', anilistId: 20, status: null, checkedAt: NOW }]);
     });
 
+    it('does not record airing_finished_at when an anime is already finished on its first match', async () => {
+        const { db, service } = setup([
+            () => {
+                return json({ data: { m0: { media: [media(99, 'FINISHED', { romaji: 'Old Show' })] } } });
+            }
+        ]);
+        const id = addAnime(db, 'Old Show');
+
+        await service.sync();
+
+        expect(db.getAnime(id)?.airing).toEqual({ status: 'finished', override: null, complete: true });
+        expect(db.airingStates()).toEqual([{ id, title: 'Old Show', anilistId: 99, status: 'finished', checkedAt: NOW }]);
+        expect(db.airingFinishedTimes()).toEqual(new Map());
+    });
+
     it.each([
         ['the english title', { english: 'Frieren: Beyond Journey\'s End' }, []],
         ['the romaji title', { romaji: 'Frieren: Beyond Journey\'s End' }, []],
@@ -428,6 +443,7 @@ describe('AnimeAiringService asking about the anime that were matched', () => {
 
         expect(db.getAnime(id)?.airing).toEqual({ status: 'finished', override: null, complete: true });
         expect(db.airingStates()[0]).toEqual({ id, title: 'Bleach', anilistId: 20, status: 'finished', checkedAt: NOW + REFRESH_AFTER_MS });
+        expect(db.airingFinishedTimes()).toEqual(new Map([[id, NOW + REFRESH_AFTER_MS]]));
     });
 
     it('does not ask again, before 3 hours, about the ones asked a short time ago', async () => {

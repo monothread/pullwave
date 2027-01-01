@@ -43,7 +43,7 @@ import {
     type TranslationLanguage
 } from '@shared/anime';
 import { IPC } from '@shared/constants';
-import { cleanSeasonName, cleanSeriesName, isValidSeason, sameSeries } from '@shared/series';
+import { cleanSeasonName, cleanSeriesName, isValidSeason, MAX_SEASON, sameSeries } from '@shared/series';
 import type { AnimeAddResponse, AnimeRenameSeriesResponse, AnimeStatus, LibraryAnime } from '@shared/anime';
 import type { AnimeDb } from '../services/animeDb';
 import { animeFolderOf, animeFoldersToRemove, episodeFolderOf, filesOfEpisode, foldersWithoutOthers, isInsideDirectory, pathKey, seriesFolderOf } from '../services/animeFiles';
@@ -499,8 +499,9 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (typeof request === 'string') {
             return { ok: false, message: request };
         }
-        if (request.series && request.season && db.seasonTaken(request.series, request.season, db.findAnime(request.title, request.sourceId, deps.sourceProvider?.())?.id ?? 0)) {
-            return { ok: false, message: `Order ${request.season} of "${request.series}" is already used by another anime.` };
+        const existing = db.findAnimeForUpsert({ title: request.title, searchIndex: request.index, sourceId: request.sourceId ?? null, sourceProvider: deps.sourceProvider?.() ?? null });
+        if (request.series && request.season && !db.canPlaceSeries(request.series, request.season, existing?.id ?? 0)) {
+            return { ok: false, message: `Order ${request.season} of "${request.series}" cannot be used because shifting existing orders would exceed ${MAX_SEASON}.` };
         }
         const anime = queue.enqueue(request);
         return anime ? { ok: true, anime } : { ok: false, message: 'The anime could not be saved.' };
@@ -800,10 +801,11 @@ export function registerAnimeHandlers(ipcMain: IpcMainLike, deps: AnimeHandlerDe
         if (name === undefined) {
             return { ok: false, reason: 'invalid' };
         }
-        if (!db.setSeries(id, current.series, season, name)) {
-            return { ok: false, reason: 'season-taken', suggested: db.firstFreeSeason(current.series, [id]) };
+        const placed = db.placeSeries(id, current.series, season, name);
+        if (!placed.ok) {
+            return { ok: false, reason: placed.reason === 'overflow' ? 'season-overflow' : 'invalid' };
         }
-        refreshMetadataOf(id);
+        [id, ...placed.shiftedIds].forEach(refreshMetadataOf);
         deps.onLibraryChanged();
         return { ok: true };
     });

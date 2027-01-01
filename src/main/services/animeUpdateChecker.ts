@@ -21,6 +21,7 @@ export const CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 export const FIRST_CHECK_DELAY_MS = 2 * 60 * 1000;
 export const RETRY_BASE_MS = 60 * 60 * 1000;
 export const BACKOFF_LIMIT_MS = 6 * 60 * 60 * 1000;
+export const FINISHED_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const STOP_PROBING_CODES: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>([
     'BINARY_MISSING',
     'NOT_MATCHED',
@@ -28,7 +29,7 @@ const STOP_PROBING_CODES: ReadonlySet<AniErrorCode> = new Set<AniErrorCode>([
 ]);
 
 export interface AnimeUpdateCheckerDependencies {
-    db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'uniqueAnilistId' | 'saveSource'>;
+    db: Pick<AnimeDb, 'list' | 'getLibraryAnime' | 'hasEpisodesBaseline' | 'registerEpisodesBaseline' | 'registerNewEpisodes' | 'uniqueAnilistId' | 'saveSource' | 'airingFinishedTimes'>;
     search: (query: string, atLeast?: number) => Promise<AniRunResult<AnimeSearchResult[]>>;
     episodes: (query: string, index: number, sourceId?: string) => Promise<AniRunResult<string[]>>;
     resolveStream: (request: AniStreamOptions) => Promise<AniRunResult<ResolvedStream>>;
@@ -67,6 +68,16 @@ function answerOf<T>(result: AniRunResult<T>): Answer<T> {
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+function shouldCheckAnime(anime: LibraryAnime, finishedAt: number | null, now: number): boolean {
+    if (!anime.airing.complete) {
+        return true;
+    }
+    if (anime.airing.override === 'complete' || finishedAt === null || !Number.isFinite(finishedAt)) {
+        return false;
+    }
+    return Math.abs(now - finishedAt) < FINISHED_GRACE_MS;
 }
 
 export class AnimeUpdateChecker {
@@ -205,8 +216,10 @@ export class AnimeUpdateChecker {
                 });
             }
             this.deps.sourceProvider?.();
+            const now = this.now();
+            const finishedTimes = this.deps.db.airingFinishedTimes();
             const library = this.deps.db.list().filter((anime) => {
-                return !anime.airing.complete;
+                return shouldCheckAnime(anime, finishedTimes.get(anime.id) ?? null, now);
             });
             if (library.length > 0) {
                 this.report({ running: true, origin, done: 0, total: library.length, current: (library[0] as LibraryAnime).title });

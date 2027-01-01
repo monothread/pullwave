@@ -22,7 +22,7 @@ import type {
     LibraryAnime
 } from '@shared/anime';
 import { ANIME_AIRING_OVERRIDES, ANIME_AIRING_STATUSES, isAnimeComplete } from '@shared/anime';
-import { sameSeries } from '@shared/series';
+import { MAX_SEASON, sameSeries } from '@shared/series';
 import { sourceIdNumber, sourceQualifier } from '@shared/animeSource';
 import { parseErrorDetails, serializeErrorDetails } from './errorDetails';
 
@@ -122,7 +122,9 @@ const MIGRATIONS: readonly string[] = [
     CREATE INDEX IF NOT EXISTS anime_anilist_id ON anime (anilist_id) WHERE anilist_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS episode_update_anime ON episode_update (anime_id);
     CREATE INDEX IF NOT EXISTS episode_update_episode ON episode_update (episode_id);
-    CREATE INDEX IF NOT EXISTS anime_season ON anime (season) WHERE season IS NOT NULL;`
+    CREATE INDEX IF NOT EXISTS anime_season ON anime (season) WHERE season IS NOT NULL;`,
+    `ALTER TABLE anime ADD COLUMN airing_finished_at INTEGER;
+    CREATE INDEX IF NOT EXISTS anime_airing_finished_at ON anime (airing_finished_at) WHERE airing_finished_at IS NOT NULL;`
 ];
 
 export const MAX_HISTORY_ENTRIES = 50;
@@ -184,6 +186,8 @@ export interface StoredEpisodeLocation {
     filePath: string | null;
     sizeBytes: number | null;
 }
+
+export type PlaceSeriesResult = { ok: true; shiftedIds: number[] } | { ok: false; reason: 'missing' | 'overflow' };
 
 export interface AutoRetryEpisode {
     episode: AnimeEpisodeRecord;
@@ -439,6 +443,46 @@ export class AnimeDb {
         return toAnime(updated ?? row);
     }
 
+    private findBySourceIdRow(input: Pick<NewAnime, 'title' | 'searchIndex' | 'sourceProvider'>, sourceId: string): Row | null {
+        const provider = input.sourceProvider ?? null;
+        const known = this.one(
+            `SELECT * FROM anime WHERE source_id = ? AND (source_provider IS NULL OR ? IS NULL OR source_provider = ?) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
+            sourceId,
+            provider,
+            provider
+        );
+        if (known) {
+            return known;
+        }
+        const legacy = this.one(
+            `SELECT * FROM anime WHERE title = ? AND source_id IS NULL AND (search_index = ? OR search_index = 0) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
+            input.title,
+            input.searchIndex
+        );
+        if (legacy) {
+            return legacy;
+        }
+        if (provider !== null) {
+            return (
+                this.one(
+                    `SELECT * FROM anime WHERE title = ? AND ((source_provider IS NOT NULL AND source_provider != ?) OR (source_provider IS NULL AND search_index = 0)) ORDER BY ${SUBTITLED_FIRST} LIMIT 1`,
+                    input.title,
+                    provider
+                ) ?? this.movedByAnilistId(sourceId, provider)
+            );
+        }
+        return null;
+    }
+
+    findAnimeForUpsert(input: Pick<NewAnime, 'title' | 'searchIndex' | 'sourceId' | 'sourceProvider'>): AnimeRecord | null {
+        if (input.sourceId !== undefined && input.sourceId !== null && input.sourceId !== '') {
+            const row = this.findBySourceIdRow(input, input.sourceId);
+            return row ? toAnime(row) : null;
+        }
+        const row = this.byTitle(input.title);
+        return row ? toAnime(row) : null;
+    }
+
     private upsertBySourceId(input: NewAnime, sourceId: string): AnimeRecord {
         const provider = input.sourceProvider ?? null;
         const known = this.one(
@@ -528,6 +572,68 @@ export class AnimeDb {
             animeId
         );
         return true;
+    }
+
+    canPlaceSeries(series: string, season: number, exceptAnimeId: number): boolean {
+        const others = this.all('SELECT season, series FROM anime WHERE series IS NOT NULL AND season IS NOT NULL AND id != ?', exceptAnimeId).filter((row) => {
+            return sameSeries(text(row, 'series'), series);
+        });
+        if (!others.some((row) => {
+            return numeric(row, 'season') === season;
+        })) {
+            return true;
+        }
+        return !others.some((row) => {
+            const order = numeric(row, 'season');
+            return order >= season && order >= MAX_SEASON;
+        });
+    }
+
+    placeSeries(animeId: number, series: string | null, season: number | null, seasonName: string | null = null): PlaceSeriesResult {
+        return this.transaction(() => {
+            const anime = this.getAnime(animeId);
+            if (!anime) {
+                return { ok: false, reason: 'missing' };
+            }
+            if (series === null || season === null) {
+                this.run('UPDATE anime SET series = NULL, season = NULL, season_name = NULL WHERE id = ?', animeId);
+                return { ok: true, shiftedIds: [] };
+            }
+            const others = this.all('SELECT id, series, season FROM anime WHERE series IS NOT NULL AND season IS NOT NULL AND id != ?', animeId).filter((row) => {
+                return sameSeries(text(row, 'series'), series);
+            });
+            const hasCollision = others.some((row) => {
+                return numeric(row, 'season') === season;
+            });
+            const shiftedIds: number[] = [];
+            if (hasCollision) {
+                const toShift = others
+                    .filter((row) => {
+                        return numeric(row, 'season') >= season;
+                    })
+                    .sort((first, second) => {
+                        return numeric(second, 'season') - numeric(first, 'season');
+                    });
+                if (toShift.some((row) => {
+                    return numeric(row, 'season') >= MAX_SEASON;
+                })) {
+                    return { ok: false, reason: 'overflow' };
+                }
+                toShift.forEach((row) => {
+                    const id = numeric(row, 'id');
+                    this.run('UPDATE anime SET season = season + 1 WHERE id = ?', id);
+                    shiftedIds.push(id);
+                });
+            }
+            this.run(
+                'UPDATE anime SET series = ?, season = ?, season_name = ? WHERE id = ?',
+                this.canonicalSeries(series, animeId),
+                season,
+                seasonName,
+                animeId
+            );
+            return { ok: true, shiftedIds };
+        });
     }
 
     getEpisodeByNumber(animeId: number, number: string): AnimeEpisodeRecord | null {
@@ -808,7 +914,37 @@ export class AnimeDb {
     }
 
     saveAiring(animeId: number, anilistId: number | null, status: AnimeAiringStatus | null): void {
-        this.run('UPDATE anime SET anilist_id = ?, airing_status = ?, airing_checked_at = ? WHERE id = ?', anilistId, status, this.now(), animeId);
+        const checkedAt = this.now();
+        this.run(
+            `UPDATE anime
+             SET anilist_id = ?,
+                 airing_status = ?,
+                 airing_checked_at = ?,
+                 airing_finished_at = CASE
+                     WHEN ? = 'finished' AND (airing_status = 'ongoing' OR (anilist_id IS NOT NULL AND airing_status IS NULL)) THEN ?
+                     WHEN ? = 'finished' AND airing_status = 'finished' THEN airing_finished_at
+                     ELSE NULL
+                 END
+             WHERE id = ?`,
+            anilistId,
+            status,
+            checkedAt,
+            status,
+            checkedAt,
+            status,
+            animeId
+        );
+    }
+
+    airingFinishedTimes(): Map<number, number> {
+        const times = new Map<number, number>();
+        this.all('SELECT id, airing_finished_at FROM anime WHERE airing_finished_at IS NOT NULL').forEach((row) => {
+            const finishedAt = nullableNumeric(row, 'airing_finished_at');
+            if (finishedAt !== null) {
+                times.set(numeric(row, 'id'), finishedAt);
+            }
+        });
+        return times;
     }
 
     getAnilistId(animeId: number): number | null {

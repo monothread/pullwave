@@ -2675,7 +2675,7 @@ test.describe('series and seasons', () => {
         await expect(page.getByText('Fake Anime · Apple')).toBeVisible();
     });
 
-    test('refuses a season that is taken, recommending the next one, and joins the anime once the order is free', async () => {
+    test('suggests the next order and shifts existing seasons up when an occupied order is saved', async () => {
         const { page } = session;
         await openAnimeTab(page);
         await openFirstResult(page);
@@ -2689,11 +2689,13 @@ test.describe('series and seasons', () => {
         await expect(dialog.getByRole('alert')).toHaveCount(0);
         await expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
         await dialog.getByRole('spinbutton', { name: 'Order' }).fill('1');
-        await expect(dialog.getByRole('alert')).toHaveText('Order 1 is already used by another anime of the series. Use 2, the next one.');
-        await expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeDisabled();
+        await expect(dialog.getByRole('status')).toHaveText('Order 1 is already used. Existing orders from 1 upward will move up by 1.');
+        await expect(dialog.getByRole('alert')).toHaveCount(0);
+        await expect(dialog.getByRole('button', { name: 'CONFIRM' })).toBeEnabled();
         await expect(page.getByRole('button', { name: 'VIEW IN LIBRARY', exact: true })).toHaveCount(0);
 
         await dialog.getByRole('spinbutton', { name: 'Order' }).fill('2');
+        await expect(dialog.getByRole('status')).toHaveCount(0);
         await expect(dialog.getByRole('alert')).toHaveCount(0);
         await dialog.getByRole('button', { name: 'CONFIRM' }).click();
         await expect(page.getByRole('button', { name: 'VIEW IN LIBRARY', exact: true })).toBeVisible();
@@ -2714,10 +2716,20 @@ test.describe('series and seasons', () => {
 
         await page.getByTestId('anime-season').last().getByRole('button', { name: 'SHOW EPISODES: Fake Anime 2', exact: true }).click();
         await page.getByRole('button', { name: 'EDIT SEASON: Fake Anime 2' }).click();
-        await page.getByRole('spinbutton', { name: 'Order' }).fill('1');
-        await page.getByRole('button', { name: 'SAVE' }).click();
-        await expect(page.getByRole('alert')).toHaveText('Order 1 is already used by another anime of the series. Use 2, the next one.');
-        await page.getByRole('button', { name: 'CANCEL' }).click();
+        const editor = page.getByRole('group', { name: 'EDIT SEASON: Fake Anime 2' });
+        await editor.getByRole('spinbutton', { name: 'Order' }).fill('1');
+        await expect(editor.getByRole('status')).toHaveText('Order 1 is already used. Existing orders from 1 upward will move up by 1.');
+        await editor.getByRole('button', { name: 'SAVE' }).click();
+        await expect(editor).toHaveCount(0);
+        await expect(page.getByTestId('season-view').getByText('SEASON 1', { exact: true })).toBeVisible();
+
+        await page.getByRole('button', { name: 'BACK', exact: true }).click();
+        await expect(page.getByTestId('anime-season').nth(0)).toContainText('Fake Anime 2');
+        await expect(page.getByTestId('anime-season').nth(0)).toContainText('SEASON 1');
+        await expect(page.getByTestId('anime-season').nth(1)).toContainText('Fake Anime');
+        await expect(page.getByTestId('anime-season').nth(1)).toContainText('SEASON 2');
+
+        await page.getByTestId('anime-season').first().getByRole('button', { name: 'SHOW EPISODES: Fake Anime 2', exact: true }).click();
         await page.getByRole('button', { name: 'REMOVE ANIME: Fake Anime 2' }).click();
         await answerConfirm(page, 'Remove "Fake Anime 2"?', 'REMOVE');
         await expect(page.getByTestId('season-view')).toHaveCount(0);

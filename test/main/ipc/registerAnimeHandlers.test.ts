@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_SEARCH_RESULTS, type AniRunResult, type AnimeAudioCheckResponse, type AnimeRepairResponse, type AnimeCheckResponse, type AnimeCheckState, type AnimeImportResponse, type AnimeMigrationResponse, type AnimeScheduleResponse, type AnimeSearchListing, type AnimeSubtitleCheckResponse, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack, type LibraryAnime, type SubtitleEstimateResponse, type SubtitleGenerateEstimateResponse, type SubtitleGenerateResponse, type SubtitleGenerateSetupResponse, type SubtitleJobs, type SubtitleTranslatableResponse, type SubtitleTranslateResponse } from '@shared/anime';
+import { MAX_SEARCH_RESULTS, type AniRunResult, type AnimeAddResponse, type AnimeAudioCheckResponse, type AnimeRepairResponse, type AnimeCheckResponse, type AnimeCheckState, type AnimeImportResponse, type AnimeMigrationResponse, type AnimeScheduleResponse, type AnimeSearchListing, type AnimeSubtitleCheckResponse, type AnimeSubtitleDeleteResponse, type AnimeSubtitleImportResponse, type AnimeSubtitleTrack, type LibraryAnime, type SubtitleEstimateResponse, type SubtitleGenerateEstimateResponse, type SubtitleGenerateResponse, type SubtitleGenerateSetupResponse, type SubtitleJobs, type SubtitleTranslatableResponse, type SubtitleTranslateResponse } from '@shared/anime';
 import type { ResolvedStream } from '@main/services/aniStream';
 import { IPC } from '@shared/constants';
 import { asSourceId, MAX_EPISODES_PER_REQUEST, MAX_SCHEDULE_SPAN_SECONDS, MAX_TEXT_LENGTH, parseDownloadRequest, parseHistoryRequest, parseProgress, parseScheduleRequest, registerAnimeHandlers, type AnimeHandlerDependencies } from '@main/ipc/registerAnimeHandlers';
@@ -156,10 +156,10 @@ function setup(available = true, platform: NodeJS.Platform = 'linux') {
             const anime = db.upsertAnime({ title: request.title, query: 'naruto', searchIndex: 1 });
             return db.getLibraryAnime(anime.id);
         }),
-        addToLibrary: vi.fn((request: { title: string; query: string; index: number; episodes: string[]; series: string | null; season: number | null; seasonName: string | null }) => {
+        addToLibrary: vi.fn((request: { title: string; query: string; index: number; episodes: string[]; series: string | null; season: number | null; seasonName: string | null }): AnimeAddResponse => {
             const anime = db.upsertAnime({ title: request.title, query: request.query, searchIndex: request.index });
             db.registerEpisodes(anime.id, request.episodes);
-            return { ok: true as const, anime: db.getLibraryAnime(anime.id) as LibraryAnime };
+            return { ok: true, anime: db.getLibraryAnime(anime.id) as LibraryAnime };
         }),
         downloadMissing: vi.fn(),
         list: vi.fn(() => {
@@ -425,19 +425,55 @@ describe('registerAnimeHandlers', () => {
             expect(queue.enqueue).not.toHaveBeenCalled();
         });
 
-        it('refuses a season that another anime of the series already has, without queueing anything', () => {
+        it('allows queueing an anime at a taken order when shifting stays within MAX_SEASON, and refuses overflow', () => {
             const { call, db, queue } = setup();
             db.setSeries(db.upsertAnime({ title: 'Frieren', query: 'frieren', searchIndex: 1 }).id, 'Frieren', 2);
             const request = { title: 'Frieren 2', query: 'frieren', index: 2, episodes: ['1'], series: 'frieren', season: 2 };
-            expect(call(IPC.animeDownload, request)).toEqual({ ok: false, message: 'Order 2 of "frieren" is already used by another anime.' });
-            expect(queue.enqueue).not.toHaveBeenCalled();
+            queue.enqueue.mockReturnValueOnce({
+                id: 2,
+                title: 'Frieren 2',
+                query: 'frieren',
+                searchIndex: 2,
+                sourceId: null,
+                createdAt: 1,
+                series: 'Frieren',
+                season: 2,
+                seasonName: null,
+                airing: { status: null, override: null, complete: false },
+                episodes: []
+            });
+            expect(call(IPC.animeDownload, request)).toMatchObject({ ok: true, anime: { title: 'Frieren 2', series: 'Frieren', season: 2 } });
+            expect(queue.enqueue).toHaveBeenCalledTimes(1);
+            expect(queue.enqueue).toHaveBeenCalledWith(request);
+
+            db.setSeries(db.upsertAnime({ title: 'Frieren 99', query: 'frieren', searchIndex: 3 }).id, 'Frieren', 99);
+            expect(call(IPC.animeDownload, request)).toEqual({
+                ok: false,
+                message: 'Order 2 of "frieren" cannot be used because shifting existing orders would exceed 99.'
+            });
+            expect(queue.enqueue).toHaveBeenCalledTimes(1);
         });
 
-        it('accepts the season the anime already has', () => {
+        it('accepts the season the anime already has even when another anime in the series is at 99', () => {
             const { call, db, queue } = setup();
             db.setSeries(db.upsertAnime({ title: 'Frieren 2', query: 'frieren', searchIndex: 2 }).id, 'Frieren', 2);
-            call(IPC.animeDownload, { title: 'Frieren 2', query: 'frieren', index: 2, episodes: ['1'], series: 'Frieren', season: 2 });
-            expect(queue.enqueue).toHaveBeenCalledTimes(1);
+            db.setSeries(db.upsertAnime({ title: 'Frieren 99', query: 'frieren', searchIndex: 3 }).id, 'Frieren', 99);
+            const request = { title: 'Frieren 2', query: 'frieren', index: 2, episodes: ['1'], series: 'Frieren', season: 2 };
+            queue.enqueue.mockReturnValueOnce({
+                id: 1,
+                title: 'Frieren 2',
+                query: 'frieren',
+                searchIndex: 2,
+                sourceId: null,
+                createdAt: 1,
+                series: 'Frieren',
+                season: 2,
+                seasonName: null,
+                airing: { status: null, override: null, complete: false },
+                episodes: []
+            });
+            expect(call(IPC.animeDownload, request)).toMatchObject({ ok: true, anime: { title: 'Frieren 2', season: 2 } });
+            expect(queue.enqueue).toHaveBeenCalledWith(request);
         });
 
         it('refuses an invalid series or season without queueing anything', () => {
@@ -1276,13 +1312,41 @@ describe('registerAnimeHandlers', () => {
             expect(onLibraryChanged).not.toHaveBeenCalled();
         });
 
-        it('refuses a season that is already taken in the series, and says the next one that is free', () => {
-            const { call, db, first, second, onLibraryChanged } = withSeries();
+        it('shifts existing seasons up when moving to an occupied order and refreshes metadata only for done episodes of affected anime', () => {
+            const { call, db, first, second, onLibraryChanged, refreshMetadata } = withSeries();
             const third = db.upsertAnime({ title: 'Frieren 3', query: 'frieren', searchIndex: 4 });
             db.setSeries(third.id, 'Frieren', 5);
-            expect(call(IPC.animeSetSeries, second.id, 'frieren', 1)).toEqual({ ok: false, reason: 'season-taken', suggested: 6 });
+            const other = db.upsertAnime({ title: 'Other Show', query: 'other', searchIndex: 5 });
+            db.setSeries(other.id, 'Other', 1);
+            const ep1 = db.ensureEpisode(first.id, '1');
+            db.markDone(ep1.id, '/lib/1.mp4', 100);
+            db.registerEpisodes(first.id, ['2']);
+            const ep2 = db.ensureEpisode(second.id, '1');
+            db.markDone(ep2.id, '/lib/2.mp4', 100);
+            const ep3 = db.ensureEpisode(third.id, '1');
+            db.markDone(ep3.id, '/lib/3.mp4', 100);
+            const otherEp = db.ensureEpisode(other.id, '1');
+            db.markDone(otherEp.id, '/lib/other.mp4', 100);
+
+            expect(call(IPC.animeSetSeries, second.id, 'frieren', 1)).toEqual({ ok: true });
+            expect(db.getAnime(second.id)).toMatchObject({ series: 'Frieren', season: 1 });
+            expect(db.getAnime(first.id)).toMatchObject({ season: 2 });
+            expect(db.getAnime(third.id)).toMatchObject({ season: 6 });
+            expect(db.getAnime(other.id)).toMatchObject({ series: 'Other', season: 1 });
+            expect(refreshMetadata.mock.calls).toEqual([[ep2.id], [ep3.id], [ep1.id]]);
+            expect(onLibraryChanged).toHaveBeenCalledTimes(1);
+        });
+
+        it('refuses moving to an occupied order when shifting would exceed MAX_SEASON', () => {
+            const { call, db, first, second, onLibraryChanged, refreshMetadata } = withSeries();
+            const last = db.upsertAnime({ title: 'Frieren 99', query: 'frieren', searchIndex: 4 });
+            db.setSeries(last.id, 'Frieren', 99);
+
+            expect(call(IPC.animeSetSeries, second.id, 'frieren', 1)).toEqual({ ok: false, reason: 'season-overflow' });
             expect(db.getAnime(second.id)).toMatchObject({ series: 'Frieren', season: 2 });
             expect(db.getAnime(first.id)).toMatchObject({ season: 1 });
+            expect(db.getAnime(last.id)).toMatchObject({ season: 99 });
+            expect(refreshMetadata).not.toHaveBeenCalled();
             expect(onLibraryChanged).not.toHaveBeenCalled();
         });
 
@@ -1356,10 +1420,10 @@ describe('registerAnimeHandlers', () => {
             ]);
         });
 
-        it('gives back what the queue answers when the season is taken, without changing it', () => {
+        it('gives back what the queue answers when shifting would overflow, without changing it', () => {
             const { call, queue } = setup();
-            queue.addToLibrary.mockReturnValueOnce({ ok: false, reason: 'season-taken', suggested: 4 } as never);
-            expect(call(IPC.animeAddToLibrary, { ...REQUEST, series: 'Naruto', season: 1 })).toEqual({ ok: false, reason: 'season-taken', suggested: 4 });
+            queue.addToLibrary.mockReturnValueOnce({ ok: false, reason: 'season-overflow' });
+            expect(call(IPC.animeAddToLibrary, { ...REQUEST, series: 'Naruto', season: 1 })).toEqual({ ok: false, reason: 'season-overflow' });
         });
 
         it.each([

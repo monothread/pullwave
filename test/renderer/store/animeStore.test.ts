@@ -473,11 +473,52 @@ describe('addToLibrary', () => {
         expect(useAppStore.getState().notice).toEqual({ kind: 'error', message: 'Give a series name (up to 100 characters), an order from 1 to 99 and a name of up to 60 characters.' });
     });
 
-    it('says which order the series could take when the one asked for is taken, and keeps the library as it was', async () => {
-        mock.api.addAnimeToLibrary.mockResolvedValue({ ok: false, reason: 'season-taken', suggested: 4 });
-        expect(await useAnimeStore.getState().addToLibrary({ series: 'Naruto', season: 2, seasonName: '' })).toBe(false);
-        expect(useAppStore.getState().notice).toEqual({ kind: 'error', message: 'Order 2 is already used by another anime of the series. Use 4, the next one.' });
+    it('says when shifting orders would exceed MAX_SEASON, and keeps the library as it was', async () => {
+        const seeded = [
+            makeAnime([], { id: 10, title: 'Naruto 1', series: 'Naruto', season: 1 }),
+            makeAnime([], { id: 11, title: 'Naruto 99', series: 'Naruto', season: 99 })
+        ];
+        useAnimeStore.setState({ library: seeded });
+        mock.api.addAnimeToLibrary.mockResolvedValue({ ok: false, reason: 'season-overflow' });
+        expect(await useAnimeStore.getState().addToLibrary({ series: 'Naruto', season: 1, seasonName: '' })).toBe(false);
+        expect(useAppStore.getState().notice).toEqual({ kind: 'error', message: 'Cannot shift orders because one would exceed 99.' });
+        expect(useAnimeStore.getState().library).toEqual(seeded);
         expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+    });
+
+    it('shifts existing sibling seasons locally when adding a new anime at an occupied order and skips shifting on re-add', async () => {
+        const first = makeAnime([], { id: 10, title: 'Naruto 1', series: 'Naruto', season: 1 });
+        const second = makeAnime([], { id: 11, title: 'Naruto 2', series: 'Naruto', season: 2 });
+        const other = makeAnime([], { id: 20, title: 'Bleach 2', series: 'Bleach', season: 2 });
+        const added = makeAnime([], { id: 12, title: 'Naruto OVA', series: 'Naruto', season: 2, seasonName: 'OVA' });
+        useAnimeStore.setState({ library: [first, second, other] });
+        mock.api.addAnimeToLibrary.mockResolvedValue({ ok: true, anime: added });
+
+        expect(await useAnimeStore.getState().addToLibrary({ series: 'Naruto', season: 2, seasonName: 'OVA' })).toBe(true);
+        expect(
+            useAnimeStore.getState().library.map((entry) => {
+                return [entry.id, entry.season, entry.seasonName];
+            })
+        ).toEqual([
+            [10, 1, null],
+            [11, 3, null],
+            [20, 2, null],
+            [12, 2, 'OVA']
+        ]);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+
+        mock.api.addAnimeToLibrary.mockResolvedValue({ ok: true, anime: added });
+        expect(await useAnimeStore.getState().addToLibrary({ series: 'Naruto', season: 2, seasonName: 'OVA' })).toBe(true);
+        expect(
+            useAnimeStore.getState().library.map((entry) => {
+                return [entry.id, entry.season];
+            })
+        ).toEqual([
+            [10, 1],
+            [11, 3],
+            [20, 2],
+            [12, 2]
+        ]);
     });
 
     it.each([
@@ -1480,9 +1521,50 @@ describe('setSeries', () => {
         expect(mock.api.setAnimeSeries).toHaveBeenCalledWith(1, 'Frieren', 3, null);
     });
 
-    it('gives the answer as it is, with the season it suggests, and does not read the library, when it is refused', async () => {
-        mock.api.setAnimeSeries.mockResolvedValue({ ok: false, reason: 'season-taken', suggested: 3 });
-        expect(await useAnimeStore.getState().setSeries(1, 'Frieren', 2, null)).toEqual({ ok: false, reason: 'season-taken', suggested: 3 });
+    it('shifts sibling seasons locally when moving upward or downward to an occupied order and cleans seasonName', async () => {
+        const one = makeAnime([], { id: 1, title: 'Frieren 1', series: 'Frieren', season: 1 });
+        const two = makeAnime([], { id: 2, title: 'Frieren 2', series: 'Frieren', season: 2 });
+        const three = makeAnime([], { id: 3, title: 'Frieren 3', series: 'Frieren', season: 3 });
+        const other = makeAnime([], { id: 4, title: 'Bleach 2', series: 'Bleach', season: 2 });
+        useAnimeStore.setState({ library: [one, two, three, other] });
+        mock.api.setAnimeSeries.mockResolvedValue({ ok: true });
+
+        expect(await useAnimeStore.getState().setSeries(3, 'Frieren', 2, '  Special  ')).toEqual({ ok: true });
+        expect(mock.api.setAnimeSeries).toHaveBeenCalledWith(3, 'Frieren', 2, '  Special  ');
+        expect(
+            useAnimeStore.getState().library.map((entry) => {
+                return [entry.id, entry.season, entry.seasonName];
+            })
+        ).toEqual([
+            [1, 1, null],
+            [2, 3, null],
+            [3, 2, 'Special'],
+            [4, 2, null]
+        ]);
+
+        expect(await useAnimeStore.getState().setSeries(1, 'Frieren', 2, '   ')).toEqual({ ok: true });
+        expect(
+            useAnimeStore.getState().library.map((entry) => {
+                return [entry.id, entry.season, entry.seasonName];
+            })
+        ).toEqual([
+            [1, 2, null],
+            [2, 4, null],
+            [3, 3, 'Special'],
+            [4, 2, null]
+        ]);
+        expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
+    });
+
+    it('gives the answer as it is, and keeps the library unchanged, when shifting would overflow', async () => {
+        const seeded = [
+            makeAnime([], { id: 1, title: 'Frieren 1', series: 'Frieren', season: 1 }),
+            makeAnime([], { id: 2, title: 'Frieren 99', series: 'Frieren', season: 99 })
+        ];
+        useAnimeStore.setState({ library: seeded });
+        mock.api.setAnimeSeries.mockResolvedValue({ ok: false, reason: 'season-overflow' });
+        expect(await useAnimeStore.getState().setSeries(1, 'Frieren', 2, null)).toEqual({ ok: false, reason: 'season-overflow' });
+        expect(useAnimeStore.getState().library).toEqual(seeded);
         expect(mock.api.listAnimeLibrary).not.toHaveBeenCalled();
     });
 

@@ -215,7 +215,7 @@ export interface AnimeCoverUpdate {
     url: string;
 }
 
-export type AnimeSeriesResponse = { ok: true } | { ok: false; reason: 'invalid' } | { ok: false; reason: 'season-taken'; suggested: number };
+export type AnimeSeriesResponse = { ok: true } | { ok: false; reason: 'invalid' | 'season-overflow' };
 
 export interface AnimeAddRequest {
     title: string;
@@ -228,7 +228,7 @@ export interface AnimeAddRequest {
     seasonName: string | null;
 }
 
-export type AnimeAddResponse = { ok: true; anime: LibraryAnime } | { ok: false; reason: 'invalid' | 'busy' } | { ok: false; reason: 'season-taken'; suggested: number };
+export type AnimeAddResponse = { ok: true; anime: LibraryAnime } | { ok: false; reason: 'invalid' | 'busy' | 'season-overflow' };
 
 export type AnimeRenameSeriesResponse =
     | { ok: true }

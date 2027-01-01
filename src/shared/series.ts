@@ -84,3 +84,39 @@ export function cleanSeasonName(name: string): string | null | undefined {
 export function isValidSeason(season: unknown): season is number {
     return typeof season === 'number' && Number.isInteger(season) && season >= 1 && season <= MAX_SEASON;
 }
+
+export function willShiftSeasons(used: readonly number[], target: number): { shifts: boolean; overflow: boolean } {
+    if (!used.includes(target)) {
+        return { shifts: false, overflow: false };
+    }
+    const overflow = used.some((order) => {
+        return order >= target && order >= MAX_SEASON;
+    });
+    return { shifts: true, overflow };
+}
+
+export function shiftOrders<T extends { id: number; series: string | null; season: number | null }>(
+    items: readonly T[],
+    series: string,
+    target: number,
+    exceptId: number
+): T[] {
+    const taken = items.some((item) => {
+        return item.id !== exceptId && item.series !== null && item.season === target && sameSeries(item.series, series);
+    });
+    if (!taken) {
+        return [...items];
+    }
+    const overflow = items.some((item) => {
+        return item.id !== exceptId && item.series !== null && item.season !== null && sameSeries(item.series, series) && item.season >= target && item.season >= MAX_SEASON;
+    });
+    if (overflow) {
+        return [...items];
+    }
+    return items.map((item) => {
+        if (item.id === exceptId || item.series === null || item.season === null || !sameSeries(item.series, series) || item.season < target) {
+            return item;
+        }
+        return { ...item, season: item.season + 1 };
+    });
+}
