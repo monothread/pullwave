@@ -734,4 +734,88 @@ describe('SubtitleOverlay', () => {
             });
         }
     });
+
+    it('underlines dropped-particle expressions and reports the original stored expression on click and full drag', () => {
+        const video = document.createElement('video');
+        const track = {
+            id: 'jp-track',
+            activeCues: [{ text: 'ちゃんとご飯食べてる？', startTime: 184, endTime: 187, line: 'auto', snapToLines: false }]
+        };
+        Object.defineProperty(video, 'textTracks', {
+            value: Object.assign([track], {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn()
+            })
+        });
+        video.pause = vi.fn();
+        const ref = createRef<HTMLVideoElement>();
+        ref.current = video;
+        const onSelect = vi.fn();
+        const matcher = createKnownWordMatcher(['ご飯を食べる'], 1);
+
+        render(
+            <SubtitleOverlay
+                video={ref}
+                selectedSubtitle="jp-track"
+                activeHighlight={null}
+                activeSentence={null}
+                knownMatcher={matcher}
+                onSelect={onSelect}
+            />
+        );
+
+        const buttons = screen.getAllByRole('button');
+        expect(buttons.map((button) => {
+            return [button.textContent, button.classList.contains('player__subtitle-token--mined')];
+        })).toEqual([
+            ['ちゃんと', false],
+            ['ご飯', true],
+            ['食', true],
+            ['べ', true],
+            ['てる', true]
+        ]);
+
+        const gohan = buttons[1];
+        const teru = buttons[4];
+        if (!(gohan instanceof HTMLElement) || !(teru instanceof HTMLElement)) {
+            throw new Error('Expected token buttons for ご飯 and てる');
+        }
+        fireEvent.click(gohan);
+        expect(onSelect).toHaveBeenLastCalledWith({
+            term: 'ご飯',
+            lookupText: 'ご飯食べてる？',
+            sentence: 'ちゃんとご飯食べてる？',
+            highlight: [4, 6],
+            cueStart: 184,
+            cueEnd: 187,
+            parentMinedExpression: 'ご飯を食べる'
+        });
+
+        const originalElementFromPoint = document.elementFromPoint;
+        try {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: () => {
+                    return teru;
+                }
+            });
+            fireEvent.pointerDown(gohan, { button: 0, clientX: 10, clientY: 10 });
+            fireEvent.pointerMove(window, { clientX: 80, clientY: 10 });
+            fireEvent.pointerUp(window, { clientX: 80, clientY: 10 });
+            expect(onSelect).toHaveBeenLastCalledWith({
+                term: 'ご飯食べてる',
+                lookupText: 'ご飯食べてる？',
+                sentence: 'ちゃんとご飯食べてる？',
+                highlight: [4, 10],
+                cueStart: 184,
+                cueEnd: 187,
+                minedExpression: 'ご飯を食べる'
+            });
+        } finally {
+            Object.defineProperty(document, 'elementFromPoint', {
+                configurable: true,
+                value: originalElementFromPoint
+            });
+        }
+    });
 });
